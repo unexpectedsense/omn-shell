@@ -396,6 +396,66 @@ At rest the 30-item row is 850 pt wide and the 15-item row 430. Magnified, 1033.
 1280 pt eDP-1 with 123.4 pt a side and the 1366 pt HDMI-A-1 with 166.4 pt; without scrolling the
 eDP-1 holds about 37 magnified or 45 rest items, the HDMI-A-1 about 40 or 48.
 
+### Slot versus painted ink: the perceived gap
+
+The 4 pt gap is the distance between layout *slots*, not necessarily the empty air the eye sees
+between two icons. A real icon is drawn inside its slot by `Gtk.Image` (or by the dock's own icon
+pass), and its SVG carries transparent margin inside its viewBox. That margin adds to the visible
+gap without changing the layout.
+
+Measured against the reference (`omynix-dock`, AGS: `baseSize 24`, `gap 4`, `glassPadding 7`):
+
+- The widget arithmetic matches exactly: 25 items are `25 × 24 + 24 × 4 + 2 × 7 = 710` in both
+  docks, which is the width comparison that confirmed the geometry.
+- The AGS stylesheet adds no padding to the icon: `.dock-icon` only hints
+  `-gtk-icon-size: 48px`, and the magnifier rewrites the real `pixelSize` every tick
+  (`pixelSize = round(width)`, 24 at rest).
+- The air comes from the icon asset. In the live Kora theme the horizontal transparent margin,
+  measured by rasterising the 48 px `scalable` SVG and trimming alpha, is:
+
+| icon | ink box at 48 | margin per side | at 24 | visible gap (`4 + 2m`) |
+|---|---|---|---|---|
+| Nautilus | `46×34+1+7` | 1 | 0.5 | 5.0 (+25 %) |
+| Firefox | `42×42+3+3` | 3 | 1.5 | 7.0 (+75 %) |
+| TextEditor | `42×47+3+0` | 3 | 1.5 | 7.0 |
+| Calculator | `44×44+2+2` | 2 | 1.0 | 6.0 (+50 %) |
+| Software | `44×44+2+2` | 2 | 1.0 | 6.0 |
+| Music | `40×40+4+4` | 4 | 2.0 | 8.0 (+100 %) |
+| Alacritty | `44×44+2+2` | 2 | 1.0 | 6.0 |
+
+So the eye reads 5-8 pt where the layout has 4. The row looking about 30 % tighter than AGS is
+Nautilus (+25 %), the most visible icon; the average of the sample is closer to +45 %.
+
+**Decision (2026-12-12): keep the slot geometry.** The 4 pt gap, the pitch and the bell radius are
+the interaction truth and the AGS width equivalence; they must not be widened to fake air. The
+inset belongs to the icon's painted box:
+
+- **Slot** (`baseSize` and gap): layout, hit-testing, pitch, magnification and surface. Unchanged.
+- **Ink** (the drawn box inside the slot): the icon asset's margin. A real icon drawn at 24 brings
+  the air of the table above automatically.
+- **Placeholder:** the current rounded square is the slot, drawn full-bleed for debugging. If the
+  preview should match the final dock before real icons land, inset only its paint (an
+  `INK_RATIO` around `0.90-0.92`, centred) and leave the slot, the gap and the hit rect alone. The
+  same inset should be used by the missing-icon fallback, so a failed icon does not look larger
+  than a resolved one.
+- **Do not inset twice.** Either the placeholder shows the ink and the real icon supplies its own,
+  or both are normalised to one ink ratio. Insetting the placeholder *and* drawing the icon with
+  its viewBox margin doubles the air.
+- **Uniformity is an icon-pipeline choice.** If themes must look alike, crop or scale every icon to
+  a common ink box; that deliberately overrides the per-theme margin. Leaving icons as-is
+  reproduces AGS.
+
+Changing `GAP_RATIO` instead would be the expensive and wrong fix: it feeds `pitch`, the bell
+radius `L = 3 × pitch`, the pointer surface `pill_w + 2 × (A/2 × L)` (530.8 today), the snapshots
+and the tests, and once real icons arrive the air would be doubled.
+
+macOS is airier still because its icon canvas reserves much more: the classic template is 1024 with
+the squircle at ~824, about 10 % per side, roughly 2.3 pt at a 24 pt slot, so ~4.6 pt of extra air.
+(That figure is the known template, not a local measurement.)
+
+**TODO(icons):** decide `INK_RATIO`/normalisation when the real icon pass replaces the placeholders,
+and keep the missing-icon fallback on the same box.
+
 ### Modes and switches
 
 - `Magnify::Full` (level A): the row packs and recentres, icons slide with `live_offset`, the

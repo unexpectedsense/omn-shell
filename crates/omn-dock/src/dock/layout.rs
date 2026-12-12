@@ -35,6 +35,11 @@ pub(crate) const ITEMS_MAX: usize = 60;
 
 // The AGS proportions, all measured against one base icon. `gap 4`, `pad 7`, `bottom 6` and
 // `radius 5` at base 24 are exactly these ratios.
+//
+// The gap is between slots. A real icon paints inside its slot and its SVG carries its own
+// transparent margin, which adds to the visible air without changing this number; that margin is
+// a paint concern and must not be folded into the geometry. See the design note, "Slot versus
+// painted ink: the perceived gap".
 pub(crate) const GAP_RATIO: f32 = 4.0 / 24.0;
 pub(crate) const PAD_RATIO: f32 = 7.0 / 24.0;
 /// The strip under the icons: 2 points of gap, the 3-point running-app dot and 1 point to the
