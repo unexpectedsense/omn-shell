@@ -1512,7 +1512,7 @@ Expected: every test passes; the snapshots show the states in the spec; no snaps
 
 ```sh
 git diff --cached --check
-rg -n "/home/|nixunx|$(hostname)" src README.md design docs snapshots || true
+rg -n "/home/|$USER|$(hostname)" src README.md design docs snapshots || true
 ```
 
 Remove any accidental machine-specific string. Do not run `cargo fmt`.
