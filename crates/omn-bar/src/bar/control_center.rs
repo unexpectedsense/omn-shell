@@ -71,14 +71,6 @@ impl State {
         }
     }
 
-    /// Re-reads the language folder when the card opens, so a new file appears without a restart.
-    pub fn refresh_languages(&mut self) {
-        let (_, warnings) = i18n::refresh(&self.language.setting());
-        for warning in warnings {
-            eprintln!("omn-bar: language: {warning}");
-        }
-    }
-
     /// Installs the overlay handle once `App::overlay` has created it.
     pub fn set_handle(&mut self, handle: OverlayHandle<State>) {
         self.handle = Some(handle);

@@ -210,10 +210,8 @@ impl Bar {
         self.close_others(Popup::Controls);
         panel.update(move |state, _| {
             // The trigger is the bar-height strip at the button, so the card hangs a fixed gap
-            // below the bar instead of below the shorter 24 pt button.
-            if !state.open {
-                state.refresh_languages();
-            }
+            // below the bar instead of below the shorter 24 pt button. The config watcher owns
+            // the catalog reload, so a press does no file work.
             state.trigger = under_bar(rect);
             state.pass_through = vec![other, sound];
             state.toggle(width);

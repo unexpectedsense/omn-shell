@@ -23,12 +23,14 @@ pub(crate) fn watch_config(
     let items_path = items::config::path();
     let names_path = apps::path();
     let settings_path = settings::path();
+    let lang_path = i18n::path();
     if colours.is_none()
         && battery_path.is_none()
         && network_path.is_none()
         && items_path.is_none()
         && names_path.is_none()
         && settings_path.is_none()
+        && lang_path.is_none()
     {
         return;
     }
@@ -39,6 +41,7 @@ pub(crate) fn watch_config(
         let mut last_items = palette::stamp(items_path.as_deref());
         let mut last_names = palette::stamp(names_path.as_deref());
         let mut last_settings = palette::stamp(settings_path.as_deref());
+        let mut last_lang = lang_path.as_deref().and_then(i18n::stamps);
         loop {
             std::thread::sleep(Duration::from_secs(2));
             let stamp = palette::stamp(colours.as_deref());
@@ -71,17 +74,31 @@ pub(crate) fn watch_config(
                 last_settings = stamp;
                 if let Some(saved) = settings::read_language() {
                     language.remember(&saved);
-                    let (_, warnings) = i18n::refresh(&saved);
-                    for warning in warnings {
-                        eprintln!("omn-bar: language: {warning}");
-                    }
-                    for control in &controls {
-                        control.update(|_, _| {});
-                    }
+                    reload_language(&controls, &saved);
                 }
             }
+            // A catalog added, removed or edited. A missing folder is not reloaded: `load` would
+            // seed it again behind the user's back, so a deletion is not silently undone. A
+            // folder that comes back reloads once.
+            let stamp = lang_path.as_deref().and_then(i18n::stamps);
+            if stamp.is_some() && stamp != last_lang {
+                reload_language(&controls, &language.setting());
+            }
+            last_lang = stamp;
         }
     });
+}
+
+/// Reloads the catalogs for `setting` and repaints; [`i18n::refresh`] also fires the registered
+/// change hook, so every surface follows.
+fn reload_language(controls: &[OverlayHandle<control_center::State>], setting: &str) {
+    let (_, warnings) = i18n::refresh(setting);
+    for warning in warnings {
+        eprintln!("omn-bar: language: {warning}");
+    }
+    for control in controls {
+        control.update(|_, _| {});
+    }
 }
 
 /// Repaints every bar with the palette file's colours, or the theme's when the file is gone.

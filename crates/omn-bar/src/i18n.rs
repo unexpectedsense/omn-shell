@@ -77,6 +77,29 @@ pub struct Registry {
     warnings: Vec<String>,
 }
 
+/// Every `*.jsonc` file in `dir` with its modified time and length, sorted by name.
+///
+/// The config watcher compares two readings: a file added, removed, renamed or edited changes
+/// the list, while an unreadable (or missing) folder is `None`. The folder is not created here;
+/// [`Registry::load`] owns seeding.
+pub(crate) fn stamps(
+    dir: &Path,
+) -> Option<Vec<(OsString, Option<(std::time::SystemTime, u64)>)>> {
+    let entries = std::fs::read_dir(dir).ok()?;
+    let mut out: Vec<_> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "jsonc"))
+        .filter_map(|path| {
+            let name = path.file_name()?.to_owned();
+            let meta = std::fs::metadata(&path).ok()?;
+            Some((name, Some((meta.modified().ok()?, meta.len()))))
+        })
+        .collect();
+    out.sort();
+    Some(out)
+}
+
 impl Registry {
     /// The two embedded catalogs, without touching the user's folder.
     pub fn embedded() -> Registry {
@@ -849,6 +872,20 @@ mod tests {
 }}"##,
             code.to_uppercase()
         )
+    }
+
+    #[test]
+    fn a_folder_fingerprint_tracks_added_and_edited_catalogs() {
+        let dir = temp_dir("folder-fingerprint");
+        let empty = stamps(&dir);
+        std::fs::write(dir.join("es.jsonc"), "{}").expect("a catalog");
+        let added = stamps(&dir);
+        assert_ne!(empty, added, "a new catalog changes the fingerprint");
+        std::fs::write(dir.join("es.jsonc"), "{} ").expect("an edit");
+        let edited = stamps(&dir);
+        assert_ne!(added, edited, "an edited catalog changes the fingerprint");
+        assert_eq!(stamps(&dir), edited, "an unchanged folder stamps the same");
+        drop(std::fs::remove_dir_all(&dir));
     }
 
     #[test]
