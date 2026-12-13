@@ -16,6 +16,7 @@ sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "efdfd97e11b2c
 parley_engine = { git = "https://github.com/anomalyco/rune", rev = "efdfd97e11b2c22120014f495cb4ef3c198f9719" }
 accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "efdfd97e11b2c22120014f495cb4ef3c198f9719" }
 accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "efdfd97e11b2c22120014f495cb4ef3c198f9719" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "efdfd97e11b2c22120014f495cb4ef3c198f9719" }
 accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "efdfd97e11b2c22120014f495cb4ef3c198f9719" }
 
 # Rune's shared lints, inherited by every member.

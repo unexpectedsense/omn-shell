@@ -95,6 +95,29 @@ The repository is a Cargo workspace: the root manifest holds the shared dependen
 sound, apps, items. JSONC; the first run writes defaults; most files reload while the bar runs
 (`sound.jsonc` is read at start-up). Invalid values warn and keep the default.
 
+## Rune rules that apply here
+
+- The pinned Rune rev is a dependency: never edit its checkout, and move every `[patch.crates-io]`
+  entry to the new rev in the same change (nine today, mirroring Rune's own list).
+- Slow work stays off the UI thread: config loading, provider startup and desktop scans land through
+  `update_if`, which commits only when the value differs.
+- Never read, stat or write a file on the UI thread during a frame, input or animation. Language
+  catalogs reload in the config watcher, not in the press that opens the control card.
+- `poll` returns true only when something visible changed, and every frame request ends when its
+  work does; a resting surface draws nothing.
+- A handler that only moves a live value calls `live_only`; a handler that changes what the view
+  reads must not.
+- Read the sizes a view needs, not whole rects, and bound every cache in entries and bytes.
+- A motion change ships with a `motion_gate` cell; fix a finding, or allow it with a written reason.
+- Drive animation and delayed UI work from the runtime clock, not from a thread that sleeps.
+- A rev bump is a build change: Rune may add fields to the types this repo builds as literals
+  (`AppSpec`, `Env`, `OverlaySpec`, `TextStyle`, `RunOptions`, `LayerSpec`), so compile and run the
+  whole suite before it lands.
+- Performance claims come from paired, alternating runs on a `--profile perf` build; say what a
+  headless number leaves out.
+- Known exception: the settings file is written on the press that flips it, one small atomic
+  rewrite. Keep it that way; do not add more file work to a press path.
+
 ## Working style
 
 - Do not commit or push unless asked; leave changes in the working tree.
