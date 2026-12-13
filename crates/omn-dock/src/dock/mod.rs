@@ -10,6 +10,8 @@ pub(crate) mod theme;
 pub(crate) mod view;
 
 #[cfg(test)]
+mod motion_tests;
+#[cfg(test)]
 mod tests;
 
 use layout::{Geometry, Pose};

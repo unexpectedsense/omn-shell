@@ -152,7 +152,10 @@ pub(crate) fn view(s: &Dock, _cx: &mut Cx<Dock>) -> El {
         .hover_delays(std::time::Duration::ZERO, s.timing.exit_delay())
         .on_pointer_move_local(moved)
         .on_hover_change(changed)
-        .on_press_tx(pressed);
+        // The band routes a press to its icon; it is a surface, not a control. A button role
+        // would put a nameless button in the accessibility tree and make the motion gate read
+        // this ink-free leaf as a second painted box over every label.
+        .on_background_press_tx(pressed);
     if !frozen {
         band = if s.anchor == Anchor::Pointer {
             band.live_rect(&s.band)
