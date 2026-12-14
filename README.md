@@ -1,7 +1,7 @@
 # omn-shell
 
 A desktop shell for [niri](https://github.com/YaLTeR/niri), built with
-[Rune](https://github.com/anomalyco/rune). Today it holds one component, `omn-bar`.
+[Rune](https://github.com/anomalyco/rune). It holds two components today, `omn-bar` and `omn-dock`.
 
 ## omn-bar
 
@@ -10,6 +10,30 @@ and full width, reserving its height so maximized windows and tiled columns star
 instead of underneath. It draws the workspaces, the focused window's title, a clock, two inset
 CPU and RAM wheels, the Wi-Fi fan and the battery, plus whatever items `items.jsonc` adds, with a
 translucent tint over compositor blur where the compositor offers it.
+
+## omn-dock
+
+A bottom dock, also drawn with Rune: one `wlr-layer-shell` surface per display, anchored to the
+bottom edge, a pill centred on the display whose row magnifies under the pointer with the AGS
+curve, and numbered placeholder squares for now. It reserves only the pill's height. The surface
+is wider than the pill so a magnified icon can grow upward without a resize; the transparent
+headroom takes no input.
+
+```sh
+cargo run -p omn-dock          # ./target/debug/omn-dock
+OMN_DOCK_ITEMS=30 cargo run -p omn-dock
+```
+
+The geometry, the curve and every switch that stands in for its configuration are documented in
+the crate (`crates/omn-dock/src/main.rs`): `OMN_DOCK_ICON_SIZE`, `OMN_DOCK_ITEMS`,
+`OMN_DOCK_MAGNIFY`, `OMN_DOCK_ANCHOR`, `OMN_DOCK_EXIT_DELAY_MS`, `OMN_DOCK_OUT_MS`,
+`OMN_DOCK_BASE_OUT_MS`, `OMN_DOCK_GLASS`, `OMN_DOCK_BLUR` and the internal `OMN_DOCK_SWEEP`.
+Bad values warn and clamp. `scripts/verify-dock-snapshots.sh` checks the captures in
+`crates/omn-dock/snapshots/`.
+
+The dock has no config file, no window-manager integration, no interaction and no package yet.
+[`docs/dock-roadmap.md`](docs/dock-roadmap.md) is the step-by-step plan to parity with the AGS
+dock, and the only place that work is tracked.
 
 ## Requirements
 
@@ -23,12 +47,15 @@ translucent tint over compositor blur where the compositor offers it.
 ```sh
 nix develop          # runtime libraries and the pinned toolchain
 cargo build -p omn-bar --release
+cargo build -p omn-dock
 cargo test --workspace
 
 # or the package directly
 nix build .#omn-bar
 nix run .#omn-bar
 ```
+
+Only the bar has a Nix package today; the dock's is step 6 of its roadmap.
 
 The Nix package bundles the runtime libraries the windowing, graphics and font backends load:
 Wayland, X11, GL/EGL, the Vulkan loader, fontconfig and FreeType. GPU drivers and Vulkan ICDs come
@@ -617,10 +644,9 @@ against a real black `Hello`.
 
 ## Architecture
 
-`omn-shell` is a Cargo workspace with one member, `crates/omn-bar`; `omn-bar` is its only
-component today. The root manifest holds the shared dependencies, one `[patch]` table and the
-shared lints. The code is arranged in layers, and a file may import its own layer or anything
-below it:
+`omn-shell` is a Cargo workspace with two members, `crates/omn-bar` and `crates/omn-dock`. The
+root manifest holds the shared dependencies, one `[patch]` table and the shared lints. The bar's
+code is arranged in layers, and a file may import its own layer or anything below it:
 
 ```text
 runtime ──▶ bar ──▶ modules ──▶ ui, desktop ──▶ theme, i18n
@@ -631,6 +657,10 @@ runtime ──▶ bar ──▶ modules ──▶ ui, desktop ──▶ theme, i
 - `modules` holds each feature's model, parsers, backends, providers, panels and previews;
 - `ui` and `desktop` are component-neutral widgets and the compositor/app integration;
 - `theme` and `i18n` are the base: the palette, the JSONC reader and the language tables.
+
+The dock is a separate member with its own `dock`/`runtime` split and its own snapshots. It must
+not import from `omn-bar`, which is a binary crate: code both need moves to a shared workspace
+crate (step 0 of the dock roadmap).
 
 `crates/omn-bar/tests/architecture.rs` checks every `crate::`/`super::` path under
 `crates/omn-bar/src/`, resolves reexports, and fails on a new upward import. A short allowlist
@@ -644,7 +674,7 @@ thousand lines) are in [`docs/architecture.md`](docs/architecture.md).
 
 The root `Cargo.toml` pins `anomalyco/rune` at
 `efdfd97e11b2c22120014f495cb4ef3c198f9719` in `[workspace.dependencies]`. Cargo does not inherit
-`[patch.crates-io]` from a dependency, so the eight patched crates sit in that same manifest at
+`[patch.crates-io]` from a dependency, so the nine patched crates sit in that same manifest at
 the same rev; bump them together. `8fd139591` on `dev` does not compile (a duplicate `Gradient`
 re-export in `rune-core`), which is why the pin stops one commit short of it.
 

@@ -1,9 +1,10 @@
 # Architecture
 
-`omn-shell` is a Cargo workspace with one member today: `crates/omn-bar`, the bar. The root
-manifest holds the shared dependencies, the single `[patch]` table and the shared lints; the
-member holds the code. The layout is meant to keep a second component (a dock, a launcher, a
-panel) cheap to add later, so the layers say what each file is allowed to know.
+`omn-shell` is a Cargo workspace with two members today: `crates/omn-bar`, the bar, and
+`crates/omn-dock`, the dock. The root manifest holds the shared dependencies, the single `[patch]`
+table and the shared lints; the members hold the code. The layer rule below is the bar's; the dock
+has its own `dock`/`runtime` split, its own snapshots, and no import from `omn-bar` (a binary
+crate), so anything both need has to become a workspace crate.
 
 ## On disk
 
@@ -18,8 +19,12 @@ panel) cheap to add later, so the layers say what each file is allowed to know.
 │   ├── icons/
 │   ├── tests/                  # architecture.rs + fixtures/
 │   └── snapshots/
+├── crates/omn-dock/
+│   ├── Cargo.toml              # the member
+│   ├── src/                    # main.rs, dock/, runtime/
+│   └── snapshots/
 ├── design/                     # dated design notes
-├── docs/                       # this file and the plans
+├── docs/                       # this file, the dock roadmap and the plans
 ├── scripts/                    # repo-level scripts (snapshot verification)
 ├── flake.nix, flake.lock
 └── README.md, AGENTS.md, TODO.md

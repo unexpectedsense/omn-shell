@@ -1,5 +1,8 @@
 # TODO: the bar's own work
 
+The dock's work is tracked in [`docs/dock-roadmap.md`](docs/dock-roadmap.md); this file stays the
+bar's.
+
 Done:
 
 - **Reserving space.** The bar sets

@@ -1,18 +1,20 @@
 # AGENTS.md
 
 Working notes for agents in this repository. `README.md` is the user-facing reference; this file
-covers how to build, test and change the bar safely.
+covers how to build, test and change the components safely.
 
 ## What this is
 
-This repository is `omn-shell`, and today it hosts one component, `omn-bar`, a frosted top bar for
-the niri Wayland compositor, drawn with Rune: one `wlr-layer-shell` surface per display, anchored
-to the top edge and reserving its height. It owns the workspace line, window title, clock, network,
-sound, battery and control centre, plus the items `items.jsonc` adds.
+This repository is `omn-shell`, and today it hosts two components. `omn-bar` is a frosted top bar
+for the niri Wayland compositor, drawn with Rune: one `wlr-layer-shell` surface per display,
+anchored to the top edge and reserving its height. It owns the workspace line, window title, clock,
+network, sound, battery and control centre, plus the items `items.jsonc` adds. `omn-dock` is a
+bottom dock for the same compositor: one surface per display, a centred pill that magnifies under
+the pointer, and placeholder items until its roadmap lands.
 
 - Rust 2024; `rust-toolchain.toml` pins 1.99.1.
 - Runtime dependencies are only `rune`, `serde_json` and `zbus`.
-- `rune` is pinned in `Cargo.toml`; the eight `[patch.crates-io]` entries must move with it. The
+- `rune` is pinned in `Cargo.toml`; the nine `[patch.crates-io]` entries must move with it. The
   next upstream commit (`8fd139591`) does not compile (duplicate `Gradient` re-export).
 
 ## Build, run and test
@@ -20,16 +22,19 @@ sound, battery and control centre, plus the items `items.jsonc` adds.
 ```sh
 nix develop       # runtime libraries (Wayland, GL/EGL, Vulkan, fontconfig) + toolchain
 cargo build -p omn-bar   # ./target/debug/omn-bar
+cargo build -p omn-dock  # ./target/debug/omn-dock
 cargo test --workspace   # fast once built; the whole suite must pass
 nix build .#omn-bar
 ```
 
 - A plain `cargo` build needs the `nix develop` environment for its runtime libraries.
 - The bar runs windowless: start it, stop it with `Ctrl+C` or `pkill -x omn-bar`.
-- Launch the binary you just built (`./target/debug/omn-bar`) directly. A packaged copy from the
-  Nix store or the desktop shell may be a different build, and two bars stack.
+- The dock runs windowless too: start it, stop it with `Ctrl+C` or `pkill -x omn-dock`.
+- Launch the binary you just built (`./target/debug/omn-bar`, `./target/debug/omn-dock`) directly.
+  A packaged copy from the Nix store or the desktop shell may be a different build, and two bars
+  (or two docks) stack.
 - `./target/debug/omn-bar status|show|hide|toggle` talks to the running bar over its socket and
-  prints `shown`/`hidden`; use `status` to confirm a restart.
+  prints `shown`/`hidden`; use `status` to confirm a restart. The dock has no socket yet.
 
 ## Layout
 
@@ -62,12 +67,32 @@ The repository is a Cargo workspace: the root manifest holds the shared dependen
   widgets.
 - `crates/omn-bar/src/theme/` — `palette.rs`, `jsonc.rs`, `settings.rs`;
   `crates/omn-bar/src/i18n.rs` — message keys and catalogs.
+- `crates/omn-dock/src/main.rs` — crate docs and the temporary `OMN_DOCK_*` switches;
+  `crates/omn-dock/src/dock/` — `mod.rs` (geometry, curve, timing, env), `view.rs`, `layout.rs`,
+  `theme.rs` (colour literals), `previews.rs`, tests and motion gates;
+  `crates/omn-dock/src/runtime/mod.rs` — one bottom overlay per display.
 - `docs/superpowers/plans/` — plans; `design/` — design notes; `docs/architecture.md` — the layer
-  rule; `crates/omn-bar/snapshots/` — committed reference captures;
+  rule; `docs/dock-roadmap.md` — the dock's steps (the only tracker for that work);
+  `crates/omn-bar/snapshots/` — committed reference captures;
+  `crates/omn-dock/snapshots/` — the dock's captures and their `SHA256SUMS`;
   `crates/omn-bar/tests/fixtures/` — real tool output for parsers.
 - The remaining giants to split next: `network/panel.rs`, `audio/panel.rs` and
   `network/provider.rs`, with `audio/provider.rs` next.
 - `unx-annotations/` is gitignored: local notes, never committed.
+
+## The dock
+
+- `docs/dock-roadmap.md` is the only tracker for dock work: steps 0–9, each with its box.
+  A commit that closes a step ticks that box in the same commit; `TODO.md` only points there.
+- The dock is a binary crate like the bar. It must not import from `omn-bar`, and the bar must
+  not depend on the dock: anything both need moves to a shared workspace crate (step 0).
+- Every compositor call goes behind `wm::Wm` once step 3 lands: the detector reads environment
+  variables only, validates them with `stat`, `NoWm` is a real backend, and tests drive a fake.
+  Never run `niri msg`, `mmsg` or `hyprctl` against the live session in a test.
+- The AGS dock is the reference for behaviour, not code to copy: its geometry, curve and
+  interaction are recorded in `design/2026-12-11-dock-spike.md` and the roadmap.
+- `scripts/verify-dock-snapshots.sh` covers the dock's captures only; the bar's verifier and its
+  snapshots must stay byte-identical.
 
 ## Tests
 
@@ -122,5 +147,6 @@ sound, apps, items. JSONC; the first run writes defaults; most files reload whil
 
 - Do not commit or push unless asked; leave changes in the working tree.
 - If a commit is requested, use Conventional Commits scoped to the area: `feat(bar): ...`,
-  `fix(network): ...`, `test(sound): ...`.
+  `fix(network): ...`, `test(sound): ...`. A commit that closes a roadmap step ticks the step's
+  box in `docs/dock-roadmap.md` in the same commit.
 - Audio decisions live in local notes (ignored).
