@@ -1,10 +1,11 @@
-//! The dock's temporary colours.
+//! The dock's colours: the pill, its hairline and the placeholder tints.
 //!
-//! TODO(shared-theme): `omn-bar` is a binary crate, so the dock cannot import its `theme`
-//! module. These literals stand in for it and are the one thing to replace when the palette
-//! becomes shared. They are written in OKLCH so they read like the bar's own colours.
+//! The suite's theme crate owns the colour type and, from the dock's own config on, its palette
+//! file; the dock's keys are not in it yet, so these are the dock's defaults. The glass fill and
+//! its hairline stay a dock rule until the shared palette has a token for them. They are written
+//! in OKLCH so they read like the bar's colours.
 
-use rune::{Color, oklcha};
+use omn_theme::{Color, oklcha};
 
 /// The pill's fill: dark and slightly translucent normally, or white 18 % for the opt-in glass
 /// (`OMN_DOCK_GLASS=1` / `OMN_DOCK_BLUR=1`). Step 2 has no theme handling.

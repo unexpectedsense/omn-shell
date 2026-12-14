@@ -38,7 +38,7 @@ Three changes to that order since the first draft:
 
 The `wm::Wm` trait stays inside `omn-dock` for now. The bar adopts it in its own pending work; only
 then does it move to a shared workspace crate, together with the second implementation it needs.
-Creating that crate at step 0 with one implementation and one caller is churn.
+Creating that crate up front, with one implementation and one caller, is churn.
 
 ## Goal
 
@@ -64,28 +64,29 @@ Verified in this repository today:
 - The measurements of the spike are in `design/2026-12-11-dock-spike.md`: 0.00 % idle, 60 fps
   sweep, 37.5 % of one core for two displays.
 
-Missing, in the order below: a shared theme crate, a config file, real icons and the pinned list, a
-window-manager backend, interaction, a control socket, a Nix package, tuning with a full row, other
-compositors, and the parity gate.
+Missing, in the order below: a config file, real icons and the pinned list, a window-manager
+backend, interaction, a control socket, a Nix package, tuning with a full row, other compositors,
+and the parity gate.
 
 ## Steps
 
 Each heading carries the box the closing commit ticks. "Done when" is the check that commit has to
 pass; a step that leaves a switch behind is not done.
 
-### [ ] Step 0 — Share the theme and the JSONC reader
+### [x] Step 0 — Share the theme and the JSONC reader
 
-The dock has its own colour literals and no JSONC reader. `omn-bar` has both, but it is a binary
-crate, so the dock cannot import them (`crates/omn-dock/src/dock/theme.rs:3`).
+The dock had its own colour literals and no JSONC reader. `omn-bar` had both, but it is a binary
+crate, so the dock could not import them (`crates/omn-dock/src/dock/theme.rs:3`).
 
-- Add a workspace crate (for example `crates/omn-theme`) with the bar's `theme::jsonc::normalize`
-  and the palette loader/writer and its tokens (`crates/omn-bar/src/theme/jsonc.rs`,
-  `crates/omn-bar/src/theme/palette.rs`), moved without behaviour change.
-- `omn-bar` depends on it and re-exports the same paths; `omn-dock` drops `dock/theme.rs` and
-  takes its palette from the shared crate. The glass fill stays a dock rule until the palette has
-  a token for it.
-- Extend `crates/omn-bar/tests/architecture.rs`, or add the dock's own check, so the layer rule
-  covers the new crate and the dock's modules.
+- Added `crates/omn-theme` with the bar's `theme::jsonc::normalize` and the palette loader/writer
+  and its tokens (`crates/omn-bar/src/theme/jsonc.rs`,
+  `crates/omn-bar/src/theme/palette.rs`), moved without behaviour change. The loader takes the
+  component's folder and environment variable as arguments, so the dock keeps its own file.
+- `omn-bar` depends on it and re-exports the same paths; `omn-dock` builds its colour rules on the
+  shared `Color`. The palette struct is the bar's key set, so the pill and placeholder colours stay
+  dock rules until step 1 gives the dock its own keys.
+- Added `crates/omn-dock/tests/layers.rs`: the dock may not import `runtime` or `omn-bar`, and
+  `omn-theme` may not name either component.
 
 Done when: `cargo test --workspace` passes, the bar's snapshots are byte-identical under
 `scripts/verify-snapshots.sh`, both crates build against the shared crate, and neither
@@ -109,7 +110,7 @@ one key at a time:
 | `magnify` | sizes and factors | `dock.jsonc`, step 1 |
 | `dots.show` | bool, default `true` | `dock.jsonc`, read by step 4 |
 | `tooltip.enabled` | bool, default `true` | `dock.jsonc`, read by step 4 |
-| `theme` | `"light"` / `"dark"` | `dock.jsonc` as the mode; the colours themselves come from step 0's crate |
+| `theme` | `"light"` / `"dark"` | `dock.jsonc` as the mode; the colours load through step 0's palette loader |
 | `pinnedApps` | array of `{ id, cmd? }` | `dock.jsonc`, step 2 |
 | `specialIcon` | map of app id to icon name | `dock.jsonc`, step 2 |
 | `monitors` | `all`/`selected`, connectors, hot-plug | [Not yet decided](#not-yet-decided) |
@@ -599,9 +600,6 @@ mistaken for finished work.
   in for `dock.jsonc`.
 - **`TODO(icons)`** in `design/2026-12-11-dock-spike.md:456` — `INK_RATIO` and glyph
   normalisation wait for the real icon pass.
-- **`TODO(shared-theme)`** in `crates/omn-dock/src/dock/theme.rs:3` and
-  `crates/omn-dock/src/dock/layout.rs:18` — the dock's colour literals stand in for the bar's
-  palette, and the pill geometry stays its own until a third component needs it.
 - **`TODO(tune)`** in `crates/omn-dock/src/dock/mod.rs:56` — the "99 % in 150 ms" entry figure is
   AGS's curve, not a measurement of this dock.
 

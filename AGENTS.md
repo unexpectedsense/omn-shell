@@ -39,10 +39,14 @@ nix build .#omn-bar
 ## Layout
 
 The repository is a Cargo workspace: the root manifest holds the shared dependencies and one
-`[patch]` table, and `crates/omn-bar` is its only member. The layer rule and its allowlist live in
+`[patch]` table, and `crates/` holds three members: `omn-theme`, the base both components build on,
+and the binaries `omn-bar` and `omn-dock`. The bar's layer rule and its allowlist live in
 `docs/architecture.md`; `crates/omn-bar/tests/architecture.rs` enforces them. In short:
 `runtime -> bar -> modules -> (ui, desktop) -> (theme, i18n)`.
 
+- `crates/omn-theme/src/` — `lib.rs`, `jsonc.rs`, `palette.rs`: the JSONC reader and the palette
+  file's loader, writer and tokens, plus `Color` and `oklcha` re-exported from `rune`. The bar's
+  `theme/jsonc.rs` and `theme/palette.rs` are shims over it, so call sites keep their paths.
 - `crates/omn-bar/src/main.rs` — the entry point: crate docs, the module list, `fn main` and the
   crate-root re-exports (`Bar`, `SURFACE`, `WINDOW_H`, `Clock`, `epoch_ms`).
 - `crates/omn-bar/src/bar/` — the bar itself: `mod.rs` (state, `Setup`, `init`, popups, `poll`),
@@ -65,12 +69,12 @@ The repository is a Cargo workspace: the root manifest holds the shared dependen
   icon lookup).
 - `crates/omn-bar/src/ui/` — `panel.rs`, `slider.rs`, `toggle.rs`, `previews.rs`: component-neutral
   widgets.
-- `crates/omn-bar/src/theme/` — `palette.rs`, `jsonc.rs`, `settings.rs`;
-  `crates/omn-bar/src/i18n.rs` — message keys and catalogs.
+- `crates/omn-bar/src/theme/` — `palette.rs` and `jsonc.rs` (shims over `omn-theme`) and
+  `settings.rs` (the bar's own file); `crates/omn-bar/src/i18n.rs` — message keys and catalogs.
 - `crates/omn-dock/src/main.rs` — crate docs and the temporary `OMN_DOCK_*` switches;
   `crates/omn-dock/src/dock/` — `mod.rs` (geometry, curve, timing, env), `view.rs`, `layout.rs`,
-  `theme.rs` (colour literals), `previews.rs`, tests and motion gates;
-  `crates/omn-dock/src/runtime/mod.rs` — one bottom overlay per display.
+  `theme.rs` (the dock's colour rules on the shared `Color`), `previews.rs`, tests and motion
+  gates; `crates/omn-dock/src/runtime/mod.rs` — one bottom overlay per display.
 - `docs/superpowers/plans/` — plans; `design/` — design notes; `docs/architecture.md` — the layer
   rule; `docs/dock-roadmap.md` — the dock's steps (the only tracker for that work);
   `crates/omn-bar/snapshots/` — committed reference captures;
@@ -85,7 +89,8 @@ The repository is a Cargo workspace: the root manifest holds the shared dependen
 - `docs/dock-roadmap.md` is the only tracker for dock work: steps 0–9, each with its box.
   A commit that closes a step ticks that box in the same commit; `TODO.md` only points there.
 - The dock is a binary crate like the bar. It must not import from `omn-bar`, and the bar must
-  not depend on the dock: anything both need moves to a shared workspace crate (step 0).
+  not depend on the dock: anything both need moves to a shared workspace crate under `crates/`
+  (`omn-theme` is the first).
 - Every compositor call goes behind `wm::Wm` once step 3 lands: the detector reads environment
   variables only, validates them with `stat`, `NoWm` is a real backend, and tests drive a fake.
   Never run `niri msg`, `mmsg` or `hyprctl` against the live session in a test.

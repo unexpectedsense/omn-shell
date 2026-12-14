@@ -644,9 +644,10 @@ against a real black `Hello`.
 
 ## Architecture
 
-`omn-shell` is a Cargo workspace with two members, `crates/omn-bar` and `crates/omn-dock`. The
-root manifest holds the shared dependencies, one `[patch]` table and the shared lints. The bar's
-code is arranged in layers, and a file may import its own layer or anything below it:
+`omn-shell` is a Cargo workspace with three members: `crates/omn-theme`, the shared theme the
+other two build on, and the two components `crates/omn-bar` and `crates/omn-dock`. The root
+manifest holds the shared dependencies, one `[patch]` table and the shared lints. The bar's code is
+arranged in layers, and a file may import its own layer or anything below it:
 
 ```text
 runtime ──▶ bar ──▶ modules ──▶ ui, desktop ──▶ theme, i18n
@@ -656,11 +657,14 @@ runtime ──▶ bar ──▶ modules ──▶ ui, desktop ──▶ theme, i
 - `bar` is the bar's state, layout, regions and popups;
 - `modules` holds each feature's model, parsers, backends, providers, panels and previews;
 - `ui` and `desktop` are component-neutral widgets and the compositor/app integration;
-- `theme` and `i18n` are the base: the palette, the JSONC reader and the language tables.
+- `theme` and `i18n` are the base: the palette, the JSONC reader and the language tables. The
+  reader and the palette loader are re-exported from `omn-theme`, so the dock can parse its own
+  files with the same code.
 
-The dock is a separate member with its own `dock`/`runtime` split and its own snapshots. It must
-not import from `omn-bar`, which is a binary crate: code both need moves to a shared workspace
-crate (step 0 of the dock roadmap).
+The dock is a separate member with its own `dock`/`runtime` split and its own snapshots, and its
+own layer check (`crates/omn-dock/tests/layers.rs`). It must not import from `omn-bar`, which is a
+binary crate: the theme is already a workspace crate, and anything else both need moves the same
+way.
 
 `crates/omn-bar/tests/architecture.rs` checks every `crate::`/`super::` path under
 `crates/omn-bar/src/`, resolves reexports, and fails on a new upward import. A short allowlist

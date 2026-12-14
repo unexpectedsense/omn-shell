@@ -2136,6 +2136,7 @@ dependencies = [
 name = "omn-bar"
 version = "0.0.1"
 dependencies = [
+ "omn-theme",
  "rune",
  "serde_json",
  "zbus",
@@ -2145,7 +2146,16 @@ dependencies = [
 name = "omn-dock"
 version = "0.0.1"
 dependencies = [
+ "omn-theme",
  "rune",
+]
+
+[[package]]
+name = "omn-theme"
+version = "0.0.1"
+dependencies = [
+ "rune",
+ "serde_json",
 ]
 
 [[package]]

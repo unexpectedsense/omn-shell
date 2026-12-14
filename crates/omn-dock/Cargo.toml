@@ -6,6 +6,7 @@ license = "MIT"
 default-run = "omn-dock"
 
 [dependencies]
+omn-theme = { path = "../omn-theme" }
 rune.workspace = true
 
 [lints]

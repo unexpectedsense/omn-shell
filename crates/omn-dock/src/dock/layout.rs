@@ -12,11 +12,8 @@
 //! 1.12 ambient growth, while the pointer-anchored row has none (`1.0`), so its surface, headroom
 //! and peak are smaller. The rest row is identical in both modes; only the pointer inside changes.
 //!
-//! `omn-bar` is a binary crate, so nothing here can import its layout module; these numbers are
-//! the dock's own and stay in one place until a third component makes sharing worth it.
-//!
-//! TODO(shared-theme): move the palette and the pill geometry next to the bar's when it becomes
-//! a library.
+//! The palette now lives in `omn-theme`, so the colours are no longer this file's problem; the
+//! pill's geometry stays a dock rule, because no other component draws a pill.
 
 use std::f32::consts::PI;
 

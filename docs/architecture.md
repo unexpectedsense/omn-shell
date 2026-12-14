@@ -1,10 +1,11 @@
 # Architecture
 
-`omn-shell` is a Cargo workspace with two members today: `crates/omn-bar`, the bar, and
-`crates/omn-dock`, the dock. The root manifest holds the shared dependencies, the single `[patch]`
-table and the shared lints; the members hold the code. The layer rule below is the bar's; the dock
-has its own `dock`/`runtime` split, its own snapshots, and no import from `omn-bar` (a binary
-crate), so anything both need has to become a workspace crate.
+`omn-shell` is a Cargo workspace with three members today: `crates/omn-theme`, the theme the other
+two share, and the components `crates/omn-bar` (the bar) and `crates/omn-dock` (the dock). The root
+manifest holds the shared dependencies, the single `[patch]` table and the shared lints; the members
+hold the code. The layer rule below is the bar's; the dock has its own `dock`/`runtime` split, its
+own snapshots, its own coarse layer check (`crates/omn-dock/tests/layers.rs`), and no import from
+`omn-bar` (a binary crate).
 
 ## On disk
 
@@ -22,7 +23,11 @@ crate), so anything both need has to become a workspace crate.
 ├── crates/omn-dock/
 │   ├── Cargo.toml              # the member
 │   ├── src/                    # main.rs, dock/, runtime/
+│   ├── tests/                  # layers.rs
 │   └── snapshots/
+├── crates/omn-theme/
+│   ├── Cargo.toml              # the shared theme
+│   └── src/                    # lib.rs, jsonc.rs, palette.rs
 ├── design/                     # dated design notes
 ├── docs/                       # this file, the dock roadmap and the plans
 ├── scripts/                    # repo-level scripts (snapshot verification)
@@ -46,7 +51,7 @@ may import each other).
 | Bar | `crates/omn-bar/src/bar/` | The bar's state, layout, regions, widgets, tooltip/drawing of the frame |
 | Modules | `crates/omn-bar/src/modules/` | Feature models, parsers, backends, providers, panels, previews |
 | Components | `crates/omn-bar/src/ui/`, `crates/omn-bar/src/desktop/` | Reusable widgets, compositor IPC, app launching/icons |
-| Base | `crates/omn-bar/src/theme/`, `crates/omn-bar/src/i18n.rs` | Palette, JSONC reader, settings, language tables |
+| Base | `crates/omn-bar/src/theme/`, `crates/omn-bar/src/i18n.rs` | Palette, JSONC reader, settings, language tables; the reader and palette live in `crates/omn-theme/` |
 
 `modules` may import `ui` and `desktop`; the reverse is not allowed. `desktop` may import
 `theme`; `theme` never imports `desktop`.
@@ -152,10 +157,13 @@ they already have (tabs/sections, backend commands, reconnect logic), not by arb
 
 ## Sharing with a second component
 
-The bottom of the stack is deliberately component-neutral and is the first candidate to move into
-a shared crate:
+The bottom of the stack is deliberately component-neutral, and the first piece has already moved:
+the JSONC reader and the palette loader, writer and tokens live in `crates/omn-theme`, with the
+bar's `theme/jsonc.rs` and `theme/palette.rs` as shims. The rest stays in the bar until the dock
+needs it:
 
-- `theme` — palette tokens, JSONC normalisation, the settings reader;
+- `theme` — `settings.rs` (the bar's own file) plus, from `omn-theme`, the palette tokens and JSONC
+  normalisation;
 - `i18n` — message keys, catalogs, language switching;
 - `ui` — the generic panel, slider and toggle (they already import only `theme`);
 - `desktop` — niri IPC and the app/icon lookups.
@@ -165,7 +173,8 @@ What does **not** share as-is: `bar` (its state is the bar's composition and pop
 are already portable, the providers carry the overlay coupling in the allowlist.
 
 The workspace is the seam for that move: a shared crate becomes another member under `crates/`,
-and the root manifest already owns the dependencies, the Rune pin and the patches.
+as `omn-theme` did, and the root manifest already owns the dependencies, the Rune pin and the
+patches.
 
 ## Where does X go?
 
