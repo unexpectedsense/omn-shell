@@ -461,13 +461,13 @@ and keep the missing-icon fallback on the same box.
 - `Magnify::Full` (level A): the row packs and recentres, icons slide with `live_offset`, the
   pill widens. This is the live dock.
 - `Magnify::InPlace` (level B): icons stay on their rest slots and only scale; drawn rects
-  overlap and the pill keeps its width. `OMN_DOCK_MAGNIFY=in-place` (or `b`) selects it.
-- `OMN_DOCK_ICON_SIZE` (16..=96, default 24) and `OMN_DOCK_ITEMS` (1..=60, default 15) are the
-  temporary `TODO(config)` switches; out-of-range values clamp with a warning on stderr.
-- `OMN_DOCK_ANCHOR=pointer` selects the pointer anchor below; the default `center` keeps the
+  overlap and the pill keeps its width. `magnify.mode = "in-place"` selects it.
+- `magnify.icon_size` (16..=96, default 24) and `items` (1..=60, default 15) are `dock.jsonc`
+  keys since step 1; out-of-range values clamp with a warning on stderr.
+- `magnify.anchor = "pointer"` selects the pointer anchor below; the default `center` keeps the
   centred row and its approved captures. The mode is read once at start-up, so each mode sizes its
   overlay for its own worst case.
-- `OMN_DOCK_SWEEP=1` runs a 4 s internal left-to-right sweep at 60 Hz, with a 0.25 s hold on each
+- `sweep = true` runs a 4 s internal left-to-right sweep at 60 Hz, with a 0.25 s hold on each
   end, then rests. It crosses all 15 items, so both truncated ends are part of the measurement.
   A registered poll keeps an overlay on the monitor clock, so the runtime registers
   `.poll(dock::poll)` when the sweep is on or the anchor is `pointer`. The pointer poll returns
@@ -475,7 +475,7 @@ and keep the missing-icon fallback on the same box.
 
 ### The pointer anchor
 
-The centred row is the approved behaviour; `OMN_DOCK_ANCHOR=pointer` is an opt-in alternative that
+The centred row is the approved behaviour; `magnify.anchor = "pointer"` is an opt-in alternative that
 keeps the rest point under the pointer fixed instead. The row is one continuous map, not a per-slot
 sampling: with the rest coordinate `u`, the pointer `p` and one global gain `g`, the bell is
 
@@ -530,7 +530,7 @@ the rest `4`.
 
 The motion is one gain, not per-icon smoothing. `aim` starts a 150 ms `EASE_OUT` ramp to `g = 1`
 on entry and, on exit, keeps the last pointer position and ramps to `g = 0` over
-`OMN_DOCK_OUT_MS` after the usual grace; only `g` is animated, the pointer is raw, and every
+`timing.out` after the usual grace; only `g` is animated, the pointer is raw, and every
 bound value is snapped from the map each frame. That also removes the old per-icon springs: a
 headless release `Runtime` stepping 6,000 frames at 60 fps costs **63.6 µs/frame** for the pointer
 row, against **112.5 µs/frame** for the old sampled rule (earlier harness) and **102.9 µs/frame**
@@ -541,19 +541,19 @@ while the near border slides away; at rest the band is exactly the pill.
 ### The way out
 
 The exit is a grace plus two returns. `Timing` holds one set per dock, so a test can pin the old
-values; the live dock reads the three temporary `TODO(config)` switches:
+values; the live dock reads the three keys from `dock.jsonc` (step 1):
 
-| switch | default | range | role |
+| key | default | range | role |
 |---|---|---|---|
-| `OMN_DOCK_EXIT_DELAY_MS` | 120 | 0..=1000 | input band armed and row held after the pointer leaves |
-| `OMN_DOCK_OUT_MS` | 150 | 20..=2000 | bell and slide back to rest (99 %) |
-| `OMN_DOCK_BASE_OUT_MS` | 200 | 20..=2000 | shared 1.12 -> 1 expansion back to rest (99 %) |
+| `timing.exit_delay` | 120 | 0..=1000 | input band armed and row held after the pointer leaves |
+| `timing.out` | 150 | 20..=2000 | bell and slide back to rest (99 %) |
+| `timing.base_out` | 200 | 20..=2000 | shared 1.12 -> 1 expansion back to rest (99 %) |
 
 The entry (150 ms) is untouched. In the centred row Rune's `Rect` binding has one animation for
 both directions, so the pill's rect still uses the 150 ms entry curve both ways and the band's
 rect is instant both ways; the grace lives entirely in the hover, which is why the whole rest
 waits, not just the input region. In pointer mode the single gain eases back to `0` over
-`OMN_DOCK_OUT_MS` after the same grace, and there is no separate base return because there is no
+`timing.out` after the same grace, and there is no separate base return because there is no
 ambient expansion.
 
 Measured by `the_exit_reaches_ninety_percent_within_the_target`, on a controlled 1 ms clock, from
@@ -673,13 +673,13 @@ implementation. `the_exit_scenes_descend_from_the_peak_to_rest` guards the seque
 
 ### Glass and blur
 
-Two opt-in switches (`TODO(config)`) change the pill's fill without touching geometry:
+Two `dock.jsonc` keys (step 1) change the pill's fill without touching geometry:
 
-| switch | fill | border | compositor |
+| key | fill | border | compositor |
 |---|---|---|---|
 | unset | dark panel, `oklcha(0.20, 0.012, 265, 0.86)` | `oklcha(0.32, …, 0.72)` | none |
-| `OMN_DOCK_GLASS=1` | white at 18 % | white at 30 %, 1 pt | none |
-| `OMN_DOCK_BLUR=1` | white at 18 % | white at 30 %, 1 pt | `WindowBackdrop::Blur` |
+| `style.glass = true` | white at 18 % | white at 30 %, 1 pt | none |
+| `style.blur = true` | white at 18 % | white at 30 %, 1 pt | `WindowBackdrop::Blur` |
 
 The blur request goes through Rune's Wayland backdrop (`ext_background_effect_v1`, with
 `org_kde_kwin_blur_manager` as the fallback). niri 26.04 advertises the protocol, and

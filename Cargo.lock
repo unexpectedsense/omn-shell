@@ -2148,6 +2148,7 @@ version = "0.0.1"
 dependencies = [
  "omn-theme",
  "rune",
+ "serde_json",
 ]
 
 [[package]]

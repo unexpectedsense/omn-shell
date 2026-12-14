@@ -46,8 +46,8 @@ pub(crate) fn view(s: &Dock, _cx: &mut Cx<Dock>) -> El {
         .absolute(pill_rect[0], pill_rect[1])
         .w(pill_rect[2])
         .h(pill_rect[3])
-        .fill(theme::pill(s.style.glass))
-        .border(1.0, theme::border(s.style.glass))
+        .fill(theme::pill(s.style.glass, s.theme))
+        .border(1.0, theme::border(s.style.glass, s.theme))
         .radius(g.radius);
     if !frozen {
         pill = if s.anchor == Anchor::Pointer {

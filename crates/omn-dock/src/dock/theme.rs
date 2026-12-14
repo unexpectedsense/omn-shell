@@ -1,28 +1,45 @@
 //! The dock's colours: the pill, its hairline and the placeholder tints.
 //!
-//! The suite's theme crate owns the colour type and, from the dock's own config on, its palette
-//! file; the dock's keys are not in it yet, so these are the dock's defaults. The glass fill and
-//! its hairline stay a dock rule until the shared palette has a token for them. They are written
-//! in OKLCH so they read like the bar's colours.
+//! `dock.jsonc` picks the dark or light mode; the colours are still this file's built-ins. The
+//! suite's theme crate owns the colour type and the palette loader, but the dock's keys are not in
+//! that loader's set yet, so a dock palette file is a later step. The glass fill and its hairline
+//! stay a dock rule. They are written in OKLCH so they read like the bar's colours.
 
 use omn_theme::{Color, oklcha};
 
-/// The pill's fill: dark and slightly translucent normally, or white 18 % for the opt-in glass
-/// (`OMN_DOCK_GLASS=1` / `OMN_DOCK_BLUR=1`). Step 2 has no theme handling.
-pub(crate) fn pill(glass: bool) -> Color {
+/// The pill's dark or light colours, chosen by `dock.jsonc`'s `theme` key.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Theme {
+    /// The dark slate panel the dock has drawn since its first step.
+    #[default]
+    Dark,
+    /// A light panel for a light desktop.
+    Light,
+}
+
+/// The pill's fill: dark and slightly translucent normally, white 18 % for the opt-in glass, or
+/// a light panel for the light theme. `glass` wins over the theme.
+pub(crate) fn pill(glass: bool, theme: Theme) -> Color {
     if glass {
         oklcha(1.0, 0.0, 0.0, 0.18)
     } else {
-        oklcha(0.20, 0.012, 265.0, 0.86)
+        match theme {
+            Theme::Dark => oklcha(0.20, 0.012, 265.0, 0.86),
+            Theme::Light => oklcha(0.97, 0.004, 265.0, 0.88),
+        }
     }
 }
 
-/// The pill's hairline: white 30 % over glass, a point lighter than the dark fill otherwise.
-pub(crate) fn border(glass: bool) -> Color {
+/// The pill's hairline: white 30 % over glass, a point lighter than the dark fill otherwise, and
+/// a soft grey over the light fill.
+pub(crate) fn border(glass: bool, theme: Theme) -> Color {
     if glass {
         oklcha(1.0, 0.0, 0.0, 0.30)
     } else {
-        oklcha(0.32, 0.014, 265.0, 0.72)
+        match theme {
+            Theme::Dark => oklcha(0.32, 0.014, 265.0, 0.72),
+            Theme::Light => oklcha(0.72, 0.012, 265.0, 0.55),
+        }
     }
 }
 
@@ -41,4 +58,21 @@ pub(crate) fn label() -> Color {
 /// PNG can be read and hashed without a wallpaper behind it. The live dock never draws it.
 pub(crate) fn snapshot_backdrop() -> Color {
     oklcha(0.16, 0.02, 265.0, 1.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_two_themes_choose_different_pill_fills() {
+        assert_ne!(pill(false, Theme::Dark), pill(false, Theme::Light));
+        assert_ne!(border(false, Theme::Dark), border(false, Theme::Light));
+    }
+
+    #[test]
+    fn glass_paints_the_same_white_in_both_themes() {
+        assert_eq!(pill(true, Theme::Dark), pill(true, Theme::Light));
+        assert_eq!(border(true, Theme::Dark), border(true, Theme::Light));
+    }
 }

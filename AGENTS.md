@@ -71,10 +71,12 @@ and the binaries `omn-bar` and `omn-dock`. The bar's layer rule and its allowlis
   widgets.
 - `crates/omn-bar/src/theme/` — `palette.rs` and `jsonc.rs` (shims over `omn-theme`) and
   `settings.rs` (the bar's own file); `crates/omn-bar/src/i18n.rs` — message keys and catalogs.
-- `crates/omn-dock/src/main.rs` — crate docs and the temporary `OMN_DOCK_*` switches;
-  `crates/omn-dock/src/dock/` — `mod.rs` (geometry, curve, timing, env), `view.rs`, `layout.rs`,
+- `crates/omn-dock/src/main.rs` — crate docs;
+  `crates/omn-dock/src/dock/` — `mod.rs` (geometry, curve, timing), `view.rs`, `layout.rs`,
+  `config.rs` (`dock.jsonc`: path, parse, write-on-first-run, watcher stamp),
   `theme.rs` (the dock's colour rules on the shared `Color`), `previews.rs`, tests and motion
-  gates; `crates/omn-dock/src/runtime/mod.rs` — one bottom overlay per display.
+  gates; `crates/omn-dock/src/runtime/mod.rs` — one bottom overlay per display and the
+  `dock.jsonc` watcher.
 - `docs/superpowers/plans/` — plans; `design/` — design notes; `docs/architecture.md` — the layer
   rule; `docs/dock-roadmap.md` — the dock's steps (the only tracker for that work);
   `crates/omn-bar/snapshots/` — committed reference captures;
@@ -124,6 +126,13 @@ and the binaries `omn-bar` and `omn-dock`. The bar's layer rule and its allowlis
 `~/.config/omynix/apps/omn-bar/*.jsonc`, overridable with `OMN_BAR_*`: colours, battery, network,
 sound, apps, items. JSONC; the first run writes defaults; most files reload while the bar runs
 (`sound.jsonc` is read at start-up). Invalid values warn and keep the default.
+
+`~/.config/omynix/apps/omn-dock/dock.jsonc`, overridable with `OMN_DOCK_CONFIG`: the icon size,
+the placeholder count, the magnification mode and anchor, the three exit timings, the glass and
+blur fills, the theme and the internal sweep. Same contract: JSONC, a documented default on the
+first run, out-of-range values clamp, invalid values warn and keep the default. The anchor and
+the sweep are start-up only because they size the surface and decide the poll; a change there
+warns that a restart is needed. The watcher reads the file, never a press path.
 
 ## Rune rules that apply here
 

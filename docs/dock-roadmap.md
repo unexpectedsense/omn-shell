@@ -57,16 +57,15 @@ Verified in this repository today:
 - `crates/omn-dock` is a workspace member. It draws one bottom `wlr-layer-shell` surface per
   display, centred, with the AGS proportions: one icon size drives every length, the row magnifies
   under the pointer, the pill widens continuously, and only the pill's height is reserved.
-- Two magnification modes (`OMN_DOCK_MAGNIFY=full|in-place`) and two row anchors
-  (`OMN_DOCK_ANCHOR=center|pointer`), the entry/exit timings, the glass and blur fills, and an
-  internal sweep for measurement, all through `OMN_DOCK_*` switches clamped with a warning.
+- Two magnification modes (`magnify.mode`) and two row anchors (`magnify.anchor`), the three exit
+  timings, the glass and blur fills, the dark or light theme and an internal sweep for measurement,
+  all read from `dock.jsonc` (step 1).
 - Snapshots and a verifier: `crates/omn-dock/snapshots/` and `scripts/verify-dock-snapshots.sh`.
 - The measurements of the spike are in `design/2026-12-11-dock-spike.md`: 0.00 % idle, 60 fps
   sweep, 37.5 % of one core for two displays.
 
-Missing, in the order below: a config file, real icons and the pinned list, a window-manager
-backend, interaction, a control socket, a Nix package, tuning with a full row, other compositors,
-and the parity gate.
+Missing, in the order below: real icons and the pinned list, a window-manager backend, interaction,
+a control socket, a Nix package, tuning with a full row, other compositors, and the parity gate.
 
 ## Steps
 
@@ -95,7 +94,7 @@ Done when: `cargo test --workspace` passes, the bar's snapshots are byte-identic
 
 Depends on: nothing.
 
-### [ ] Step 1 — `dock.jsonc`
+### [x] Step 1 — `dock.jsonc`
 
 `~/.config/omynix/apps/omn-dock/dock.jsonc`, overridable with `OMN_DOCK_CONFIG`. JSONC, defaults
 written on the first run, followed while the dock runs — the same contract as the bar's files.
@@ -110,22 +109,36 @@ one key at a time:
 | `magnify` | sizes and factors | `dock.jsonc`, step 1 |
 | `dots.show` | bool, default `true` | `dock.jsonc`, read by step 4 |
 | `tooltip.enabled` | bool, default `true` | `dock.jsonc`, read by step 4 |
-| `theme` | `"light"` / `"dark"` | `dock.jsonc` as the mode; the colours load through step 0's palette loader |
+| `theme` | `"light"` / `"dark"` | `dock.jsonc` as the mode; the dark and light colours are built in until a dock palette file lands |
 | `pinnedApps` | array of `{ id, cmd? }` | `dock.jsonc`, step 2 |
 | `specialIcon` | map of app id to icon name | `dock.jsonc`, step 2 |
 | `monitors` | `all`/`selected`, connectors, hot-plug | [Not yet decided](#not-yet-decided) |
 | `autoHide` | `{ enabled, delay }` | [Not yet decided](#not-yet-decided) |
 
 - Replace every `TODO(config)` switch: icon size, item count, magnify mode, anchor, the three
-  timings, glass and blur, and the sweep (`crates/omn-dock/src/main.rs:33`,
-  `crates/omn-dock/src/dock/mod.rs:35`, `:70`, `:114`, `:227`, `:245`).
-- Invalid values warn once and keep the default; out-of-range values clamp, as they do today.
+  timings, glass and blur, and the sweep, all of which lived in `crates/omn-dock/src/dock/mod.rs`.
+- Invalid values warn once and keep the default; out-of-range values clamp, as they did before.
 - Reloading a file updates a running dock without a restart and without touching the press path.
+  The anchor and the sweep are the exception: they are read at start-up because they size the
+  surface and decide whether the overlay registers a poll, so a change there warns and needs a
+  restart.
 - Grow the schema in the later steps that need it: `pinnedApps` and `specialIcon` in step 2,
   `pinnedApps` edits and the popup keys in step 4.
 
+The file step 1 ships: `magnify.icon_size` (16..=96), `magnify.mode` (`full`/`in-place`),
+`magnify.anchor` (`center`/`pointer`, start-up), `items` (1..=60, the placeholders step 2
+replaces), `timing.exit_delay` (0..=1000 ms), `timing.out` and `timing.base_out` (20..=2000 ms),
+`style.glass`, `style.blur` (implies `glass`), `theme` (`dark`/`light`) and `sweep` (start-up,
+internal). `crates/omn-dock/src/dock/config.rs` owns the parse, the write-on-first-run and the
+stamp; the watcher in `crates/omn-dock/src/runtime/mod.rs` applies a reload to every display.
+
 Done when: a fresh HOME produces a documented file, every `OMN_DOCK_*` tuning switch is gone,
 editing the file changes the live dock, and parse/clamp/default tests cover each key.
+
+Observed on one install (2026-12-14): with `OMN_DOCK_CONFIG` pointing at a scratch file, editing
+`theme` recoloured the running pill and `magnify.icon_size`/`items` resized both surfaces live
+(570 × 73 to 436 × 121), while a new `magnify.anchor` warned that a restart is needed. A fresh
+`RUNE_DIRS_ROOT` produced the documented file on the first run.
 
 Depends on: step 0 (reader and defaults pattern).
 
@@ -582,22 +595,19 @@ mistaken for finished work.
 - **The sticky exit is only measured internally.** The input band stays armed for 120 ms after the
   pointer leaves, so a re-entry in the headroom does not restart from rest
   (`crates/omn-dock/src/dock/mod.rs:70-88`). Every number so far comes from the internal sweep;
-  no real pointer has crossed the dock. `OMN_DOCK_EXIT_DELAY_MS`, `OMN_DOCK_OUT_MS` and
-  `OMN_DOCK_BASE_OUT_MS` are the temporary switches, and step 7 has to re-measure the grace with a
-  pointer and a 30-entry row.
+  no real pointer has crossed the dock. `timing.exit_delay`, `timing.out` and `timing.base_out`
+  in `dock.jsonc` are the knobs, and step 7 has to re-measure the grace with a pointer and a
+  30-entry row.
 - **The sweep cost is a two-display worst case.** 60 fps on both displays and 37.5 % of one core,
   0.00 % idle; the per-frame cost is mostly fixed, so 5 → 30 items costs 1.9x and a 4x wider
   surface. In real use only the dock under the pointer animates and the other display rests, so
   the reported number is not a live one. The sweep also drives both docks at once by design
   (`design/2026-12-11-dock-spike.md:617-650`).
-- **Blur has never been seen against a wallpaper.** `OMN_DOCK_GLASS=1` and `OMN_DOCK_BLUR=1` paint
+- **Blur has never been seen against a wallpaper.** `style.glass` and `style.blur` paint
   the same fill; blur adds Rune's `ext_background_effect_v1` request, and niri only applies it to a
   namespace whose `layer-rule` sets `blur true`. The rule for `omn-dock` is documented and **not
   applied** (`design/2026-12-11-dock-spike.md:674-701`). A headless frame has no compositor behind
   it, so `dock-glass` and `dock-blur` are byte-identical and prove the fill, not the blur.
-- **`TODO(config)`** in `crates/omn-dock/src/main.rs:33` and
-  `crates/omn-dock/src/dock/mod.rs:35`, `:70`, `:114`, `:227`, `:245` — every switch that stands
-  in for `dock.jsonc`.
 - **`TODO(icons)`** in `design/2026-12-11-dock-spike.md:456` — `INK_RATIO` and glyph
   normalisation wait for the real icon pass.
 - **`TODO(tune)`** in `crates/omn-dock/src/dock/mod.rs:56` — the "99 % in 150 ms" entry figure is

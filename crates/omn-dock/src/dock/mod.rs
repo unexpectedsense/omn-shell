@@ -4,10 +4,13 @@ use std::time::Duration;
 
 use rune::{Live, Tx};
 
+pub(crate) mod config;
 pub(crate) mod layout;
 pub(crate) mod previews;
 pub(crate) mod theme;
 pub(crate) mod view;
+
+use self::theme::Theme;
 
 #[cfg(test)]
 mod motion_tests;
@@ -31,8 +34,6 @@ pub(crate) enum Magnify {
 /// rest point under the pointer keeps its screen position, so the near side grows and the far
 /// side contracts when the bell is truncated at an end. The pointer mode has no ambient expansion
 /// (`1.0`); only the bell grows, and the rest row is the same in both modes.
-///
-/// TODO(config): `OMN_DOCK_ANCHOR` is temporary; the anchor will come from the dock's JSONC file.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Anchor {
     /// The row is centred on the surface (the current default).
@@ -66,9 +67,6 @@ pub(crate) const ENTRY_SECONDS: f32 = 0.150;
 /// Rune's `Rect` binding has a single animation for both directions, so the whole rest waits for
 /// `exit_delay`; the row then returns with `out` and the shared expansion with `base_out`. The
 /// entry is fixed at 150 ms.
-///
-/// TODO(config): the three `OMN_DOCK_*_MS` switches are temporary; they will come from the
-/// dock's JSONC file.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Timing {
     /// How long the input band stays armed and the row stays magnified after the pointer leaves.
@@ -107,95 +105,11 @@ impl Default for Timing {
     }
 }
 
-/// The pill's drawing style. `OMN_DOCK_GLASS=1` paints the white 18 % glass with its 1 pt
-/// border; `OMN_DOCK_BLUR=1` adds the compositor blur and implies the same fill, because blur
-/// behind an opaque pill would never show.
-///
-/// TODO(config): both switches are temporary; they will come from the dock's JSONC file.
+/// The pill's drawing style from `dock.jsonc`: the white glass fill instead of the dark panel.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Style {
     /// White glass instead of the dark temporary panel.
     pub(crate) glass: bool,
-}
-
-impl Style {
-    /// The style from the environment: either switch turns the glass fill on.
-    pub(crate) fn from_env() -> Self {
-        Self {
-            glass: glass_enabled() || blur_enabled(),
-        }
-    }
-}
-
-/// Read a boolean switch. Unset, empty, `0`, `false`, `no` and `off` are all "off"; the four
-/// conventional spellings of true are "on".
-fn flag_from_env(var: &str) -> bool {
-    match std::env::var_os(var) {
-        None => false,
-        Some(raw) => {
-            let raw = raw.to_string_lossy();
-            matches!(raw.trim(), "1" | "true" | "yes" | "on")
-        }
-    }
-}
-
-/// `OMN_DOCK_GLASS=1`: white 18 % glass and a 1 pt border, no compositor blur.
-pub(crate) fn glass_enabled() -> bool {
-    flag_from_env("OMN_DOCK_GLASS")
-}
-
-/// `OMN_DOCK_BLUR=1`: the glass fill plus Rune's Wayland backdrop blur.
-pub(crate) fn blur_enabled() -> bool {
-    flag_from_env("OMN_DOCK_BLUR")
-}
-
-/// Read a duration switch in milliseconds and return it in seconds, clamped. A bad value warns
-/// and keeps `default`; the live dock must never refuse to start over a tuning knob.
-fn ms_from_env(var: &str, default: f32, min: f32, max: f32) -> f32 {
-    let Some(raw) = std::env::var_os(var) else {
-        return default;
-    };
-    let raw = raw.to_string_lossy();
-    let Ok(value) = raw.trim().parse::<f32>() else {
-        eprintln!(
-            "omn-dock: {var}={raw:?} is not a number; using {} ms",
-            default * 1000.0
-        );
-        return default;
-    };
-    let seconds = value / 1000.0;
-    if !seconds.is_finite() {
-        eprintln!(
-            "omn-dock: {var}={value} is not a finite number; using {} ms",
-            default * 1000.0
-        );
-        return default;
-    }
-    let clamped = seconds.clamp(min, max);
-    if clamped != seconds {
-        eprintln!(
-            "omn-dock: {var}={value} is outside {}..={} ms; using {} ms",
-            min * 1000.0,
-            max * 1000.0,
-            clamped * 1000.0
-        );
-    }
-    clamped
-}
-
-/// The exit timings from the environment. No switch changes the entry, which stays 150 ms.
-pub(crate) fn timing_from_env() -> Timing {
-    Timing {
-        // A grace over a second reads as a stuck row, and under one frame as no grace at all.
-        exit_delay: ms_from_env(
-            "OMN_DOCK_EXIT_DELAY_MS",
-            Timing::DEFAULT.exit_delay,
-            0.0,
-            1.0,
-        ),
-        out: ms_from_env("OMN_DOCK_OUT_MS", Timing::DEFAULT.out, 0.020, 2.0),
-        base_out: ms_from_env("OMN_DOCK_BASE_OUT_MS", Timing::DEFAULT.base_out, 0.020, 2.0),
-    }
 }
 
 /// The shared expansion's entry easing: AGS's `BASE_LERP 0.2` reaches 99 % in 344 ms. The exit
@@ -214,75 +128,6 @@ pub(crate) fn anim_band() -> rune::Anim {
 pub(crate) const SWEEP_SECONDS: f64 = 4.0;
 /// Seconds the sweep rests on each end, so the truncated bell is part of the measurement.
 pub(crate) const SWEEP_HOLD: f64 = 0.25;
-
-/// Whether this process should run the internal sweep. The runtime registers the poll only when
-/// it is on: a poll keeps an overlay on the monitor clock, and the live dock rests between
-/// gestures.
-pub(crate) fn sweep_enabled() -> bool {
-    std::env::var_os("OMN_DOCK_SWEEP").is_some()
-}
-
-/// The icon size from the environment, clamped to [`layout::ICON_MIN`]..=[`layout::ICON_MAX`].
-///
-/// TODO(config): this is a temporary switch; the size will come from the dock's JSONC file.
-pub(crate) fn icon_size() -> f32 {
-    let Some(raw) = std::env::var_os("OMN_DOCK_ICON_SIZE") else {
-        return layout::ICON_DEFAULT;
-    };
-    let raw = raw.to_string_lossy();
-    let Ok(value) = raw.trim().parse::<f32>() else {
-        eprintln!(
-            "omn-dock: OMN_DOCK_ICON_SIZE={raw:?} is not a number; using {}",
-            layout::ICON_DEFAULT
-        );
-        return layout::ICON_DEFAULT;
-    };
-    clamp_icon(value)
-}
-
-/// The item count from the environment, clamped to [`layout::ITEMS_MIN`]..=[`layout::ITEMS_MAX`].
-///
-/// TODO(config): this is a temporary switch; the row will come from the dock's JSONC file.
-pub(crate) fn items() -> usize {
-    let Some(raw) = std::env::var_os("OMN_DOCK_ITEMS") else {
-        return layout::ITEMS_DEFAULT;
-    };
-    let raw = raw.to_string_lossy();
-    let Ok(value) = raw.trim().parse::<i64>() else {
-        eprintln!(
-            "omn-dock: OMN_DOCK_ITEMS={raw:?} is not an integer; using {}",
-            layout::ITEMS_DEFAULT
-        );
-        return layout::ITEMS_DEFAULT;
-    };
-    clamp_items(value)
-}
-
-/// Clamp a size to the accepted range, warning when it had to change.
-fn clamp_icon(value: f32) -> f32 {
-    let clamped = value.clamp(layout::ICON_MIN, layout::ICON_MAX);
-    if clamped != value {
-        eprintln!(
-            "omn-dock: OMN_DOCK_ICON_SIZE={value} is outside {}=..={}; using {clamped}",
-            layout::ICON_MIN,
-            layout::ICON_MAX
-        );
-    }
-    clamped
-}
-
-/// Clamp a count to the accepted range, warning when it had to change.
-fn clamp_items(value: i64) -> usize {
-    let clamped = value.clamp(layout::ITEMS_MIN as i64, layout::ITEMS_MAX as i64) as usize;
-    if clamped as i64 != value {
-        eprintln!(
-            "omn-dock: OMN_DOCK_ITEMS={value} is outside {}=..={}; using {clamped}",
-            layout::ITEMS_MIN,
-            layout::ITEMS_MAX
-        );
-    }
-    clamped
-}
 
 /// A frozen, real pose: the values the live dock draws after a fixed time, so a headless scene
 /// can paint exactly that frame. `scales` already include the shared expansion.
@@ -331,6 +176,8 @@ pub(crate) struct Dock {
     pub(crate) timing: Timing,
     /// The pill's fill and border style.
     pub(crate) style: Style,
+    /// The dark or light pill colours.
+    pub(crate) theme: Theme,
     /// A frozen pose from a real exit sequence, painted verbatim by the view. Only the exit
     /// snapshots set it; the live dock and the settled scenes leave it `None`.
     pub(crate) capture: Option<Capture>,
@@ -367,6 +214,7 @@ impl Dock {
             ramp: None,
             timing: Timing::DEFAULT,
             style: Style::default(),
+            theme: Theme::Dark,
             capture: None,
             scales: pose.bell.iter().map(|s| Live::new(*s)).collect(),
             expansion: Live::new(pose.expansion),
@@ -376,40 +224,53 @@ impl Dock {
             rises: pose.rises,
             slots: pose.slots,
             pressed: None,
-            sweep: sweep_enabled(),
+            sweep: false,
             sweep_start: None,
             sweep_done: false,
         }
     }
 
-    /// The geometry the live dock starts with: the temporary size, count and anchor switches.
-    pub(crate) fn from_env(mode: Magnify) -> Self {
-        let anchor = anchor_from_env();
-        Self::new(
-            Geometry::from_icon_size(icon_size(), anchor.ambient()).with_items(items()),
-            mode,
-        )
-        .with_anchor(anchor)
-        .with_timing(timing_from_env())
-        .with_style(Style::from_env())
-    }
-
-    /// The exit timings the live dock starts with: the temporary `OMN_DOCK_*_MS` switches.
+    /// The exit timings this dock runs with, from `dock.jsonc`.
     pub(crate) fn with_timing(mut self, timing: Timing) -> Self {
         self.timing = timing;
         self
     }
 
-    /// The pill style the live dock starts with: the temporary `OMN_DOCK_GLASS`/`_BLUR` switches.
+    /// The pill style this dock runs with, from `dock.jsonc`.
     pub(crate) fn with_style(mut self, style: Style) -> Self {
         self.style = style;
         self
     }
 
-    /// The anchor the live dock starts with: the temporary `OMN_DOCK_ANCHOR` switch.
+    /// The row anchor this dock runs with, from `dock.jsonc`.
     pub(crate) fn with_anchor(mut self, anchor: Anchor) -> Self {
         self.anchor = anchor;
         self
+    }
+
+    /// The dark or light pill colours from `dock.jsonc`.
+    pub(crate) fn with_theme(mut self, theme: Theme) -> Self {
+        self.theme = theme;
+        self
+    }
+
+    /// Apply a reloaded `dock.jsonc` to a running dock. A new size, count or mode rebuilds the
+    /// per-icon `Live`s and rests the row; the other keys change in place.
+    pub(crate) fn reload(&mut self, config: &config::Config) {
+        let geometry = config.geometry();
+        if geometry != self.geometry || config.mode != self.mode {
+            let backdrop = self.backdrop;
+            let capture = self.capture.take();
+            *self = config.dock();
+            self.backdrop = backdrop;
+            self.capture = capture;
+            return;
+        }
+        self.timing = config.timing;
+        self.style = Style {
+            glass: config.glass,
+        };
+        self.theme = config.theme;
     }
 
     /// Aim every bound value at the settled pose for `pointer`; `snap` lands immediately
@@ -575,35 +436,10 @@ impl Default for Dock {
     }
 }
 
-/// The magnification mode the live dock starts with. `OMN_DOCK_MAGNIFY=in-place` (or `b`) is the
-/// constant switch to the fallback; anything else keeps the full curve.
-pub(crate) fn mode_from_env() -> Magnify {
-    let value = std::env::var_os("OMN_DOCK_MAGNIFY").map(|v| v.to_string_lossy().into_owned());
-    match value.as_deref() {
-        Some("in-place" | "b" | "B") => Magnify::InPlace,
-        _ => Magnify::Full,
-    }
-}
-
-/// The anchor named by `value`: `pointer` (or `p`/`P`) opts in, and everything else keeps the
-/// centred default. The switch is read at startup, like the size and count.
-fn anchor_from_name(value: Option<&str>) -> Anchor {
-    match value.map(str::trim) {
-        Some("pointer" | "p" | "P") => Anchor::Pointer,
-        _ => Anchor::Center,
-    }
-}
-
-/// The anchor the live dock starts with. `OMN_DOCK_ANCHOR=center` (or unset) is the current
-/// behaviour until the pointer anchor is approved; `OMN_DOCK_ANCHOR=pointer` opts in.
-pub(crate) fn anchor_from_env() -> Anchor {
-    let value = std::env::var_os("OMN_DOCK_ANCHOR").map(|v| v.to_string_lossy().into_owned());
-    anchor_from_name(value.as_deref())
-}
-
-/// The state the live dock starts from: the environment's size and count.
+/// The state a headless scene starts from: the built-in defaults. Every scene resets the dock it
+/// needs, so a capture never depends on the user's `dock.jsonc`.
 pub(crate) fn init() -> Dock {
-    Dock::from_env(mode_from_env())
+    Dock::default()
 }
 
 /// The sweep's x at time `t`, or `None` once the pass is over and the dock should rest. The pass
@@ -625,7 +461,8 @@ pub(crate) fn sweep_x(t: f64, first: f32, last: f32) -> Option<f32> {
 }
 
 /// The internal sweep: no real mouse, one left-to-right pass at 60 Hz with a hold on each end,
-/// then rest. It is the cost measurement's driver and is off unless `OMN_DOCK_SWEEP` is set.
+/// then rest. It is the cost measurement's driver and is off unless `dock.jsonc`'s `sweep` key
+/// is true.
 ///
 /// Without the sweep, the pointer row's single gain ramp is the only thing this poll drives: it
 /// wakes at 60 Hz while the entry or exit runs, and then returns `false` without asking for

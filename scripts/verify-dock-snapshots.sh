@@ -59,8 +59,8 @@ shot dock-5       dock-5        261.168x72.23232
 shot dock-5-rest  dock-5-rest   261.168x72.23232
 shot dock-30-rest dock-30-rest  1033.168x72.23232
 
-# The opt-in glass, at the same pose as dock-dark: `OMN_DOCK_GLASS=1` is this fill, and
-# `OMN_DOCK_BLUR=1` sits the same fill over the compositor blur (not part of a headless frame,
+# The opt-in glass, at the same pose as dock-dark: `style.glass` is this fill, and
+# `style.blur` sits the same fill over the compositor blur (not part of a headless frame,
 # so dock-blur is byte-identical to dock-glass and pins the fill, not a simulated blur).
 shot dock-glass   dock-glass    569.968x72.23232
 shot dock-blur    dock-blur     569.968x72.23232
@@ -74,7 +74,7 @@ shot dock-exit-180 dock-exit-180 569.968x72.23232
 shot dock-exit-240 dock-exit-240 569.968x72.23232
 shot dock-exit-300 dock-exit-300 569.968x72.23232
 
-# The opt-in pointer anchor (`OMN_DOCK_ANCHOR=pointer`), 15 items at 24 pt on its own
+# The opt-in pointer anchor (`magnify.anchor` = "pointer"), 15 items at 24 pt on its own
 # `530.8 x 65.136` surface: no ambient expansion, the rest row is still 430 wide, and the
 # continuous map keeps the rest point under the pointer fixed, so the pill fills the surface
 # across the full bell and only the near border contracts on the end items.

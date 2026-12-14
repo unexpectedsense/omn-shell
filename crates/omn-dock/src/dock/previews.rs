@@ -1,9 +1,9 @@
 //! The headless states `--scene` renders.
 //!
-//! The live dock has one geometry (from `OMN_DOCK_ICON_SIZE`, `OMN_DOCK_ITEMS` and
-//! `OMN_DOCK_ANCHOR`); these scenes pin the icon size, the item count, the anchor and the pointer,
-//! and snap the `Live`s, so a capture never depends on `--at` or on an animation still running.
-//! `dock-dark` is the golden the verify script checks; the others show the full bell, the
+//! The live dock has one geometry (from `dock.jsonc`); these scenes pin the icon size, the item
+//! count, the anchor and the pointer, and snap the `Live`s, so a capture never depends on `--at`,
+//! on an animation still running, or on the user's settings. `dock-dark` is the golden the verify
+//! script checks; the others show the full bell, the
 //! truncated bells at the ends, both rest states, the size range, the opt-in glass and the exit
 //! sequence. The eight `dock-pointer-*` scenes are the pointer-anchored row at items 8, 5, 3, 2
 //! and 1 and the mirrored 15, 14 and 13; they use the smaller pointer-mode surface. The six
@@ -35,7 +35,7 @@ fn scene(s: &mut Dock, icon: f32, items: usize, mode: Magnify, focus: Option<usi
         mode,
     );
     s.backdrop = true;
-    // A capture must not be driven by the internal sweep, even if it is enabled in the env.
+    // A capture must not be driven by the internal sweep, even if `dock.jsonc` enables it.
     s.sweep = false;
     match focus {
         Some(i) => {
@@ -128,13 +128,13 @@ fn dock_pointer_13(s: &mut Dock) {
 }
 
 /// The opt-in glass: the same pose as `dock-dark`, with the white 18 % fill and its hairline.
-/// `OMN_DOCK_GLASS=1` draws exactly this against the desktop.
+/// `style.glass` draws exactly this against the desktop.
 fn dock_glass(s: &mut Dock) {
     scene(s, 24.0, 15, Magnify::Full, Some(7));
     s.style.glass = true;
 }
 
-/// `OMN_DOCK_BLUR=1`: the same glass fill plus `WindowBackdrop::Blur`. The compositor blur is not
+/// `style.blur`: the same glass fill plus `WindowBackdrop::Blur`. The compositor blur is not
 /// part of a headless frame, so this PNG is byte-identical to `dock-glass`; it pins the fill the
 /// blur sits behind, not a simulated blur.
 fn dock_blur(s: &mut Dock) {

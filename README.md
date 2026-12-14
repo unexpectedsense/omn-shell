@@ -21,17 +21,19 @@ headroom takes no input.
 
 ```sh
 cargo run -p omn-dock          # ./target/debug/omn-dock
-OMN_DOCK_ITEMS=30 cargo run -p omn-dock
+OMN_DOCK_CONFIG=/tmp/dock.jsonc cargo run -p omn-dock
 ```
 
-The geometry, the curve and every switch that stands in for its configuration are documented in
-the crate (`crates/omn-dock/src/main.rs`): `OMN_DOCK_ICON_SIZE`, `OMN_DOCK_ITEMS`,
-`OMN_DOCK_MAGNIFY`, `OMN_DOCK_ANCHOR`, `OMN_DOCK_EXIT_DELAY_MS`, `OMN_DOCK_OUT_MS`,
-`OMN_DOCK_BASE_OUT_MS`, `OMN_DOCK_GLASS`, `OMN_DOCK_BLUR` and the internal `OMN_DOCK_SWEEP`.
-Bad values warn and clamp. `scripts/verify-dock-snapshots.sh` checks the captures in
-`crates/omn-dock/snapshots/`.
+The dock's settings live in `~/.config/omynix/apps/omn-dock/dock.jsonc` (or `$OMN_DOCK_CONFIG`):
+the icon size, the placeholder count, the magnification mode and anchor, the three exit timings,
+the glass and blur fills, the dark or light theme and the internal sweep. It is JSONC, written
+with documented defaults on the first run and followed while the dock runs; a bad value warns and
+keeps the default, and an out-of-range one clamps. The anchor and the sweep are read at start-up
+because they size the surface and decide the poll, so changing either needs a restart. The
+geometry and the curve are documented in the crate (`crates/omn-dock/src/main.rs`).
+`scripts/verify-dock-snapshots.sh` checks the captures in `crates/omn-dock/snapshots/`.
 
-The dock has no config file, no window-manager integration, no interaction and no package yet.
+The dock has no window-manager integration, no interaction and no package yet.
 [`docs/dock-roadmap.md`](docs/dock-roadmap.md) is the step-by-step plan to parity with the AGS
 dock, and the only place that work is tracked.
 

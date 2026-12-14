@@ -8,6 +8,7 @@ default-run = "omn-dock"
 [dependencies]
 omn-theme = { path = "../omn-theme" }
 rune.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

@@ -805,19 +805,19 @@ fn the_exit_scenes_descend_from_the_peak_to_rest() {
 
 #[test]
 fn the_glass_style_is_white_18_and_a_white_hairline() {
-    let glass = theme::pill(true);
+    let glass = theme::pill(true, Theme::Dark);
     assert!(close(glass.a, 0.18), "white at 18 %, got {}", glass.a);
     assert!(
         close(glass.r, 1.0) && close(glass.g, 1.0) && close(glass.b, 1.0),
         "the glass fill is white"
     );
     assert_ne!(
-        theme::pill(false),
+        theme::pill(false, Theme::Dark),
         glass,
         "the dark panel stays the default"
     );
     assert!(
-        close(theme::border(true).a, 0.30),
+        close(theme::border(true, Theme::Dark).a, 0.30),
         "the glass hairline is white at 30 %"
     );
 
@@ -909,16 +909,6 @@ fn a_headless_scene_settles_on_the_first_frame() {
 }
 
 #[test]
-fn the_size_and_count_switches_clamp() {
-    assert!(close(clamp_icon(10.0), ICON_MIN));
-    assert!(close(clamp_icon(200.0), ICON_MAX));
-    assert!(close(clamp_icon(24.0), 24.0));
-    assert_eq!(clamp_items(0), ITEMS_MIN);
-    assert_eq!(clamp_items(500), ITEMS_MAX);
-    assert_eq!(clamp_items(15), 15);
-}
-
-#[test]
 fn the_sweep_covers_both_ends() {
     let g = Geometry::from_icon_size(24.0, EXPANSION).with_items(15);
     let first = g.item_center(0);
@@ -985,14 +975,7 @@ fn simpson(f: impl Fn(f32) -> f32, a: f32, b: f32, n: usize) -> f32 {
 }
 
 #[test]
-fn the_anchor_switch_defaults_to_center_and_parses_pointer() {
-    assert_eq!(anchor_from_name(None), Anchor::Center);
-    assert_eq!(anchor_from_name(Some("center")), Anchor::Center);
-    assert_eq!(anchor_from_name(Some("centre")), Anchor::Center);
-    assert_eq!(anchor_from_name(Some("")), Anchor::Center);
-    assert_eq!(anchor_from_name(Some("pointer")), Anchor::Pointer);
-    assert_eq!(anchor_from_name(Some(" p ")), Anchor::Pointer);
-    assert_eq!(anchor_from_name(Some("P")), Anchor::Pointer);
+fn the_anchor_decides_the_ambient_growth() {
     assert!(close(Anchor::Center.ambient(), EXPANSION));
     assert!(close(Anchor::Pointer.ambient(), 1.0));
 }
