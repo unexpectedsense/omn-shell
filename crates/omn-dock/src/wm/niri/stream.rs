@@ -148,6 +148,12 @@ impl Io for Cli {
         if self.stop.load(Ordering::Relaxed) {
             return None;
         }
+        // A stream that ended (or was killed) stays a zombie until it is waited on; reap the last
+        // child before this connection replaces it.
+        if let Some(mut previous) = lock(&self.child).take() {
+            drop(previous.kill());
+            drop(previous.wait());
+        }
         let mut child = Command::new("niri")
             .args(["msg", "--json", "event-stream"])
             .stdin(Stdio::null())
