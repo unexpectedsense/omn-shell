@@ -69,6 +69,7 @@
 mod apps;
 mod dock;
 mod runtime;
+mod wm;
 
 fn main() {
     // The migration is a one-shot file operation, dispatched before any window exists: a

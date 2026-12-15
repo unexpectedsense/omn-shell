@@ -400,12 +400,12 @@ Hyprland can do the same. Two options, and the owner picks one:
 
 - **(a) Fixed order, warn once.** Check in a fixed order (Hyprland, niri, Mango) and accept the
   first that validates; when a second one also validates, print one warning naming both. Simple,
-  predictable, and `OMN_WM` is the documented escape. **Recommended.**
+  predictable, and `OMN_WM` is the documented escape. **Picked by the owner, 2026-12-14.**
 - **(b) Ambiguity is an error.** If more than one validates, print one warning, fall back to the
   desktop name, and end in `NoWm` when that is no better. Safer against a stale socket, but it
   makes a working nested session fail for a reason the user did not cause.
 
-Until the owner decides, the code follows (a), and `OMN_WM` overrides either way.
+The code follows (a), and `OMN_WM` overrides either way.
 
 Tests inject a map of variables plus the set of paths that exist; the detector takes them as
 arguments instead of reading the process environment, so every case below runs with no session:
