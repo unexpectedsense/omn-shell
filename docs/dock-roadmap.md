@@ -63,12 +63,15 @@ Verified in this repository today:
 - The pinned list (`pinnedApps`) with real icons resolved through the `.desktop` database and the
   GTK icon theme, `specialIcon` overrides, a labelled fallback for an unresolved id, and the scans
   and decodes off the UI thread; an empty list hides the dock (step 2).
+- The window-manager layer: environment detection, a niri backend following `niri msg --json
+  event-stream` with reconnect and shutdown, a no-window-manager backend and a fake; every dock
+  keeps the running set (step 3).
 - Snapshots and a verifier: `crates/omn-dock/snapshots/` and `scripts/verify-dock-snapshots.sh`.
 - The measurements of the spike are in `design/2026-12-11-dock-spike.md`: 0.00 % idle, 60 fps
   sweep, 37.5 % of one core for two displays.
 
-Missing, in the order below: a window-manager backend, interaction,
-a control socket, a Nix package, tuning with a full row, other compositors, and the parity gate.
+Missing, in the order below: interaction, a control socket, a Nix package, tuning with a full row,
+other compositors, and the parity gate.
 
 ## Steps
 
@@ -205,7 +208,7 @@ Landed as `omn-dock --migrate-ags [PATH]`, which writes `<dock.jsonc>.new` and n
 settings; `apps::migrate` tests cover the order, `cmd`, the dropped malformed entries, the kept
 target keys and the invalid-JSON error, and `README.md` has both the command and the manual route.
 
-### [ ] Step 3 — Window-manager integration, niri first
+### [x] Step 3 — Window-manager integration, niri first
 
 - Add `crates/omn-dock/src/wm/`: the neutral trait and `Window`, the detector, the niri backend,
   a backend for "no window manager", and a fake for tests. See
@@ -223,6 +226,13 @@ target keys and the invalid-JSON error, and `README.md` has both the command and
 Done when: on niri, opening, focusing and closing windows updates the dock's running set with no
 polling; killing niri stops the stream and a restart reconnects; every test drives the fake and
 never runs `niri msg`.
+
+Checked 2026-12-15 (**observed on one install**): two windows opened grew the set, a focus moved
+it, a close removed the id, and four idle seconds printed no trace. Killing the dock's own
+`event-stream` child cleared the set and the next retry refilled it, reaping the old child and
+repeating no warning. The full niri stop and restart is **to confirm**: it was not run because it
+can take the session down. The dock exited with SIGTERM and left no `niri msg` child; Ctrl+C from
+a terminal was not the path used.
 
 Depends on: nothing (step 4 needs it).
 
