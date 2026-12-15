@@ -4,12 +4,16 @@ use std::sync::Mutex;
 
 use super::{Window, Wm, WmEvent};
 
+/// The event callback `Wm::subscribe` takes, named so the field keeps clippy's type-complexity
+/// lint quiet.
+type Callback = Box<dyn Fn(WmEvent) + Send>;
+
 /// A scripted backend: a fixed window list, recorded presses, and a callback the test drives.
 pub(crate) struct Fake {
     windows: Mutex<Vec<Window>>,
     focused: Mutex<Vec<String>>,
     closed: Mutex<Vec<String>>,
-    on_event: Mutex<Option<Box<dyn Fn(WmEvent) + Send>>>,
+    on_event: Mutex<Option<Callback>>,
 }
 
 impl Fake {

@@ -5,6 +5,11 @@
 //! by the opaque id string the compositor gave. Nothing here reads the environment or spawns a
 //! process; the detector and the niri backend are their own modules.
 
+// The layer is wired into the runtime by Task 7 of the step-3 plan; until then its items have no
+// production caller. Remove this allow when the runtime task lands.
+#![allow(dead_code)]
+
+mod detect;
 #[cfg(test)]
 mod fake;
 mod no_wm;
