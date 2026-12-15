@@ -46,7 +46,9 @@ this:
    the icon directories `$XDG_DATA_HOME/icons`, `~/.icons` and `<XDG_DATA_DIRS>/icons` plus their
    `pixmaps`. `specialIcon` matches the pin's id first and then its `StartupWMClass`, ignoring case
    and a `.desktop` suffix; the first value the theme actually has wins. The icon draws in its
-   theme box, as AGS draws it, not cropped to its ink.
+   theme box, as AGS draws it, not cropped to its ink, and an SVG rasterizes at the size the
+   magnified icon reaches, so the zoom never upscales a rest-size bitmap; at rest Rune minifies it
+   with its mip chain.
 3. An id that resolves to nothing draws its first letter on a muted tint, so the slot stays legible.
 
 The scans happen off the UI thread, and the decoded images are cached by app list, icon size and

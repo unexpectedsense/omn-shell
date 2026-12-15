@@ -1693,6 +1693,37 @@ fn a_real_icon_draws_in_its_slot_and_a_missing_one_falls_back() {
     );
 }
 
+/// The raster must not be smaller than the box the magnified square draws into: an SVG decoded at
+/// the rest size is upscaled by `MAX_SCALE * EXPANSION` and softens under the pointer.
+#[test]
+fn icons_decode_at_the_drawn_peak() {
+    let g = Geometry::from_icon_size(24.0, Anchor::Center.ambient()).with_items(1);
+    let mut dock = Dock::new(g, Magnify::Full)
+        .with_scale(2.0)
+        .with_apps(apps::fixtures::apps(1));
+    dock.load_icons_blocking();
+    let image = dock.icons.get(0).expect("the fixture SVG decodes");
+    let peak = (g.peak() * 2.0).ceil() as u32;
+    assert_eq!(
+        image.size(),
+        Some([peak, peak]),
+        "the icon decodes at the peak it is drawn at, display scale included"
+    );
+}
+
+/// A huge icon and a dense display would otherwise decode at 710 px per slot; the raster stops at
+/// 256 px so the 60-pin cap keeps its byte budget.
+#[test]
+fn a_huge_icon_caps_its_raster() {
+    let g = Geometry::from_icon_size(96.0, Anchor::Center.ambient()).with_items(1);
+    let mut dock = Dock::new(g, Magnify::Full)
+        .with_scale(3.0)
+        .with_apps(apps::fixtures::apps(1));
+    dock.load_icons_blocking();
+    let image = dock.icons.get(0).expect("the fixture SVG decodes");
+    assert_eq!(image.size(), Some([256, 256]));
+}
+
 #[test]
 fn the_slot_holds_still_while_the_icon_decodes() {
     let g = Geometry::from_icon_size(24.0, Anchor::Center.ambient()).with_items(2);

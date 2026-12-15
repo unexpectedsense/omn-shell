@@ -106,9 +106,12 @@ launch-or-focus).
 5. Then `pixmaps/<name>.svg|.png` across the roots.
 6. No file: `Missing`.
 
-Rune decodes the chosen file on its worker (`ImageCache::file`, which rasterizes an SVG to the
-drawn size at the window scale), so no new dependency. The AGS rule is kept: the glyph is drawn in
-its box as the theme provides it, internal padding included. No per-pixel crop.
+Rune decodes the chosen file on its worker (`ImageCache::file`), so no new dependency. An SVG
+rasterizes to the peak the magnified square reaches (the icon size times `MAX_SCALE * EXPANSION`)
+at the window scale, capped at 256 device pixels: decoding at the rest size would be upscaled under
+the pointer and soften, while the cap keeps the list's bytes bounded. At rest the same raster is
+minified through Rune's prefiltered mips. The AGS rule is kept: the glyph is drawn in its box as
+the theme provides it, internal padding included. No per-pixel crop.
 
 ## Drawing
 
@@ -130,8 +133,8 @@ its box as the theme provides it, internal padding included. No per-pixel crop.
   (from `display.scale` when the overlay is built). `setup` stores the waker and loads the icons.
 - `Icons` holds one image per entry and is rebuilt only when the list, the icon size or the scale
   changes (one comparison over `(id, source)`); `ImageCache` is content-addressed, so an unchanged
-  file is not decoded twice. Bound: the pinned cap (60) times the largest icon
-  (96 pt at 3x, about 330 KB each with mips, worst case under 20 MB; typically under 1 MB).
+  file is not decoded twice. Bound: the pinned cap (60) times the 256 px raster cap (about
+  350 KB each with mips, worst case under 21 MB; typically under 1 MB).
 - The watcher resolves only when `pinnedApps` or `specialIcon` changed; otherwise it applies the
   rest of the config as today. A resolution is delivered to every display through `update_if`,
   which loads the images with that dock's waker.

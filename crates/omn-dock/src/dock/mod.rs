@@ -308,13 +308,13 @@ impl Dock {
             return;
         };
         self.icons
-            .load(waker, self.scale, self.geometry.icon, &self.apps);
+            .load(waker, self.scale, self.geometry.peak(), &self.apps);
     }
 
     /// Decode the current list before the frame, for a headless scene or a test.
     pub(crate) fn load_icons_blocking(&mut self) {
         self.icons
-            .load_blocking(self.scale, self.geometry.icon, &self.apps);
+            .load_blocking(self.scale, self.geometry.peak(), &self.apps);
     }
 
     /// Apply a reloaded `dock.jsonc` to a running dock. A new size, count or mode rebuilds the

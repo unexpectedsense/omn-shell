@@ -16,8 +16,10 @@
 //! `specialIcon` entry for the id (or its `StartupWMClass`, ignoring case and a `.desktop`
 //! suffix) overrides the theme name. An id that resolves to nothing draws its first letter on a
 //! muted tint instead, so the slot never goes blank. The scans run on the watcher thread, not
-//! during a frame, and the decoded images are cached by list, icon size and display scale; a
-//! decode in flight paints nothing rather than moving the row.
+//! during a frame, and the decoded images are cached by list, decode size and display scale; a
+//! decode in flight paints nothing rather than moving the row. An SVG rasterizes at the size the
+//! magnified square reaches (`2.2 * 1.12` times the icon size), capped at 256 device pixels, so
+//! the zoom never upscales a rest-size bitmap; at rest the raster is minified through its mips.
 //!
 //! Under the pointer the row magnifies with the AGS curve: the icon under the pointer reaches
 //! `2.2`, its neighbours less, all icons grow another `1.12` on a slower easing, and the tallest
