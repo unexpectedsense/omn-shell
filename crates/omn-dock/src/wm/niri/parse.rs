@@ -1,17 +1,45 @@
-//! niri's JSON parsers: the window snapshot and the workspace-output map.
+//! niri's JSON parsers: the window snapshot, the workspace-output map and one event line.
 
 use std::collections::BTreeMap;
 
 use serde_json::Value;
 
-use super::RawWindow;
+use super::{Change, RawWindow};
 
 /// Every window niri reports, in its order. A record without a numeric `id` is dropped; the
 /// nullable fields become empty strings or `None`.
 pub(super) fn windows_json(text: &str) -> Option<Vec<RawWindow>> {
     let value: Value = serde_json::from_str(text).ok()?;
-    let array = value.as_array()?;
-    Some(array.iter().filter_map(window).collect())
+    Some(windows(value.as_array()?))
+}
+
+/// The id → output name map the snapshot needs to name each window's display.
+pub(super) fn workspaces_json(text: &str) -> Option<BTreeMap<u64, String>> {
+    let value: Value = serde_json::from_str(text).ok()?;
+    Some(workspaces(value.as_array()?))
+}
+
+/// One `niri msg --json event-stream` line. A known key with a body of the wrong shape is `None`;
+/// a key this dock does not follow is `Change::Ignored`.
+pub(super) fn event_json(line: &str) -> Option<Change> {
+    let value: Value = serde_json::from_str(line).ok()?;
+    let object = value.as_object()?;
+    let (key, body) = object.iter().next()?;
+    Some(match key.as_str() {
+        "WindowsChanged" => Change::Windows(windows(body.get("windows")?.as_array()?)),
+        "WorkspacesChanged" => Change::Workspaces(workspaces(body.get("workspaces")?.as_array()?)),
+        "WindowOpenedOrChanged" => Change::Opened(window(body.get("window")?)?),
+        "WindowClosed" => Change::Closed(body.get("id")?.as_u64()?),
+        "WindowFocusChanged" => Change::Focused(body.get("id").and_then(Value::as_u64)),
+        "WindowUrgencyChanged" => {
+            Change::Urgency(body.get("id")?.as_u64()?, body.get("urgent")?.as_bool()?)
+        }
+        _ => Change::Ignored,
+    })
+}
+
+fn windows(array: &[Value]) -> Vec<RawWindow> {
+    array.iter().filter_map(window).collect()
 }
 
 fn window(value: &Value) -> Option<RawWindow> {
@@ -25,20 +53,15 @@ fn window(value: &Value) -> Option<RawWindow> {
     })
 }
 
-/// The id → output name map the snapshot needs to name each window's display.
-pub(super) fn workspaces_json(text: &str) -> Option<BTreeMap<u64, String>> {
-    let value: Value = serde_json::from_str(text).ok()?;
-    let array = value.as_array()?;
-    Some(
-        array
-            .iter()
-            .filter_map(|workspace| {
-                let id = workspace.get("id")?.as_u64()?;
-                let output = workspace.get("output")?.as_str()?.to_owned();
-                Some((id, output))
-            })
-            .collect(),
-    )
+fn workspaces(array: &[Value]) -> BTreeMap<u64, String> {
+    array
+        .iter()
+        .filter_map(|workspace| {
+            let id = workspace.get("id")?.as_u64()?;
+            let output = workspace.get("output")?.as_str()?.to_owned();
+            Some((id, output))
+        })
+        .collect()
 }
 
 fn text(value: &Value, key: &str) -> String {
