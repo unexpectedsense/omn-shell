@@ -225,16 +225,23 @@ target keys and the invalid-JSON error, and `README.md` has both the command and
 - Reconnect when the stream ends, with a growing wait, and stop the child when the dock exits.
 
 Done when: on niri, opening, focusing and closing windows updates the dock's running set with no
-polling; killing niri stops the stream and a restart reconnects; every test drives the fake and
-never runs `niri msg`.
+polling; a stream that ends stops the set and the next retry reconnects; every test drives the fake
+and never runs `niri msg`. A compositor restart is not part of this criterion: niri names its IPC
+socket with its pid and the dock is a Wayland client, so it ends with the compositor; a replacement
+dock detects the new session at start-up, like the first one.
 
 Checked 2026-12-15 (**observed on one install**): two windows opened grew the set, a focus moved
 it, a close removed the id, and four idle seconds printed no trace. Killing the dock's own
 `event-stream` child cleared the set and the next retry refilled it, repeating no warning. A first
 run exposed the killed child as `<defunct>`; the next connection now reaps the previous child, and
-a rerun after the fix showed one new child and no zombie. The full niri stop and restart is **to
-confirm**: it was not run because it can take the session down. The dock exited with SIGTERM and
-left no `niri msg` child; Ctrl+C from a terminal was not the path used.
+a rerun after the fix showed one new child and no zombie. The full niri stop and restart was not
+run because it can take the session down; the same-process reconnect it asked for cannot work
+anyway — the `NIRI_SOCKET` this dock inherited ends in the running compositor's pid (**observed on
+one install**, 2026-12-15) and `niri msg` uses only that variable (**read in source**:
+`niri-ipc/src/socket.rs`), so after a restart it dials a path that no longer exists — and a client
+cannot rejoin a compositor that exited (**to confirm** by observation, if anyone ever tries it).
+The dock exited with SIGTERM and left no `niri msg` child; Ctrl+C from a terminal was not the path
+used.
 
 Depends on: nothing (step 4 needs it).
 

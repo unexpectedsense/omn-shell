@@ -69,8 +69,10 @@ Hyprland, niri, Mango and one warning lists every compositor that validated, not
 
 Only niri has a backend today. At connect it runs `niri msg --json windows` and `niri msg --json
 workspaces`, then follows `niri msg --json event-stream`; a stream that ends is retried after 1, 2,
-4, 8 and then 10 seconds, and a decoded event resets the wait. Nothing polls. A Mango or Hyprland
-session lands in the no-window-manager backend with one warning until step 8 of the roadmap.
+4, 8 and then 10 seconds, and a decoded event resets the wait. Nothing polls. A compositor restart
+is not a reconnect: the dock is a Wayland client, so it ends with the compositor, and the next dock
+detects the new session at start-up. A Mango or Hyprland session lands in the no-window-manager
+backend with one warning until step 8 of the roadmap.
 
 Step 3 stores the set of running windows in each dock; the running dots and the window popup that
 read it are step 4. The event names and JSON shapes are **read in source** (`niri-ipc/src/lib.rs`);
