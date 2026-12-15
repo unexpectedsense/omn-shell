@@ -1,4 +1,4 @@
-//! The dock's colours: the pill, its hairline and the placeholder tints.
+//! The dock's colours: the pill, its hairline and the fallback glyph tints.
 //!
 //! `dock.jsonc` picks the dark or light mode; the colours are still this file's built-ins. The
 //! suite's theme crate owns the colour type and the palette loader, but the dock's keys are not in
@@ -43,13 +43,14 @@ pub(crate) fn border(glass: bool, theme: Theme) -> Color {
     }
 }
 
-/// One muted tint per placeholder icon, so the row reads as five distinct squares.
+/// One muted tint per app whose icon did not resolve, so the fallback glyphs read as distinct
+/// squares.
 pub(crate) fn item(i: usize) -> Color {
     const HUES: [f32; 5] = [265.0, 210.0, 160.0, 25.0, 330.0];
     oklcha(0.70, 0.09, HUES[i % HUES.len()], 0.95)
 }
 
-/// The index inside a placeholder: near-white, legible on every tint above.
+/// The initial inside a fallback glyph: near-white, legible on every tint above.
 pub(crate) fn label() -> Color {
     oklcha(0.96, 0.004, 265.0, 0.92)
 }

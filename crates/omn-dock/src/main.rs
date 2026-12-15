@@ -1,10 +1,23 @@
 //! `omn-dock`: a bottom dock for the niri compositor.
 //!
-//! Step 3 of the dock spike: one `wlr-layer-shell` surface per display, anchored to the bottom
-//! edge and centred, drawing a rounded pill with placeholder squares (1, 2, 3...) whose colours
-//! cycle. Every length derives from one icon size with the AGS proportions: gap 4/24, horizontal
-//! padding 7/24, 7/24 above the row and 6/24 below it (the running-app dot strip), a 5/24 radius
-//! and a flush bottom edge.
+//! One `wlr-layer-shell` surface per display, anchored to the bottom edge and centred, drawing a
+//! rounded pill with the pinned apps' icons in `pinnedApps` order. Every length derives from one
+//! icon size with the AGS proportions: gap 4/24, horizontal padding 7/24, 7/24 above the row and
+//! 6/24 below it (the running-app dot strip), a 5/24 radius and a flush bottom edge.
+//!
+//! Each pin is an app id. Its `.desktop` entry is looked up by `<id>.desktop` (case-insensitively)
+//! in `$XDG_DATA_HOME/applications` and then every `$XDG_DATA_DIRS/*/applications`, falling back
+//! to a matching `Name`; the entry supplies `Name`, `Icon`, `Exec` and `StartupWMClass`. The
+//! `Icon` name travels through the GTK icon theme (`gtk-icon-theme-name` from `gtk-4.0` or
+//! `gtk-3.0` `settings.ini`, default `hicolor`), its `Inherits` chain, then `$XDG_DATA_HOME/icons`,
+//! `~/.icons`, `<XDG_DATA_DIRS>/icons` and their `pixmaps`, probing `scalable/apps`, the sized
+//! `apps` directories from 512 down to 16, flat `apps` and `pixmaps`. The icon is drawn in its
+//! theme box into the item square, with no per-pixel ink crop, exactly where AGS draws it; a
+//! `specialIcon` entry for the id (or its `StartupWMClass`, ignoring case and a `.desktop`
+//! suffix) overrides the theme name. An id that resolves to nothing draws its first letter on a
+//! muted tint instead, so the slot never goes blank. The scans run on the watcher thread, not
+//! during a frame, and the decoded images are cached by list, icon size and display scale; a
+//! decode in flight paints nothing rather than moving the row.
 //!
 //! Under the pointer the row magnifies with the AGS curve: the icon under the pointer reaches
 //! `2.2`, its neighbours less, all icons grow another `1.12` on a slower easing, and the tallest
@@ -31,15 +44,18 @@
 //!
 //! The settings live in `~/.config/omynix/apps/omn-dock/dock.jsonc`, or `$OMN_DOCK_CONFIG`:
 //! JSONC, written with documented defaults on the first run and followed while the dock runs. It
-//! holds the icon size (16..=96, default 24), the placeholder count (1..=60, default 15), the
+//! holds `pinnedApps` (an ordered array of `{ "id", "cmd"? }`, 0..=60; an empty list hides the
+//! dock), `specialIcon` (app id to icon-theme name), the icon size (16..=96, default 24), the
 //! magnification mode, the anchor, the three exit timings, the glass and blur fills, the theme
 //! and the internal sweep. An invalid value warns once and keeps its default; an out-of-range one
 //! clamps. The anchor and the sweep are read at start-up because they size the surface and decide
-//! whether the overlay registers a poll; every other key applies to a running dock.
+//! whether the overlay registers a poll; every other key applies to a running dock, including a
+//! changed pinned list, which re-resolves and resizes the row without a restart.
 //!
 //! ```sh
 //! cargo run -p omn-dock
 //! OMN_DOCK_CONFIG=/tmp/dock.jsonc cargo run -p omn-dock
+//! omn-dock --migrate-ags            # carry the AGS pinned list into dock.jsonc.new
 //! cargo run -p omn-dock -- --scene dock-pointer-8 \
 //!   --snap crates/omn-dock/snapshots/dock-pointer-8.png \
 //!   --size 530.8x65.136 --scale 2 --theme dark --at 1.0
@@ -48,9 +64,26 @@
 
 #![forbid(unsafe_code)]
 
+mod apps;
 mod dock;
 mod runtime;
 
 fn main() {
+    // The migration is a one-shot file operation, dispatched before any window exists: a
+    // `--migrate-ags` run on a headless box must never wait for a compositor.
+    let mut args = std::env::args_os().skip(1);
+    if let Some(first) = args.next()
+        && first == "--migrate-ags"
+    {
+        let source = args.next();
+        match apps::migrate::run(source.as_deref()) {
+            Ok(path) => println!("wrote {}", path.display()),
+            Err(err) => {
+                eprintln!("omn-dock: {err}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     runtime::run();
 }

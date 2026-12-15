@@ -8,6 +8,7 @@
 //! The file is read off the frame and press paths: at start-up, and by the watcher thread. A
 //! handler that only moves a `Live` never touches it.
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -19,14 +20,17 @@ use serde_json::{Map, Value};
 use super::layout::{self, Geometry};
 use super::theme::Theme;
 use super::{Anchor, Dock, Magnify, Style, Timing};
+use crate::apps::{self, Pin};
 
 /// The dock's settings.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Config {
     /// The icon size in points, 16..=96.
     pub(crate) icon_size: f32,
-    /// The placeholder count, 1..=60. Step 2 replaces it with the pinned list.
-    pub(crate) items: usize,
+    /// The apps in the dock, left to right. An empty list hides the dock.
+    pub(crate) pinned: Vec<Pin>,
+    /// Per-app icon overrides, matched on the id or the `StartupWMClass`.
+    pub(crate) special: BTreeMap<String, String>,
     /// Full magnification or in-place scaling.
     pub(crate) mode: Magnify,
     /// The row anchor, read at start-up because the surface is sized for it.
@@ -37,7 +41,7 @@ pub(crate) struct Config {
     pub(crate) glass: bool,
     /// The compositor backdrop; implies `glass`.
     pub(crate) blur: bool,
-    /// The pill and placeholder colours.
+    /// The pill and fallback colours.
     pub(crate) theme: Theme,
     /// The internal 60 fps measurement sweep, read at start-up.
     pub(crate) sweep: bool,
@@ -47,7 +51,8 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             icon_size: layout::ICON_DEFAULT,
-            items: layout::ITEMS_DEFAULT,
+            pinned: Vec::new(),
+            special: BTreeMap::new(),
             mode: Magnify::Full,
             anchor: Anchor::Center,
             timing: Timing::DEFAULT,
@@ -58,56 +63,6 @@ impl Default for Config {
         }
     }
 }
-
-/// The file the first run writes.
-const FIRST_RUN: &str = r##"{
-  // The row's magnification. The icon size is in logical points; the row clamps it to
-  // 16..=96 and warns. The curve's factors (a 2.2 peak, the shared 1.12 growth and a 0.12
-  // rise) are built in until a later step exposes them.
-  "magnify": {
-    // The square each item occupies at rest.
-    "icon_size": 24,
-
-    // "full" spreads the row and widens the pill; "in-place" keeps every item on its rest
-    // slot and only scales it.
-    "mode": "full",
-
-    // "center" keeps the magnified row centred on the display; "pointer" keeps the rest
-    // point under the pointer. Read at start-up: it sizes the surface and decides whether
-    // the overlay registers a poll, so a change needs a restart.
-    "anchor": "center"
-  },
-
-  // Placeholder squares until a later step pins real apps (1..=60).
-  "items": 15,
-
-  // Milliseconds. The entry is fixed at 150 ms; these three run the exit.
-  "timing": {
-    // Grace after the pointer leaves before the row starts back (0..=1000).
-    "exit_delay": 120,
-
-    // The row's return to rest (20..=2000).
-    "out": 150,
-
-    // The shared 1.12 growth's return to rest (20..=2000).
-    "base_out": 200
-  },
-
-  // The pill. "glass" paints the white 18 % fill and its white hairline; "blur" also asks
-  // the compositor for a blurred backdrop, which needs a layer rule, and implies "glass".
-  "style": {
-    "glass": false,
-    "blur": false
-  },
-
-  // The dock's colours: "dark" (the default slate) or "light".
-  "theme": "dark",
-
-  // The internal 60 fps measurement pass, not a user setting. Read at start-up; leave it
-  // false so the resting dock draws nothing.
-  "sweep": false
-}
-"##;
 
 fn path_from(env: Option<OsString>) -> Option<PathBuf> {
     if let Some(path) = env.filter(|path| !path.is_empty()) {
@@ -156,7 +111,7 @@ fn write_default(path: &Path) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::write(path, FIRST_RUN)
+    std::fs::write(path, Config::default().render())
 }
 
 impl Config {
@@ -215,8 +170,14 @@ impl Config {
             }
         }
 
-        if let Some(value) = object.get("items") {
-            config.items = items(value, &mut warnings);
+        if let Some(value) = object.get("pinnedApps") {
+            config.pinned = pinned_from(value, &mut warnings);
+        }
+        if let Some(value) = object.get("specialIcon") {
+            config.special = special_from(value, &mut warnings);
+        }
+        if object.contains_key("items") {
+            warnings.push("`items` was replaced by `pinnedApps`; ignoring it".to_owned());
         }
 
         if let Some(section) = section(object, "timing", &mut warnings) {
@@ -275,9 +236,104 @@ impl Config {
         Ok((config, warnings))
     }
 
+    /// The number of entries the row draws.
+    pub(crate) fn items(&self) -> usize {
+        self.pinned.len()
+    }
+
+    /// The documented settings file: the first run writes it, and `--migrate-ags` writes it with
+    /// the migrated lists. Every value comes from `self`, so a migration keeps the keys the user
+    /// already had.
+    pub(crate) fn render(&self) -> String {
+        let mode = match self.mode {
+            Magnify::Full => "full",
+            Magnify::InPlace => "in-place",
+        };
+        let anchor = match self.anchor {
+            Anchor::Center => "center",
+            Anchor::Pointer => "pointer",
+        };
+        let theme = match self.theme {
+            Theme::Dark => "dark",
+            Theme::Light => "light",
+        };
+        let pinned: Vec<String> = self.pinned.iter().map(pin_json).collect();
+        let special = special_json(&self.special);
+
+        format!(
+            r#"{{
+  // The row's magnification. The icon size is in logical points; the row clamps it to
+  // 16..=96 and warns. The curve's factors (a 2.2 peak, the shared 1.12 growth and a 0.12
+  // rise) are built in until a later step exposes them.
+  "magnify": {{
+    // The square each item occupies at rest.
+    "icon_size": {icon},
+
+    // "full" spreads the row and widens the pill; "in-place" keeps every item on its rest
+    // slot and only scales it.
+    "mode": "{mode}",
+
+    // "center" keeps the magnified row centred on the display; "pointer" keeps the rest
+    // point under the pointer. Read at start-up: it sizes the surface and decides whether
+    // the overlay registers a poll, so a change needs a restart.
+    "anchor": "{anchor}"
+  }},
+
+  // The apps in the dock, left to right. Each entry is a `.desktop` id, for example
+  // {{ "id": "org.example.App" }}; the optional "cmd" is the command to launch, reserved for
+  // a later step. An empty list hides the dock, and at most 60 entries are kept.
+  "pinnedApps": [{pinned}],
+
+  // Per-app icon overrides: an app's `.desktop` id (or its StartupWMClass) mapped to an
+  // icon-theme name. It is used only when the icon theme has that icon.
+  "specialIcon": {special},
+
+  // Milliseconds. The entry is fixed at 150 ms; these three run the exit.
+  "timing": {{
+    // Grace after the pointer leaves before the row starts back (0..=1000).
+    "exit_delay": {exit_delay},
+
+    // The row's return to rest (20..=2000).
+    "out": {out},
+
+    // The shared 1.12 growth's return to rest (20..=2000).
+    "base_out": {base_out}
+  }},
+
+  // The pill. "glass" paints the white 18 % fill and its white hairline; "blur" also asks
+  // the compositor for a blurred backdrop, which needs a layer rule, and implies "glass".
+  "style": {{
+    "glass": {glass},
+    "blur": {blur}
+  }},
+
+  // The dock's colours: "dark" (the default slate) or "light".
+  "theme": "{theme}",
+
+  // The internal 60 fps measurement pass, not a user setting. Read at start-up; leave it
+  // false so the resting dock draws nothing.
+  "sweep": {sweep}
+}}
+"#,
+            icon = number_text(self.icon_size),
+            mode = mode,
+            anchor = anchor,
+            pinned = pinned.join(", "),
+            special = special,
+            exit_delay = ms_text(self.timing.exit_delay),
+            out = ms_text(self.timing.out),
+            base_out = ms_text(self.timing.base_out),
+            glass = self.glass,
+            blur = self.blur,
+            theme = theme,
+            sweep = self.sweep,
+        )
+    }
+
     /// The geometry these settings describe, with the ambient growth the anchor asks for.
     pub(crate) fn geometry(&self) -> Geometry {
-        Geometry::from_icon_size(self.icon_size, self.anchor.ambient()).with_items(self.items)
+        Geometry::from_icon_size(self.icon_size, self.anchor.ambient())
+            .with_items(self.items().max(layout::ITEMS_MIN))
     }
 
     /// A fresh dock for these settings.
@@ -335,23 +391,137 @@ fn icon_size(value: &Value, warnings: &mut Vec<String>) -> f32 {
     clamped
 }
 
-fn items(value: &Value, warnings: &mut Vec<String>) -> usize {
-    let Some(count) = value.as_i64() else {
-        warnings.push(format!(
-            "`items` is not an integer; keeping {}",
-            layout::ITEMS_DEFAULT
-        ));
-        return layout::ITEMS_DEFAULT;
+/// The `pinnedApps` list, in order. Malformed entries warn and are skipped; duplicates that
+/// differ only by case or a `.desktop` suffix keep the first; the tail past
+/// [`layout::ITEMS_MAX`] is dropped with one warning.
+pub(crate) fn pinned_from(value: &Value, warnings: &mut Vec<String>) -> Vec<Pin> {
+    let Some(items) = value.as_array() else {
+        warnings.push("`pinnedApps` is not an array; keeping the default".to_owned());
+        return Vec::new();
     };
-    let clamped = count.clamp(layout::ITEMS_MIN as i64, layout::ITEMS_MAX as i64) as usize;
-    if clamped as i64 != count {
+
+    let mut pins: Vec<Pin> = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        let Some(object) = item.as_object() else {
+            warnings.push(format!(
+                "`pinnedApps[{index}]` is not an object; skipping it"
+            ));
+            continue;
+        };
+        let id = object
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|id| !id.is_empty());
+        let Some(id) = id else {
+            warnings.push(format!(
+                "`pinnedApps[{index}].id` is not a non-empty string; skipping it"
+            ));
+            continue;
+        };
+        let cmd = match object.get("cmd") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(cmd)) if !cmd.trim().is_empty() => Some(cmd.trim().to_owned()),
+            Some(_) => {
+                warnings.push(format!(
+                    "`pinnedApps[{index}].cmd` is not a string; ignoring it"
+                ));
+                None
+            }
+        };
+        pins.push(Pin {
+            id: id.to_owned(),
+            cmd,
+        });
+    }
+
+    let mut kept: Vec<Pin> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    for pin in pins {
+        let key = apps::normalise(&pin.id);
+        if seen.contains(&key) {
+            warnings.push(format!(
+                "`pinnedApps` lists `{}` more than once; keeping the first",
+                pin.id
+            ));
+            continue;
+        }
+        seen.push(key);
+        kept.push(pin);
+    }
+    let mut pins = kept;
+
+    if pins.len() > layout::ITEMS_MAX {
+        pins.truncate(layout::ITEMS_MAX);
         warnings.push(format!(
-            "`items`: {count} is outside {}..={}; using {clamped}",
-            layout::ITEMS_MIN,
+            "`pinnedApps` has more than {} entries; keeping the first {}",
+            layout::ITEMS_MAX,
             layout::ITEMS_MAX
         ));
     }
-    clamped
+
+    pins
+}
+
+/// The `specialIcon` map. Non-string values warn and are dropped.
+pub(crate) fn special_from(value: &Value, warnings: &mut Vec<String>) -> BTreeMap<String, String> {
+    let Some(object) = value.as_object() else {
+        warnings.push("`specialIcon` is not an object; keeping the default".to_owned());
+        return BTreeMap::new();
+    };
+
+    let mut special = BTreeMap::new();
+    for (key, value) in object {
+        match value.as_str() {
+            Some(icon) if !icon.trim().is_empty() => {
+                special.insert(key.clone(), icon.trim().to_owned());
+            }
+            Some(_) => warnings.push(format!(
+                "`specialIcon.{key}` is not a non-empty string; ignoring it"
+            )),
+            None => warnings.push(format!("`specialIcon.{key}` is not a string; ignoring it")),
+        }
+    }
+    special
+}
+
+/// One `pinnedApps` entry as JSON, without spaces.
+fn pin_json(pin: &Pin) -> String {
+    let mut object = Map::new();
+    object.insert("id".to_owned(), Value::String(pin.id.clone()));
+    if let Some(cmd) = &pin.cmd {
+        object.insert("cmd".to_owned(), Value::String(cmd.clone()));
+    }
+    Value::Object(object).to_string()
+}
+
+/// The `specialIcon` map as JSON; `BTreeMap` keeps the keys sorted.
+fn special_json(special: &BTreeMap<String, String>) -> String {
+    let object: Map<String, Value> = special
+        .iter()
+        .map(|(key, value)| (key.clone(), Value::String(value.clone())))
+        .collect();
+    Value::Object(object).to_string()
+}
+
+/// A number for the settings file: an integer when it has no fraction.
+fn number_text(value: f32) -> String {
+    if value.fract() == 0.0 {
+        format!("{}", value as i64)
+    } else {
+        format!("{value}")
+    }
+}
+
+/// A duration in seconds as whole milliseconds when it is one.
+fn ms_text(seconds: f32) -> String {
+    let ms = seconds * 1000.0;
+    let rounded = ms.round();
+    if (ms - rounded).abs() < 0.01 {
+        format!("{}", rounded as i64)
+    } else {
+        format!("{ms}")
+    }
 }
 
 /// A duration in milliseconds, clamped to `min_ms..=max_ms` and returned in seconds.
@@ -449,18 +619,36 @@ mod tests {
         (a - b).abs() < 1e-5
     }
 
+    /// `n` invented pins, enough for the geometry tests.
+    fn pins(n: usize) -> Vec<Pin> {
+        (0..n)
+            .map(|index| Pin {
+                id: format!("fixture-{index}"),
+                cmd: None,
+            })
+            .collect()
+    }
+
     #[test]
-    fn the_first_run_file_is_the_defaults() {
-        let (config, warnings) = Config::from_jsonc(FIRST_RUN).expect("the shipped file is valid");
+    fn the_default_file_documents_the_pinned_list() {
+        let text = Config::default().render();
+        assert!(text.contains("\"pinnedApps\": []"), "{text}");
+        assert!(text.contains("\"specialIcon\": {}"), "{text}");
+        assert!(!text.contains("\"items\""), "{text}");
+        let (parsed, warnings) = Config::from_jsonc(&text).expect("the documented default parses");
+        assert_eq!(parsed, Config::default());
         assert!(warnings.is_empty(), "{warnings:?}");
-        assert_eq!(config, Config::default());
     }
 
     #[test]
     fn every_key_is_read() {
         let text = r##"{
             "magnify": { "icon_size": 32, "mode": "in-place", "anchor": "pointer" },
-            "items": 30,
+            "pinnedApps": [
+                { "id": "org.example.one" },
+                { "id": "org.example.two", "cmd": "fixture --new" }
+            ],
+            "specialIcon": { "org.example.one": "fixture-icon" },
             "timing": { "exit_delay": 90, "out": 140, "base_out": 180 },
             "style": { "glass": true, "blur": true },
             "theme": "light",
@@ -469,7 +657,12 @@ mod tests {
         let (config, warnings) = Config::from_jsonc(text).expect("valid JSONC");
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(config.icon_size, 32.0);
-        assert_eq!(config.items, 30);
+        assert_eq!(config.pinned.len(), 2);
+        assert_eq!(config.pinned[1].cmd.as_deref(), Some("fixture --new"));
+        assert_eq!(
+            config.special.get("org.example.one").map(String::as_str),
+            Some("fixture-icon")
+        );
         assert_eq!(config.mode, Magnify::InPlace);
         assert_eq!(config.anchor, Anchor::Pointer);
         assert!(close(config.timing.exit_delay, 0.090));
@@ -485,13 +678,13 @@ mod tests {
     fn comments_and_trailing_commas_are_accepted() {
         let text = r##"{
             // the row
-            "items": 5,
+            "pinnedApps": [{ "id": "org.example.one" }],
             /* the size */
             "magnify": { "icon_size": 20, },
         }"##;
         let (config, warnings) = Config::from_jsonc(text).expect("valid JSONC");
         assert!(warnings.is_empty(), "{warnings:?}");
-        assert_eq!(config.items, 5);
+        assert_eq!(config.items(), 1);
         assert_eq!(config.icon_size, 20.0);
     }
 
@@ -514,26 +707,142 @@ mod tests {
     }
 
     #[test]
-    fn an_invalid_item_count_keeps_the_default_and_warns() {
+    fn pinned_apps_keep_order_and_read_cmd() {
+        let text = r#"{"pinnedApps": [{"id": "org.example.one"}, {"id": "org.example.two", "cmd": "fixture --new"}]}"#;
+        let (config, warnings) = Config::from_jsonc(text).expect("valid JSONC");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(
+            config.pinned,
+            vec![
+                Pin {
+                    id: "org.example.one".to_owned(),
+                    cmd: None,
+                },
+                Pin {
+                    id: "org.example.two".to_owned(),
+                    cmd: Some("fixture --new".to_owned()),
+                },
+            ]
+        );
+        assert_eq!(config.items(), 2);
+    }
+
+    #[test]
+    fn a_bad_pin_warns_and_skips() {
+        let text = r#"{"pinnedApps": ["x", 7, {}, {"id": 3}, {"id": ""}]}"#;
+        let (config, warnings) = Config::from_jsonc(text).expect("valid JSONC");
+        assert!(config.pinned.is_empty());
+        assert_eq!(warnings.len(), 5, "{warnings:?}");
+        for warning in &warnings {
+            assert!(warning.contains("pinnedApps"), "{warnings:?}");
+        }
+    }
+
+    #[test]
+    fn a_bad_cmd_warns_and_keeps_the_entry() {
         let (config, warnings) =
-            Config::from_jsonc(r##"{ "items": "many" }"##).expect("valid JSON");
-        assert_eq!(config.items, layout::ITEMS_DEFAULT);
+            Config::from_jsonc(r#"{"pinnedApps": [{"id": "org.example.one", "cmd": 7}]}"#)
+                .expect("valid JSONC");
+        assert_eq!(config.pinned.len(), 1);
+        assert_eq!(config.pinned[0].cmd, None);
         assert_eq!(warnings.len(), 1, "{warnings:?}");
-        assert!(warnings[0].contains("items"), "{warnings:?}");
+        assert!(warnings[0].contains("cmd"), "{warnings:?}");
     }
 
     #[test]
-    fn an_out_of_range_item_count_clamps() {
-        let (config, warnings) = Config::from_jsonc(r##"{ "items": 0 }"##).expect("valid JSON");
-        assert_eq!(config.items, layout::ITEMS_MIN);
-        assert_eq!(warnings.len(), 1, "{warnings:?}");
+    fn duplicate_ids_keep_the_first() {
+        let (config, warnings) = Config::from_jsonc(
+            r#"{"pinnedApps": [{"id": "org.example.Editor"}, {"id": "org.example.editor"}, {"id": "org.example.Editor.desktop"}]}"#,
+        )
+        .expect("valid JSONC");
+        assert_eq!(config.pinned.len(), 1);
+        assert_eq!(config.pinned[0].id, "org.example.Editor");
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert!(
+            warnings
+                .iter()
+                .all(|warning| warning.contains("more than once")),
+            "{warnings:?}"
+        );
     }
 
     #[test]
-    fn a_negative_item_count_clamps() {
-        let (config, warnings) = Config::from_jsonc(r##"{ "items": -3 }"##).expect("valid JSON");
-        assert_eq!(config.items, layout::ITEMS_MIN);
+    fn more_than_sixty_pins_drop_the_tail() {
+        let pins: Vec<String> = (0..61)
+            .map(|index| format!(r#"{{"id":"fixture-{index}"}}"#))
+            .collect();
+        let text = format!(r#"{{"pinnedApps":[{}]}}"#, pins.join(","));
+        let (config, warnings) = Config::from_jsonc(&text).expect("valid JSONC");
+        assert_eq!(config.pinned.len(), 60);
+        assert_eq!(config.pinned[59].id, "fixture-59");
         assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("60"), "{warnings:?}");
+    }
+
+    #[test]
+    fn special_icon_reads_string_values_and_drops_others() {
+        let (config, warnings) = Config::from_jsonc(
+            r#"{"specialIcon": {"fixture-a": "one", "fixture-b": 9, "fixture-c": ""}}"#,
+        )
+        .expect("valid JSONC");
+        assert_eq!(config.special.len(), 1);
+        assert_eq!(
+            config.special.get("fixture-a").map(String::as_str),
+            Some("one")
+        );
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+    }
+
+    #[test]
+    fn a_non_object_list_or_map_keeps_its_default() {
+        let (config, warnings) =
+            Config::from_jsonc(r#"{"pinnedApps": 3, "specialIcon": []}"#).expect("valid JSONC");
+        assert!(config.pinned.is_empty() && config.special.is_empty());
+        assert_eq!(
+            warnings,
+            vec![
+                "`pinnedApps` is not an array; keeping the default".to_owned(),
+                "`specialIcon` is not an object; keeping the default".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_removed_items_key_warns_once() {
+        let (_, warnings) = Config::from_jsonc(r#"{"items": 9}"#).expect("valid JSONC");
+        assert_eq!(
+            warnings,
+            vec!["`items` was replaced by `pinnedApps`; ignoring it".to_owned()]
+        );
+    }
+
+    #[test]
+    fn the_rendered_file_round_trips_custom_values() {
+        let config = Config {
+            icon_size: 32.5,
+            pinned: vec![Pin {
+                id: "org.example.one".to_owned(),
+                cmd: Some("fixture --new".to_owned()),
+            }],
+            special: [(("org.example.one").to_owned(), "one".to_owned())]
+                .into_iter()
+                .collect(),
+            mode: Magnify::InPlace,
+            anchor: Anchor::Pointer,
+            timing: Timing {
+                exit_delay: 90.0 / 1000.0,
+                out: 140.0 / 1000.0,
+                base_out: 180.0 / 1000.0,
+            },
+            glass: true,
+            blur: false,
+            theme: Theme::Light,
+            sweep: false,
+        };
+        let text = config.render();
+        let (parsed, warnings) = Config::from_jsonc(&text).expect("the rendered file parses");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(parsed, config);
     }
 
     #[test]
@@ -690,7 +999,8 @@ mod tests {
     fn the_dock_follows_the_config() {
         let config = Config {
             icon_size: 30.0,
-            items: 5,
+            pinned: pins(5),
+            special: BTreeMap::new(),
             mode: Magnify::InPlace,
             anchor: Anchor::Pointer,
             timing: Timing {
@@ -720,7 +1030,8 @@ mod tests {
         let mut dock = Dock::default();
         let config = Config {
             icon_size: 28.0,
-            items: 9,
+            pinned: pins(9),
+            special: BTreeMap::new(),
             mode: Magnify::Full,
             anchor: Anchor::Center,
             timing: Timing {
@@ -748,7 +1059,7 @@ mod tests {
         assert!(dock.pointer.is_some());
 
         let config = Config {
-            items: 7,
+            pinned: pins(7),
             ..Config::default()
         };
         dock.reload(&config);
@@ -775,7 +1086,7 @@ mod tests {
             "omn-dock-config-broken-{}.jsonc",
             std::process::id()
         ));
-        std::fs::write(&path, "{ \"items\": ").expect("write the fixture");
+        std::fs::write(&path, "{ \"pinnedApps\": ").expect("write the fixture");
         let err = read_at(&path).expect_err("not JSON");
         std::fs::remove_file(&path).expect("clean the fixture");
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);

@@ -1,14 +1,12 @@
-//! The dock's drawing: one pill, a live row of placeholder icons and an input band.
+//! The dock's drawing: one pill, a live row of pinned apps and an input band.
 
-use rune::{Cx, El, Family, PointerEvent, TextStyle, Tx, el, text};
+use rune::{Cx, El, Family, PointerEvent, SurfaceFit, TextStyle, Tx, el, text};
+
+use crate::apps::Entry;
 
 use super::Dock;
 use super::theme;
 use super::{Anchor, anim_band, anim_expansion, anim_in};
-
-/// The small index inside each placeholder square: the text-scale probe, and what makes the
-/// snapshot show which icon is which.
-const LABEL: TextStyle = TextStyle::new(13.0, 600.0).family(Family::Named("Inter"));
 
 pub(crate) fn view(s: &Dock, _cx: &mut Cx<Dock>) -> El {
     let g = s.geometry;
@@ -65,7 +63,11 @@ pub(crate) fn view(s: &Dock, _cx: &mut Cx<Dock>) -> El {
     // spread and the rise (neither is scaled by the expansion), the expander carries the shared
     // 1 -> 1.12 growth on its own 344 ms entry easing, and the square carries the cosine bell on
     // the 150 ms entry and the dock's exit curve.
-    for (i, r) in items.iter().enumerate() {
+    //
+    // A real icon fills its slot with the theme's own drawing, aspect kept; an app whose icon did
+    // not resolve keeps the slot and draws its initial on a muted tint instead. The square is the
+    // same box either way, so a decode that lands never moves the row.
+    for (i, (entry, r)) in s.apps.iter().zip(items.iter()).enumerate() {
         let mut slot = el()
             .key(format!("dock-slot-{i}"))
             .absolute(r[0], r[1])
@@ -87,16 +89,26 @@ pub(crate) fn view(s: &Dock, _cx: &mut Cx<Dock>) -> El {
             .w_full()
             .h_full()
             .origin(0.5, 1.0)
-            .radius(g.item_radius())
-            .fill(theme::item(i))
-            .items_center()
-            .justify_center()
-            .child(
-                text(format!("{}", i + 1))
-                    .key(format!("dock-label-{i}"))
-                    .font(LABEL)
-                    .color(theme::label()),
+            .label(&entry.name);
+        if let Some(icon) = s.icons.get(i).filter(|icon| icon.is_ready()) {
+            square = square.child(
+                el().w_full()
+                    .h_full()
+                    .pixels_fit(icon.pixels(), SurfaceFit::Fit),
             );
+        } else {
+            square = square
+                .radius(g.item_radius())
+                .fill(theme::item(i))
+                .items_center()
+                .justify_center()
+                .child(
+                    text(initial(entry))
+                        .key(format!("dock-label-{i}"))
+                        .font(glyph(g.icon))
+                        .color(theme::label()),
+                );
+        }
         if let Some(c) = capture {
             let offset = c.offsets[i];
             slot = slot.offset(offset[0], offset[1]);
@@ -164,6 +176,22 @@ pub(crate) fn view(s: &Dock, _cx: &mut Cx<Dock>) -> El {
         };
     }
     root.child(band)
+}
+
+/// The one letter a fallback glyph shows: the app's initial, or `?` for a nameless entry.
+fn initial(entry: &Entry) -> String {
+    entry
+        .name
+        .chars()
+        .next()
+        .map(|first| first.to_uppercase().collect())
+        .unwrap_or_else(|| "?".to_owned())
+}
+
+/// The fallback glyph: a little over half the slot, never below the 9 pt floor where it stops
+/// reading. It is also the text-scale probe the snapshots read.
+fn glyph(icon: f32) -> TextStyle {
+    TextStyle::new((icon * 0.52).max(9.0), 600.0).family(Family::Named("Inter"))
 }
 
 fn moved(s: &mut Dock, p: PointerEvent, tx: &mut Tx) {

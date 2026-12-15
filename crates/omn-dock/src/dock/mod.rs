@@ -1,15 +1,18 @@
 //! The dock's state and drawing.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use rune::{Live, Tx};
 
 pub(crate) mod config;
+pub(crate) mod icons;
 pub(crate) mod layout;
 pub(crate) mod previews;
 pub(crate) mod theme;
 pub(crate) mod view;
 
+use self::icons::Icons;
 use self::theme::Theme;
 
 #[cfg(test)]
@@ -17,6 +20,7 @@ mod motion_tests;
 #[cfg(test)]
 mod tests;
 
+use crate::apps;
 use layout::{Geometry, Pose};
 
 /// How the curve moves the row. A is the full macOS-like magnification (icons spread and the
@@ -178,6 +182,15 @@ pub(crate) struct Dock {
     pub(crate) style: Style,
     /// The dark or light pill colours.
     pub(crate) theme: Theme,
+    /// The apps in the row, left to right; an empty list draws no icons.
+    pub(crate) apps: Arc<Vec<apps::Entry>>,
+    /// Each app's decoded icon, keyed on the list, the icon size and the display scale.
+    pub(crate) icons: Icons,
+    /// The overlay's waker, so a decode that lands asks for the frame it appears in. Set by the
+    /// runtime once the overlay exists; the scenes decode without one.
+    waker: Option<rune::Waker>,
+    /// The display scale the icons are decoded at.
+    pub(crate) scale: f32,
     /// A frozen pose from a real exit sequence, painted verbatim by the view. Only the exit
     /// snapshots set it; the live dock and the settled scenes leave it `None`.
     pub(crate) capture: Option<Capture>,
@@ -215,6 +228,10 @@ impl Dock {
             timing: Timing::DEFAULT,
             style: Style::default(),
             theme: Theme::Dark,
+            apps: Arc::new(Vec::new()),
+            icons: Icons::default(),
+            waker: None,
+            scale: 1.0,
             capture: None,
             scales: pose.bell.iter().map(|s| Live::new(*s)).collect(),
             expansion: Live::new(pose.expansion),
@@ -254,23 +271,79 @@ impl Dock {
         self
     }
 
+    /// The apps the row draws, left to right, from the resolved `pinnedApps`.
+    pub(crate) fn with_apps(mut self, apps: Arc<Vec<apps::Entry>>) -> Self {
+        self.apps = apps;
+        self
+    }
+
+    /// The display scale the icons decode at.
+    pub(crate) fn with_scale(mut self, scale: f32) -> Self {
+        self.scale = scale;
+        self
+    }
+
+    /// Give the dock its overlay's waker and decode the current list. The runtime calls this once
+    /// the overlay exists, and a decode that lands repaints through the same waker.
+    pub(crate) fn setup(&mut self, waker: rune::Waker) {
+        self.waker = Some(waker);
+        self.load_icons();
+    }
+
+    /// Replace the row's apps. Returns whether the list changed; the caller repaints either way,
+    /// and the icons decode only when something the key reads moved.
+    pub(crate) fn set_apps(&mut self, apps: Arc<Vec<apps::Entry>>) -> bool {
+        if *apps == *self.apps {
+            return false;
+        }
+        self.apps = apps;
+        self.load_icons();
+        true
+    }
+
+    /// Request the icons at the current size and scale. Without a waker (the scenes and the
+    /// tests) this is a no-op; they call [`Self::load_icons_blocking`].
+    pub(crate) fn load_icons(&mut self) {
+        let Some(waker) = self.waker.clone() else {
+            return;
+        };
+        self.icons
+            .load(waker, self.scale, self.geometry.icon, &self.apps);
+    }
+
+    /// Decode the current list before the frame, for a headless scene or a test.
+    pub(crate) fn load_icons_blocking(&mut self) {
+        self.icons
+            .load_blocking(self.scale, self.geometry.icon, &self.apps);
+    }
+
     /// Apply a reloaded `dock.jsonc` to a running dock. A new size, count or mode rebuilds the
-    /// per-icon `Live`s and rests the row; the other keys change in place.
+    /// per-icon `Live`s and rests the row; the other keys change in place. Either way the apps,
+    /// their decoded icons, the waker and the scale survive the rebuild.
     pub(crate) fn reload(&mut self, config: &config::Config) {
         let geometry = config.geometry();
         if geometry != self.geometry || config.mode != self.mode {
             let backdrop = self.backdrop;
             let capture = self.capture.take();
+            let apps = self.apps.clone();
+            let icons = std::mem::take(&mut self.icons);
+            let waker = self.waker.clone();
+            let scale = self.scale;
             *self = config.dock();
             self.backdrop = backdrop;
             self.capture = capture;
-            return;
+            self.apps = apps;
+            self.icons = icons;
+            self.waker = waker;
+            self.scale = scale;
+        } else {
+            self.timing = config.timing;
+            self.style = Style {
+                glass: config.glass,
+            };
+            self.theme = config.theme;
         }
-        self.timing = config.timing;
-        self.style = Style {
-            glass: config.glass,
-        };
-        self.theme = config.theme;
+        self.load_icons();
     }
 
     /// Aim every bound value at the settled pose for `pointer`; `snap` lands immediately

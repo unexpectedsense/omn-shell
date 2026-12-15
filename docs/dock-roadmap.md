@@ -60,11 +60,14 @@ Verified in this repository today:
 - Two magnification modes (`magnify.mode`) and two row anchors (`magnify.anchor`), the three exit
   timings, the glass and blur fills, the dark or light theme and an internal sweep for measurement,
   all read from `dock.jsonc` (step 1).
+- The pinned list (`pinnedApps`) with real icons resolved through the `.desktop` database and the
+  GTK icon theme, `specialIcon` overrides, a labelled fallback for an unresolved id, and the scans
+  and decodes off the UI thread; an empty list hides the dock (step 2).
 - Snapshots and a verifier: `crates/omn-dock/snapshots/` and `scripts/verify-dock-snapshots.sh`.
 - The measurements of the spike are in `design/2026-12-11-dock-spike.md`: 0.00 % idle, 60 fps
   sweep, 37.5 % of one core for two displays.
 
-Missing, in the order below: real icons and the pinned list, a window-manager backend, interaction,
+Missing, in the order below: a window-manager backend, interaction,
 a control socket, a Nix package, tuning with a full row, other compositors, and the parity gate.
 
 ## Steps
@@ -110,8 +113,8 @@ one key at a time:
 | `dots.show` | bool, default `true` | `dock.jsonc`, read by step 4 |
 | `tooltip.enabled` | bool, default `true` | `dock.jsonc`, read by step 4 |
 | `theme` | `"light"` / `"dark"` | `dock.jsonc` as the mode; the dark and light colours are built in until a dock palette file lands |
-| `pinnedApps` | array of `{ id, cmd? }` | `dock.jsonc`, step 2 |
-| `specialIcon` | map of app id to icon name | `dock.jsonc`, step 2 |
+| `pinnedApps` | array of `{ id, cmd? }` | `dock.jsonc`, step 2 (landed) |
+| `specialIcon` | map of app id (or class) to icon name | `dock.jsonc`, step 2 (landed) |
 | `monitors` | `all`/`selected`, connectors, hot-plug | [Not yet decided](#not-yet-decided) |
 | `autoHide` | `{ enabled, delay }` | [Not yet decided](#not-yet-decided) |
 
@@ -122,33 +125,34 @@ one key at a time:
   The anchor and the sweep are the exception: they are read at start-up because they size the
   surface and decide whether the overlay registers a poll, so a change there warns and needs a
   restart.
-- Grow the schema in the later steps that need it: `pinnedApps` and `specialIcon` in step 2,
+- Grow the schema in the steps that need it: `pinnedApps` and `specialIcon` landed in step 2,
   `pinnedApps` edits and the popup keys in step 4.
 
 The file step 1 ships: `magnify.icon_size` (16..=96), `magnify.mode` (`full`/`in-place`),
-`magnify.anchor` (`center`/`pointer`, start-up), `items` (1..=60, the placeholders step 2
-replaces), `timing.exit_delay` (0..=1000 ms), `timing.out` and `timing.base_out` (20..=2000 ms),
-`style.glass`, `style.blur` (implies `glass`), `theme` (`dark`/`light`) and `sweep` (start-up,
-internal). `crates/omn-dock/src/dock/config.rs` owns the parse, the write-on-first-run and the
-stamp; the watcher in `crates/omn-dock/src/runtime/mod.rs` applies a reload to every display.
+`magnify.anchor` (`center`/`pointer`, start-up), `pinnedApps` (0..=60, empty hides the dock;
+step 2 replaced the temporary `items` count with the list), `timing.exit_delay` (0..=1000 ms),
+`timing.out` and `timing.base_out` (20..=2000 ms), `style.glass`, `style.blur` (implies `glass`),
+`theme` (`dark`/`light`) and `sweep` (start-up, internal). `crates/omn-dock/src/dock/config.rs`
+owns the parse, the write-on-first-run and the stamp; the watcher in
+`crates/omn-dock/src/runtime/mod.rs` applies a reload to every display.
 
 Done when: a fresh HOME produces a documented file, every `OMN_DOCK_*` tuning switch is gone,
 editing the file changes the live dock, and parse/clamp/default tests cover each key.
 
 Observed on one install (2026-12-14): with `OMN_DOCK_CONFIG` pointing at a scratch file, editing
-`theme` recoloured the running pill and `magnify.icon_size`/`items` resized both surfaces live
-(570 × 73 to 436 × 121), while a new `magnify.anchor` warned that a restart is needed. A fresh
-`RUNE_DIRS_ROOT` produced the documented file on the first run.
+`theme` recoloured the running pill and `magnify.icon_size`/`items` (then still a key) resized
+both surfaces live (570 × 73 to 436 × 121), while a new `magnify.anchor` warned that a restart is
+needed. A fresh `RUNE_DIRS_ROOT` produced the documented file on the first run.
 
 Depends on: step 0 (reader and defaults pattern).
 
-### [ ] Step 2 — Real icons, the pinned list, and `specialIcon`
+### [x] Step 2 — Real icons, the pinned list, and `specialIcon`
 
 - Resolve each app's `.desktop` entry (`Name`, `Icon`, `Exec`, `StartupWMClass`, `NoDisplay`) and
   its icon through the icon theme and `XDG_DATA_DIRS`, with the user's icon directories as
   fallbacks. The AGS dock does the same through AstalApps and GTK's icon theme
   (`lib/dock-state.ts:101-130`, `lib/magnifier.ts:197-215`).
-- `specialIcon` is a **global map of app id to icon name**, not a field of a pinned item: the
+- `specialIcon` is a **global map of app id (or `StartupWMClass`) to icon name**, not a field of a pinned item: the
   legacy dock looked an app's class up in it and nothing else
   (`omn-dock-legacy/lib/helpers.ts:84-88`, `omn-dock-legacy/domain/config.types.ts:31`). Keep that
   shape in `dock.jsonc`: one map, checked
@@ -156,13 +160,27 @@ Depends on: step 0 (reader and defaults pattern).
   the key at all — a grep over `omn-dock-ags` finds it only under `omn-dock-legacy/` — so the
   entries in a live `config.json` are dead config today (**observed on one install**, 2026-12-14:
   14 entries; **read in source**, the grep above).
-- Normalise each glyph to its real ink box, not a padded square (`TODO(icons)` in
-  `design/2026-12-11-dock-spike.md:456`). Unknown apps fall back to a labelled glyph.
-- Lookup runs off the UI thread and is cached by app id and size, bounded in entries and bytes.
+- Draw each icon in its theme box, not cropped to its ink (`design/2026-12-14-dock-icons.md`):
+  the slot is the painted box, and the theme's own margin supplies the air, as it does in AGS.
+  Unknown apps fall back to a labelled glyph in the same square.
+- An empty `pinnedApps` hides the dock instead of leaving an empty pill.
+- Resolution and the icon scans run off the UI thread; decodes are cached by list, icon size and
+  display scale, bounded in entries and bytes, and a decode in flight paints nothing rather than
+  moving the row.
 
 Done when: a row of real apps shows real icons; no placeholder square is reachable from config;
-an unknown app still draws something legible; the icon pass appears in the frame profile as
-cached work, not per-frame file reads.
+an unknown app still draws something legible; and a frame reads no icon file, with a decode landing
+in its slot without moving the row.
+
+Observed on one install (2026-12-14), with `OMN_DOCK_CONFIG` at a scratch file and never the real
+settings: a row of two installed apps drew their theme icons in the item square, and an invented
+id drew its first letter on a tinted square with one stderr warning. Editing `pinnedApps` while
+the dock ran replaced and resized the row without a restart; an empty list removed both surfaces
+from `niri msg layers`, and restoring a pin brought them back. Under `strace -f`, the `.desktop`
+entries and the icon files were opened only when the list or the icon size changed, never during
+the 4 s sweep's 60 fps frames. `pkill -x omn-dock` left no layer. `specialIcon` overrides are
+covered by tests, not by that live run, and pointer-driven magnification was not separated from
+the sweep's frames.
 
 Depends on: step 1.
 
@@ -182,6 +200,10 @@ install**, 2026-12-14; the shipped defaults are shorter, `lib/config-logic.ts:13
 
 Done when: a fixture of an AGS `config.json` migrates to a `dock.jsonc` that draws the same 28
 apps in the same order, and the procedure is written down for a user who runs no tool at all.
+
+Landed as `omn-dock --migrate-ags [PATH]`, which writes `<dock.jsonc>.new` and never touches the
+settings; `apps::migrate` tests cover the order, `cmd`, the dropped malformed entries, the kept
+target keys and the invalid-JSON error, and `README.md` has both the command and the manual route.
 
 ### [ ] Step 3 — Window-manager integration, niri first
 

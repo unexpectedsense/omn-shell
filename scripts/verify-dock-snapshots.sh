@@ -10,6 +10,10 @@
 #     scripts/verify-dock-snapshots.sh
 #     cd crates/omn-dock && ../../scripts/verify-dock-snapshots.sh
 #
+# After an intended visual change, `UPDATE=1 scripts/verify-dock-snapshots.sh`
+# rewrites `SHA256SUMS` for the captures it just rendered; commit the PNGs and the
+# new list together.
+#
 # Every scene turns on a fixed opaque backdrop: the dock's headroom above the
 # pill is transparent in the live dock, and without a wallpaper behind it the
 # capture would be unreadable and its pixels under the transparent area unstable.
@@ -87,6 +91,12 @@ shot dock-pointer-1  dock-pointer-1  530.8x65.136
 shot dock-pointer-15 dock-pointer-15 530.8x65.136
 shot dock-pointer-14 dock-pointer-14 530.8x65.136
 shot dock-pointer-13 dock-pointer-13 530.8x65.136
+
+if [ "${UPDATE:-0}" = 1 ]; then
+  sha256sum "$SNAPSHOTS"/*.png > "$SNAPSHOTS/SHA256SUMS"
+  echo "dock snapshots: rewritten"
+  exit 0
+fi
 
 if sha256sum -c --quiet "$SNAPSHOTS/SHA256SUMS"; then
   echo "dock snapshots: all identical"

@@ -15,9 +15,9 @@ translucent tint over compositor blur where the compositor offers it.
 
 A bottom dock, also drawn with Rune: one `wlr-layer-shell` surface per display, anchored to the
 bottom edge, a pill centred on the display whose row magnifies under the pointer with the AGS
-curve, and numbered placeholder squares for now. It reserves only the pill's height. The surface
-is wider than the pill so a magnified icon can grow upward without a resize; the transparent
-headroom takes no input.
+curve and shows the icons of the apps in `pinnedApps`. It reserves only the pill's height. The
+surface is wider than the pill so a magnified icon can grow upward without a resize; the
+transparent headroom takes no input.
 
 ```sh
 cargo run -p omn-dock          # ./target/debug/omn-dock
@@ -25,13 +25,51 @@ OMN_DOCK_CONFIG=/tmp/dock.jsonc cargo run -p omn-dock
 ```
 
 The dock's settings live in `~/.config/omynix/apps/omn-dock/dock.jsonc` (or `$OMN_DOCK_CONFIG`):
-the icon size, the placeholder count, the magnification mode and anchor, the three exit timings,
-the glass and blur fills, the dark or light theme and the internal sweep. It is JSONC, written
-with documented defaults on the first run and followed while the dock runs; a bad value warns and
-keeps the default, and an out-of-range one clamps. The anchor and the sweep are read at start-up
-because they size the surface and decide the poll, so changing either needs a restart. The
-geometry and the curve are documented in the crate (`crates/omn-dock/src/main.rs`).
+the pinned apps, the per-app icon overrides, the icon size, the magnification mode and anchor, the
+three exit timings, the glass and blur fills, the dark or light theme and the internal sweep. It is
+JSONC, written with documented defaults on the first run and followed while the dock runs; a bad
+value warns and keeps the default, and an out-of-range one clamps. The anchor and the sweep are
+read at start-up because they size the surface and decide the poll, so changing either needs a
+restart; the other keys, including a changed pinned list, apply to a running dock. The geometry
+and the curve are documented in the crate (`crates/omn-dock/src/main.rs`).
 `scripts/verify-dock-snapshots.sh` checks the captures in `crates/omn-dock/snapshots/`.
+
+`pinnedApps` is an ordered array of `{ "id": "..." }` or `{ "id": "...", "cmd": "..." }`, 0 to 60
+entries. An empty list hides the dock instead of leaving an empty pill. Each `id` resolves like
+this:
+
+1. `<id>.desktop`, matched case-insensitively, in `$XDG_DATA_HOME/applications` and then every
+   `$XDG_DATA_DIRS/*/applications`; failing that, the entry whose `Name` matches exactly. The entry
+   supplies the label, `Icon`, `Exec` and `StartupWMClass`.
+2. The `Icon` name, or the id's entry in `specialIcon`, is looked up in the GTK icon theme named by
+   `gtk-icon-theme-name` (`gtk-4.0`, then `gtk-3.0`, default `hicolor`), its `Inherits` chain, and
+   the icon directories `$XDG_DATA_HOME/icons`, `~/.icons` and `<XDG_DATA_DIRS>/icons` plus their
+   `pixmaps`. `specialIcon` matches the pin's id first and then its `StartupWMClass`, ignoring case
+   and a `.desktop` suffix; the first value the theme actually has wins. The icon draws in its
+   theme box, as AGS draws it, not cropped to its ink.
+3. An id that resolves to nothing draws its first letter on a muted tint, so the slot stays legible.
+
+The scans happen off the UI thread, and the decoded images are cached by app list, icon size and
+display scale, so a reload that only changes a colour reads no icon file again. No `.desktop` or
+icon file is read during a frame. The first run writes an empty `pinnedApps`, so a fresh install
+shows no dock until you add a pin.
+
+### Migrating the AGS dock
+
+The AGS dock keeps its pinned list in `~/.config/omn-dock-ags/config.json` under `dock.pinnedApps`
+and `dock.specialIcon`; this dock reads the same two keys from `dock.jsonc`. `omn-dock
+--migrate-ags` copies them across:
+
+```sh
+omn-dock --migrate-ags                        # reads ~/.config/omn-dock-ags/config.json
+omn-dock --migrate-ags /tmp/ags-config.json   # or an explicit source
+```
+
+It writes `dock.jsonc.new` beside your settings (or beside `$OMN_DOCK_CONFIG`), keeping every
+other key the settings already had, and never edits `dock.jsonc` itself. Diff the two files,
+rename `.new` over the original when it looks right, and restart the dock. Without the command,
+open both files and copy `pinnedApps` and `specialIcon` into `dock.jsonc` by hand: pins keep
+their `id` and optional `cmd`, and `specialIcon` maps an app id to an icon-theme name.
 
 The dock has no window-manager integration, no interaction and no package yet.
 [`docs/dock-roadmap.md`](docs/dock-roadmap.md) is the step-by-step plan to parity with the AGS

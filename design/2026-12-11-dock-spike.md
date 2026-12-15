@@ -453,8 +453,24 @@ macOS is airier still because its icon canvas reserves much more: the classic te
 the squircle at ~824, about 10 % per side, roughly 2.3 pt at a 24 pt slot, so ~4.6 pt of extra air.
 (That figure is the known template, not a local measurement.)
 
-**TODO(icons):** decide `INK_RATIO`/normalisation when the real icon pass replaces the placeholders,
-and keep the missing-icon fallback on the same box.
+**Decision (2026-12-14): each icon draws in its theme box, with no per-pixel crop.** The slot is
+still the layout box; inside it the real icon is fitted to the item square exactly as its theme
+ships it (`pixels_fit`, `SurfaceFit::Fit`), so the per-theme margin supplies the air in the table
+above, as it does in AGS. No ink box is measured or cropped. An unresolved id draws a labelled
+glyph in the same square, so a failure never looks larger or smaller than a resolved icon. This
+supersedes the placeholder inset above now that real icons have landed.
+
+The lookup: `<id>.desktop`, matched case-insensitively, in `$XDG_DATA_HOME/applications` and then
+every `$XDG_DATA_DIRS/*/applications`, falling back to an exact `Name` match; the entry supplies
+`Name`, `Icon`, `Exec` and `StartupWMClass`, and `NoDisplay` is parsed but does not hide a pinned
+app. There is no substring or `Exec` scan. The `Icon` name, or `specialIcon[id]` (then
+`specialIcon[StartupWMClass]`), travels through the GTK icon theme (`gtk-icon-theme-name` from
+`gtk-4.0`, then `gtk-3.0`, default `hicolor`) and its `Inherits` chain over
+`$XDG_DATA_HOME/icons`, `~/.icons`, `<XDG_DATA_DIRS>/icons` and their `pixmaps`, probing
+`scalable/apps`, the sized `apps` directories from 512 down to 16, flat `apps` and `pixmaps`.
+Resolution and the icon scans run on the watcher thread, never in a frame, and the decoded images
+are cached by list, icon size and display scale. The full design, including the review rulings,
+is `design/2026-12-14-dock-icons.md`.
 
 ### Modes and switches
 
@@ -462,8 +478,9 @@ and keep the missing-icon fallback on the same box.
   pill widens. This is the live dock.
 - `Magnify::InPlace` (level B): icons stay on their rest slots and only scale; drawn rects
   overlap and the pill keeps its width. `magnify.mode = "in-place"` selects it.
-- `magnify.icon_size` (16..=96, default 24) and `items` (1..=60, default 15) are `dock.jsonc`
-  keys since step 1; out-of-range values clamp with a warning on stderr.
+- `magnify.icon_size` (16..=96, default 24) is a `dock.jsonc` key since step 1; the row's length
+  is `pinnedApps.len()` (0..=60; empty hides the dock). Out-of-range values clamp with a warning
+  on stderr.
 - `magnify.anchor = "pointer"` selects the pointer anchor below; the default `center` keeps the
   centred row and its approved captures. The mode is read once at start-up, so each mode sizes its
   overlay for its own worst case.

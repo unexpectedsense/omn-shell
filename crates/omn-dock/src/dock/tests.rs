@@ -6,8 +6,16 @@ use super::layout::*;
 use super::previews;
 use super::view::view;
 use super::*;
+use crate::apps;
 
-fn runtime(dock: Dock) -> Runtime<Dock> {
+/// A runtime drawing `dock`. A dock with no apps gets the fixture row, so the layout tests that
+/// only care about the geometry still have the icons their assertions read.
+fn runtime(mut dock: Dock) -> Runtime<Dock> {
+    if dock.apps.is_empty() {
+        let items = dock.geometry.items;
+        dock = dock.with_apps(apps::fixtures::apps(items));
+        dock.load_icons_blocking();
+    }
     let size = (dock.geometry.surface_w(), dock.geometry.window_h());
     Runtime::new(dock, view, size, Env::new(true, 1.0))
 }
@@ -1647,4 +1655,61 @@ fn the_pointer_poll_sleeps_at_rest_and_wakes_only_while_ramping() {
         !poll(&mut dock, t + 3.0, &mut tx),
         "back at rest, the poll is quiet"
     );
+}
+
+// --- the drawn row ---------------------------------------------------------
+
+#[test]
+fn a_real_icon_draws_in_its_slot_and_a_missing_one_falls_back() {
+    let g = Geometry::from_icon_size(24.0, Anchor::Center.ambient()).with_items(2);
+    let mut entries = (*apps::fixtures::apps(1)).clone();
+    entries.push(apps::Entry {
+        id: "gone".into(),
+        name: "Gone".into(),
+        class: None,
+        cmd: None,
+        icon: apps::IconSource::Missing,
+    });
+    let mut dock = Dock::new(g, Magnify::Full)
+        .with_scale(2.0)
+        .with_apps(std::sync::Arc::new(entries));
+    dock.load_icons_blocking();
+    assert!(
+        dock.icons.get(0).is_some_and(|icon| icon.is_ready()),
+        "the fixture SVG decodes"
+    );
+    assert!(dock.icons.get(1).is_none(), "a missing icon has no image");
+    let mut rt = runtime(dock);
+    rt.frame(0.0);
+    assert!(rt.presented("dock-item-0").is_some());
+    assert!(rt.presented("dock-item-1").is_some());
+    assert!(
+        rt.presented("dock-label-0").is_none(),
+        "the real icon draws no label"
+    );
+    assert!(
+        rt.presented("dock-label-1").is_some(),
+        "the missing icon keeps its labelled glyph"
+    );
+}
+
+#[test]
+fn the_slot_holds_still_while_the_icon_decodes() {
+    let g = Geometry::from_icon_size(24.0, Anchor::Center.ambient()).with_items(2);
+    let dock = Dock::new(g, Magnify::Full)
+        .with_scale(2.0)
+        .with_apps(apps::fixtures::apps(2));
+    let mut rt = runtime(dock);
+    rt.frame(0.0);
+    let before = rt
+        .presented("dock-item-0")
+        .expect("item 0 renders before the decode")
+        .0;
+    rt.state.load_icons_blocking();
+    rt.frame(1.0 / 60.0);
+    let after = rt
+        .presented("dock-item-0")
+        .expect("item 0 renders after the decode")
+        .0;
+    assert_eq!(before, after, "the icon draws inside its unchanged slot");
 }

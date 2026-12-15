@@ -10,7 +10,7 @@ for the niri Wayland compositor, drawn with Rune: one `wlr-layer-shell` surface 
 anchored to the top edge and reserving its height. It owns the workspace line, window title, clock,
 network, sound, battery and control centre, plus the items `items.jsonc` adds. `omn-dock` is a
 bottom dock for the same compositor: one surface per display, a centred pill that magnifies under
-the pointer, and placeholder items until its roadmap lands.
+the pointer and draws the pinned apps' icons until its roadmap lands.
 
 - Rust 2024; `rust-toolchain.toml` pins 1.99.1.
 - Runtime dependencies are only `rune`, `serde_json` and `zbus`.
@@ -72,16 +72,21 @@ and the binaries `omn-bar` and `omn-dock`. The bar's layer rule and its allowlis
 - `crates/omn-bar/src/theme/` — `palette.rs` and `jsonc.rs` (shims over `omn-theme`) and
   `settings.rs` (the bar's own file); `crates/omn-bar/src/i18n.rs` — message keys and catalogs.
 - `crates/omn-dock/src/main.rs` — crate docs;
+  `crates/omn-dock/src/apps/` — `mod.rs` (pins, `Entry`, `resolve`), `desktop.rs` (the `.desktop`
+  reader and search order), `icons.rs` (theme, `Inherits`, size probing), `migrate.rs`
+  (`--migrate-ags`), `fixtures.rs` (the embedded fixture apps);
   `crates/omn-dock/src/dock/` — `mod.rs` (geometry, curve, timing), `view.rs`, `layout.rs`,
   `config.rs` (`dock.jsonc`: path, parse, write-on-first-run, watcher stamp),
-  `theme.rs` (the dock's colour rules on the shared `Color`), `previews.rs`, tests and motion
-  gates; `crates/omn-dock/src/runtime/mod.rs` — one bottom overlay per display and the
-  `dock.jsonc` watcher.
+  `icons.rs` (the cached decodes), `theme.rs` (the dock's colour rules on the shared `Color`),
+  `previews.rs`, tests and motion gates; `crates/omn-dock/src/runtime/mod.rs` — one bottom
+  overlay per display, the resolver and the `dock.jsonc` watcher.
 - `docs/superpowers/plans/` — plans; `design/` — design notes; `docs/architecture.md` — the layer
   rule; `docs/dock-roadmap.md` — the dock's steps (the only tracker for that work);
-  `crates/omn-bar/snapshots/` — committed reference captures;
-  `crates/omn-dock/snapshots/` — the dock's captures and their `SHA256SUMS`;
-  `crates/omn-bar/tests/fixtures/` — real tool output for parsers.
+  `crates/omn-bar/snapshots/` — committed reference captures, never re-rendered by dock work;
+  `crates/omn-dock/snapshots/` — the dock's captures and their `SHA256SUMS`, regenerated with
+  `UPDATE=1 scripts/verify-dock-snapshots.sh` after a visual change;
+  `crates/omn-bar/tests/fixtures/` — real tool output for parsers;
+  `crates/omn-dock/tests/fixtures/icons/` — the eight SVGs the dock's fixture apps embed.
 - The remaining giants to split next: `network/panel.rs`, `audio/panel.rs` and
   `network/provider.rs`, with `audio/provider.rs` next.
 - `unx-annotations/` is gitignored: local notes, never committed.
@@ -127,12 +132,15 @@ and the binaries `omn-bar` and `omn-dock`. The bar's layer rule and its allowlis
 sound, apps, items. JSONC; the first run writes defaults; most files reload while the bar runs
 (`sound.jsonc` is read at start-up). Invalid values warn and keep the default.
 
-`~/.config/omynix/apps/omn-dock/dock.jsonc`, overridable with `OMN_DOCK_CONFIG`: the icon size,
-the placeholder count, the magnification mode and anchor, the three exit timings, the glass and
-blur fills, the theme and the internal sweep. Same contract: JSONC, a documented default on the
-first run, out-of-range values clamp, invalid values warn and keep the default. The anchor and
-the sweep are start-up only because they size the surface and decide the poll; a change there
-warns that a restart is needed. The watcher reads the file, never a press path.
+`~/.config/omynix/apps/omn-dock/dock.jsonc`, overridable with `OMN_DOCK_CONFIG`: `pinnedApps`
+(ordered `{ id, cmd? }`, 0..=60; an empty list hides the dock), `specialIcon` (app id or class to
+icon name; case and `.desktop` ignored), the icon size, the magnification mode and anchor, the
+three exit timings, the glass and blur fills, the theme and the internal sweep. Same contract:
+JSONC, a documented default on the first run, out-of-range values clamp, invalid values warn and
+keep the default. The anchor and the sweep are start-up only because they size the surface and
+decide the poll; a change there warns that a restart is needed. Every other key applies live, and
+a changed pinned list re-resolves off the UI thread. The watcher reads the file, never a press
+path.
 
 ## Rune rules that apply here
 

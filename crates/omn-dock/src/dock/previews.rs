@@ -23,17 +23,25 @@
 use super::layout::Geometry;
 use super::view::view;
 use super::{Anchor, Capture, Dock, Magnify, Timing};
+use crate::apps;
 
 use rune::{Env, Runtime};
 
+/// The display scale a scene decodes its icons at, matching the verify script's `--scale 2`.
+const SCENE_SCALE: f32 = 2.0;
+
 /// Pin one scene: icon size, item count, mode, opaque backdrop (so the headroom reads in a PNG)
-/// and the pointer over icon `focus` (or at rest).
+/// and the pointer over icon `focus` (or at rest). The eight fixture apps are decoded before the
+/// capture, so the PNG shows their real drawings, not the fallback glyphs.
 fn scene(s: &mut Dock, icon: f32, items: usize, mode: Magnify, focus: Option<usize>) {
     // A new Dock, not a mutated one: the per-icon `Live`s are sized from the item count.
     *s = Dock::new(
         Geometry::from_icon_size(icon, Anchor::Center.ambient()).with_items(items),
         mode,
-    );
+    )
+    .with_scale(SCENE_SCALE)
+    .with_apps(apps::fixtures::apps(items));
+    s.load_icons_blocking();
     s.backdrop = true;
     // A capture must not be driven by the internal sweep, even if `dock.jsonc` enables it.
     s.sweep = false;
@@ -89,7 +97,10 @@ fn pointer_scene(s: &mut Dock, focus: usize) {
         Geometry::from_icon_size(24.0, Anchor::Pointer.ambient()).with_items(15),
         Magnify::Full,
     )
-    .with_anchor(Anchor::Pointer);
+    .with_anchor(Anchor::Pointer)
+    .with_scale(SCENE_SCALE)
+    .with_apps(apps::fixtures::apps(15));
+    s.load_icons_blocking();
     s.backdrop = true;
     s.sweep = false;
     s.settle(Some(s.item_center(focus)));
@@ -146,8 +157,12 @@ fn dock_blur(s: &mut Dock) {
 /// the presented rects are frozen into a [`Capture`], so the snapshot is that frame, not a guess.
 fn exit_scene(s: &mut Dock, ms: u32) {
     let g = Geometry::from_icon_size(24.0, Anchor::Center.ambient()).with_items(15);
-    let mut live = Dock::new(g, Magnify::Full).with_timing(Timing::DEFAULT);
+    let mut live = Dock::new(g, Magnify::Full)
+        .with_timing(Timing::DEFAULT)
+        .with_scale(SCENE_SCALE)
+        .with_apps(apps::fixtures::apps(15));
     live.sweep = false;
+    live.load_icons_blocking();
     let x = live.item_center(7);
     let mut rt = Runtime::new(
         live,
@@ -193,7 +208,10 @@ fn exit_scene(s: &mut Dock, ms: u32) {
         band,
     };
 
-    *s = Dock::new(g, Magnify::Full);
+    *s = Dock::new(g, Magnify::Full)
+        .with_scale(SCENE_SCALE)
+        .with_apps(apps::fixtures::apps(15));
+    s.load_icons_blocking();
     s.backdrop = true;
     s.sweep = false;
     s.capture = Some(capture);
