@@ -79,14 +79,18 @@ and the binaries `omn-bar` and `omn-dock`. The bar's layer rule and its allowlis
   `config.rs` (`dock.jsonc`: path, parse, write-on-first-run, watcher stamp),
   `icons.rs` (the cached decodes), `theme.rs` (the dock's colour rules on the shared `Color`),
   `previews.rs`, tests and motion gates; `crates/omn-dock/src/runtime/mod.rs` — one bottom
-  overlay per display, the resolver and the `dock.jsonc` watcher.
+  overlay per display, the resolver and the `dock.jsonc` watcher;
+  `crates/omn-dock/src/wm/` — `mod.rs` (the trait, `Window`, `WmEvent`, `Selection` and the
+  headless gate), `detect.rs` (environment only), `no_wm.rs`, `fake.rs`, and
+  `niri/{mod,parse,stream}.rs` (the cache, the JSON parsers and the `niri msg` stream).
 - `docs/superpowers/plans/` — plans; `design/` — design notes; `docs/architecture.md` — the layer
   rule; `docs/dock-roadmap.md` — the dock's steps (the only tracker for that work);
   `crates/omn-bar/snapshots/` — committed reference captures, never re-rendered by dock work;
   `crates/omn-dock/snapshots/` — the dock's captures and their `SHA256SUMS`, regenerated with
   `UPDATE=1 scripts/verify-dock-snapshots.sh` after a visual change;
   `crates/omn-bar/tests/fixtures/` — real tool output for parsers;
-  `crates/omn-dock/tests/fixtures/icons/` — the eight SVGs the dock's fixture apps embed.
+  `crates/omn-dock/tests/fixtures/` — the `icons/` SVGs the fixture apps embed, and the invented
+  `niri-windows.json`, `niri-workspaces.json` and `niri-events.jsonl` snapshots.
 - The remaining giants to split next: `network/panel.rs`, `audio/panel.rs` and
   `network/provider.rs`, with `audio/provider.rs` next.
 - `unx-annotations/` is gitignored: local notes, never committed.
@@ -98,9 +102,9 @@ and the binaries `omn-bar` and `omn-dock`. The bar's layer rule and its allowlis
 - The dock is a binary crate like the bar. It must not import from `omn-bar`, and the bar must
   not depend on the dock: anything both need moves to a shared workspace crate under `crates/`
   (`omn-theme` is the first).
-- Every compositor call goes behind `wm::Wm` once step 3 lands: the detector reads environment
-  variables only, validates them with `stat`, `NoWm` is a real backend, and tests drive a fake.
-  Never run `niri msg`, `mmsg` or `hyprctl` against the live session in a test.
+- Every compositor call goes behind `wm::Wm`: the detector reads environment variables only,
+  validates them with `stat`, `NoWm` is a real backend, and tests drive `Fake`. Never run
+  `niri msg`, `mmsg` or `hyprctl` against the live session in a test.
 - The AGS dock is the reference for behaviour, not code to copy: its geometry, curve and
   interaction are recorded in `design/2026-12-11-dock-spike.md` and the roadmap.
 - `scripts/verify-dock-snapshots.sh` covers the dock's captures only; the bar's verifier and its

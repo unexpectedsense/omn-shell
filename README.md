@@ -56,6 +56,26 @@ display scale, so a reload that only changes a colour reads no icon file again. 
 icon file is read during a frame. The first run writes an empty `pinnedApps`, so a fresh install
 shows no dock until you add a pin.
 
+### Compositor
+
+The dock detects the session's compositor from the environment only; it never probes a socket or
+runs a compositor command to find out. `OMN_WM=niri|hypr|mango|none` wins when set. Otherwise the
+compositor's own signal is read and kept only if its path exists: `NIRI_SOCKET`,
+`MANGO_INSTANCE_SIGNATURE`, or Hyprland's second socket at
+`$XDG_RUNTIME_DIR/hypr/<signature>/.socket2.sock`. The desktop names `XDG_CURRENT_DESKTOP`,
+`XDG_SESSION_DESKTOP` and `DESKTOP_SESSION` are the fallback. Crossed signals take the fixed order
+Hyprland, niri, Mango and one warning names both; `OMN_WM` chooses instead. With nothing found the
+dock is a launcher and says so once.
+
+Only niri has a backend today. At connect it runs `niri msg --json windows` and `niri msg --json
+workspaces`, then follows `niri msg --json event-stream`; a stream that ends is retried after 1, 2,
+4, 8 and then 10 seconds, and a decoded event resets the wait. Nothing polls. A Mango or Hyprland
+session lands in the no-window-manager backend with one warning until step 8 of the roadmap.
+
+Step 3 stores the set of running windows in each dock; the running dots and the window popup that
+read it are step 4. The event names and JSON shapes are **read in source** (`niri-ipc/src/lib.rs`);
+they are evidence, not a guarantee, and a stream that cannot be read warns once and retries.
+
 ### Migrating the AGS dock
 
 The AGS dock keeps its pinned list in `~/.config/omn-dock-ags/config.json` under `dock.pinnedApps`

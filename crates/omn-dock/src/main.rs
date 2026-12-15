@@ -54,6 +54,12 @@
 //! whether the overlay registers a poll; every other key applies to a running dock, including a
 //! changed pinned list, which re-resolves and resizes the row without a restart.
 //!
+//! The dock detects its compositor from the environment (`wm::detect`) and, on niri, follows
+//! `niri msg --json event-stream` from a background thread: a snapshot at connect, then events,
+//! with a growing wait before a reconnect. The window set lands in `Dock::windows`, ready for the
+//! running dots and the popup; a scene, a headless run or a session with no window manager starts
+//! none of it.
+//!
 //! ```sh
 //! cargo run -p omn-dock
 //! OMN_DOCK_CONFIG=/tmp/dock.jsonc cargo run -p omn-dock
