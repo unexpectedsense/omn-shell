@@ -17,6 +17,8 @@ mod fake;
 mod niri;
 mod no_wm;
 
+#[cfg(test)]
+pub(crate) use fake::Fake;
 pub(crate) use niri::Niri;
 pub(crate) use no_wm::NoWm;
 

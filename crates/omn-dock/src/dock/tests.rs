@@ -1,7 +1,10 @@
 //! Render and layout tests for the dock, read from the drawn tree.
 
+use std::sync::Arc;
+
 use rune::{Env, Runtime};
 
+use super::config::Config;
 use super::layout::*;
 use super::previews;
 use super::view::view;
@@ -1743,4 +1746,50 @@ fn the_slot_holds_still_while_the_icon_decodes() {
         .expect("item 0 renders after the decode")
         .0;
     assert_eq!(before, after, "the icon draws inside its unchanged slot");
+}
+
+fn a_window(id: &str) -> crate::wm::Window {
+    crate::wm::Window {
+        id: id.to_owned(),
+        app_id: "org.example.Editor".to_owned(),
+        title: "Untitled".to_owned(),
+        focused: false,
+        urgent: false,
+        output: Some("DP-1".to_owned()),
+    }
+}
+
+#[test]
+fn the_windows_are_kept_until_they_change() {
+    let g = Geometry::from_icon_size(24.0, Anchor::Center.ambient()).with_items(1);
+    let mut dock = Dock::new(g, Magnify::Full);
+    assert!(dock.windows.is_empty());
+    assert!(dock.set_windows(vec![a_window("1")]));
+    assert!(
+        !dock.set_windows(vec![a_window("1")]),
+        "the same list commits nothing"
+    );
+    assert_eq!(dock.windows.len(), 1);
+    assert!(dock.set_windows(vec![a_window("2")]));
+    assert_eq!(dock.windows[0].id, "2");
+}
+
+#[test]
+fn a_geometry_reload_keeps_the_backend_and_its_windows() {
+    let g = Geometry::from_icon_size(24.0, Anchor::Center.ambient()).with_items(1);
+    let fake: Arc<dyn crate::wm::Wm> = Arc::new(crate::wm::Fake::new(vec![a_window("1")]));
+    let mut dock = Dock::new(g, Magnify::Full).with_wm(fake);
+    assert!(dock.set_windows(vec![a_window("1")]));
+
+    let config = Config {
+        icon_size: 40.0, // a different geometry takes the rebuild branch
+        ..Config::default()
+    };
+    dock.reload(&config);
+
+    assert!(
+        dock.wm.is_some(),
+        "the reload must not drop the compositor backend"
+    );
+    assert_eq!(dock.windows.len(), 1);
 }

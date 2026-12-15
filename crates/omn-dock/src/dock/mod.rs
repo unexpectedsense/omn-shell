@@ -21,6 +21,7 @@ mod motion_tests;
 mod tests;
 
 use crate::apps;
+use crate::wm;
 use layout::{Geometry, Pose};
 
 /// How the curve moves the row. A is the full macOS-like magnification (icons spread and the
@@ -184,6 +185,11 @@ pub(crate) struct Dock {
     pub(crate) theme: Theme,
     /// The apps in the row, left to right; an empty list draws no icons.
     pub(crate) apps: Arc<Vec<apps::Entry>>,
+    /// The compositor backend, when the session has one. `None` in scenes and with no WM.
+    pub(crate) wm: Option<Arc<dyn wm::Wm>>,
+    /// The running windows the backend last reported. Step 3 stores them; the row does not draw
+    /// them yet.
+    pub(crate) windows: Vec<wm::Window>,
     /// Each app's decoded icon, keyed on the list, the icon size and the display scale.
     pub(crate) icons: Icons,
     /// The overlay's waker, so a decode that lands asks for the frame it appears in. Set by the
@@ -229,6 +235,8 @@ impl Dock {
             style: Style::default(),
             theme: Theme::Dark,
             apps: Arc::new(Vec::new()),
+            wm: None,
+            windows: Vec::new(),
             icons: Icons::default(),
             waker: None,
             scale: 1.0,
@@ -283,6 +291,24 @@ impl Dock {
         self
     }
 
+    /// The compositor backend this dock asks for the running windows.
+    #[allow(dead_code)] // the runtime installs it in the next task
+    pub(crate) fn with_wm(mut self, wm: Arc<dyn wm::Wm>) -> Self {
+        self.wm = Some(wm);
+        self
+    }
+
+    /// Replace the running windows. Returns whether the list changed, so the caller only asks
+    /// for a frame when something moved.
+    #[allow(dead_code)] // the runtime delivers them in the next task
+    pub(crate) fn set_windows(&mut self, windows: Vec<wm::Window>) -> bool {
+        if self.windows == windows {
+            return false;
+        }
+        self.windows = windows;
+        true
+    }
+
     /// Give the dock its overlay's waker and decode the current list. The runtime calls this once
     /// the overlay exists, and a decode that lands repaints through the same waker.
     pub(crate) fn setup(&mut self, waker: rune::Waker) {
@@ -326,6 +352,8 @@ impl Dock {
             let backdrop = self.backdrop;
             let capture = self.capture.take();
             let apps = self.apps.clone();
+            let wm = self.wm.take();
+            let windows = std::mem::take(&mut self.windows);
             let icons = std::mem::take(&mut self.icons);
             let waker = self.waker.clone();
             let scale = self.scale;
@@ -333,6 +361,8 @@ impl Dock {
             self.backdrop = backdrop;
             self.capture = capture;
             self.apps = apps;
+            self.wm = wm;
+            self.windows = windows;
             self.icons = icons;
             self.waker = waker;
             self.scale = scale;
