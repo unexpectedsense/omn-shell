@@ -411,8 +411,8 @@ process scan, no compositor command at start-up. The AGS detector reads only the
 4. Nothing matches: the `NoWm` backend. The dock starts as a launcher only — pinned apps launch,
    no running dots, no popup windows — and prints **one** warning on stderr, never one per frame.
    A compositor whose signal exists but whose connection fails gives the same launcher-only dock,
-   with one warning naming the compositor it tried; its backend keeps retrying, so a transient IPC
-   outage recovers without a restart.
+   with one warning naming the compositor it tried; a niri backend keeps retrying, so a transient
+   IPC outage recovers without a restart.
 
 **Crossed signals.** Two variables can validate at once: a Mango session started from a niri
 session inherits `NIRI_SOCKET` if niri exported it and its socket outlives it, and a nested
