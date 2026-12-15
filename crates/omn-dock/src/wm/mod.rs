@@ -9,11 +9,16 @@
 // production caller. Remove this allow when the runtime task lands.
 #![allow(dead_code)]
 
+use std::sync::Arc;
+
 mod detect;
 #[cfg(test)]
 mod fake;
 mod niri;
 mod no_wm;
+
+pub(crate) use niri::Niri;
+pub(crate) use no_wm::NoWm;
 
 /// One open window, normalised across compositors.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,9 +64,66 @@ pub(crate) fn starts(headless: bool, args: impl IntoIterator<Item = String>) -> 
     !headless && !args.into_iter().any(|arg| arg == "--scene")
 }
 
+/// What the detector picked. The dock holds `wm`; `niri` is the concrete backend when the
+/// runtime needs to name it for the follow callback.
+pub(crate) struct Selection {
+    pub(crate) wm: Arc<dyn Wm>,
+    pub(crate) niri: Option<Arc<Niri>>,
+}
+
+impl detect::Detected {
+    /// The backend for this session, plus warnings to print once. Mango and Hyprland land in
+    /// [`NoWm`]: their backends are step 8, and until then the dock is a launcher.
+    pub(crate) fn backend(self) -> (Selection, Vec<String>) {
+        match self {
+            detect::Detected::Niri => {
+                let niri = Arc::new(Niri::new());
+                let wm: Arc<dyn Wm> = niri.clone();
+                (
+                    Selection {
+                        wm,
+                        niri: Some(niri),
+                    },
+                    Vec::new(),
+                )
+            }
+            detect::Detected::NoWm => (
+                Selection {
+                    wm: Arc::new(NoWm),
+                    niri: None,
+                },
+                Vec::new(),
+            ),
+            detect::Detected::Mango => (
+                Selection {
+                    wm: Arc::new(NoWm),
+                    niri: None,
+                },
+                vec![
+                    "Mango is not wired yet (step 8); pinned apps launch, running windows are \
+                     unavailable"
+                        .to_owned(),
+                ],
+            ),
+            detect::Detected::Hyprland => (
+                Selection {
+                    wm: Arc::new(NoWm),
+                    niri: None,
+                },
+                vec![
+                    "Hyprland is not wired yet (step 8); pinned apps launch, running windows are \
+                     unavailable"
+                        .to_owned(),
+                ],
+            ),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::starts;
+    use super::*;
+    use detect::Detected;
 
     #[test]
     fn scenes_and_headless_runs_never_start_the_wm_layer() {
@@ -72,5 +134,21 @@ mod tests {
             ["omn-dock".to_owned(), "--scene".to_owned()]
         ));
         assert!(starts(false, ["omn-dock".to_owned()]));
+    }
+
+    #[test]
+    fn a_selected_compositor_without_a_backend_lands_in_no_wm() {
+        let (selection, warnings) = Detected::Niri.backend();
+        assert!(
+            selection.niri.is_some(),
+            "niri exposes its backend for the follow callback"
+        );
+        assert!(warnings.is_empty());
+
+        let (selection, warnings) = Detected::Mango.backend();
+        assert!(selection.niri.is_none());
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].to_lowercase().contains("mango"));
+        assert!(selection.wm.windows().is_empty());
     }
 }

@@ -1,10 +1,15 @@
 //! niri's backend: the JSON snapshot, the event cache and the event stream.
 
 use std::collections::BTreeMap;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread::JoinHandle;
 
-use super::{Window, WmEvent};
+use super::{Window, Wm, WmEvent};
 
 mod parse;
+mod stream;
 
 /// One window exactly as niri reported it, before the workspace-output join.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,6 +39,14 @@ pub(super) enum Change {
 pub(super) struct Cache {
     windows: Vec<RawWindow>,
     outputs: BTreeMap<u64, String>,
+}
+
+/// Lock `mutex`, recovering the data if a thread panicked while holding it: nothing here has an
+/// invariant a panic could break, and a poisoned cache must not take the dock down.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 impl Cache {
@@ -122,6 +135,95 @@ impl Cache {
     }
 }
 
+/// niri's [`Wm`]: a cache filled by one event-stream thread, with focus and close sent to a
+/// short-lived command thread so a press never waits for the compositor.
+pub(crate) struct Niri {
+    cache: Arc<Mutex<Cache>>,
+    stop: Arc<AtomicBool>,
+    child: Arc<Mutex<Option<Child>>>,
+    thread: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl Niri {
+    pub(crate) fn new() -> Self {
+        Self {
+            cache: Arc::new(Mutex::new(Cache::default())),
+            stop: Arc::new(AtomicBool::new(false)),
+            child: Arc::new(Mutex::new(None)),
+            thread: Mutex::new(None),
+        }
+    }
+}
+
+impl Wm for Niri {
+    fn windows(&self) -> Vec<Window> {
+        lock(&self.cache).windows()
+    }
+
+    fn focus(&self, id: &str) -> bool {
+        action("focus-window", id)
+    }
+
+    fn close(&self, id: &str) -> bool {
+        action("close-window", id)
+    }
+
+    fn subscribe(&self, on_event: Box<dyn Fn(WmEvent) + Send>) {
+        let mut slot = lock(&self.thread);
+        if slot.is_some() {
+            return;
+        }
+        let cache = self.cache.clone();
+        let stop = self.stop.clone();
+        let mut io = stream::Cli::new(stop.clone(), self.child.clone());
+        let spawned = std::thread::Builder::new()
+            .name("omn-dock-niri".to_owned())
+            .spawn(move || {
+                let mut emit = |event| on_event(event);
+                stream::run(
+                    &cache,
+                    &stop,
+                    &mut io,
+                    &mut stream::backoff,
+                    &mut emit,
+                    &mut |warning| eprintln!("omn-dock: {warning}"),
+                );
+            });
+        if let Ok(handle) = spawned {
+            *slot = Some(handle);
+        }
+    }
+}
+
+impl Drop for Niri {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(mut child) = lock(&self.child).take() {
+            drop(child.kill());
+            drop(child.wait());
+        }
+    }
+}
+
+/// Send one `niri msg action` on its own thread. `false` only when the thread could not start.
+fn action(verb: &str, id: &str) -> bool {
+    let verb = verb.to_owned();
+    let id = id.to_owned();
+    std::thread::Builder::new()
+        .name("omn-dock-niri-action".to_owned())
+        .spawn(move || {
+            drop(
+                Command::new("niri")
+                    .args(["msg", "action", &verb, "--id", &id])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status(),
+            );
+        })
+        .is_ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -131,11 +233,12 @@ mod tests {
     fn each_window_is_joined_to_its_output() {
         let mut cache = Cache::default();
         cache.replace_windows(
-            parse::windows_json(include_str!("../../../tests/fixtures/niri-windows.json")).unwrap(),
+            parse::windows_json(include_str!("../../../tests/fixtures/niri-windows.json"))
+                .expect("the window fixture"),
         );
         cache.replace_outputs(
             parse::workspaces_json(include_str!("../../../tests/fixtures/niri-workspaces.json"))
-                .unwrap(),
+                .expect("the workspace fixture"),
         );
         let list = cache.windows();
         assert_eq!(list.len(), 3);

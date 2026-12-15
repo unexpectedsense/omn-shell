@@ -28,17 +28,17 @@ impl Fake {
 
     /// The ids `focus` was asked for, in order.
     pub(crate) fn focused(&self) -> Vec<String> {
-        self.focused.lock().unwrap().clone()
+        self.focused.lock().expect("the focus log").clone()
     }
 
     /// The ids `close` was asked for, in order.
     pub(crate) fn closed(&self) -> Vec<String> {
-        self.closed.lock().unwrap().clone()
+        self.closed.lock().expect("the close log").clone()
     }
 
     /// Hand `event` to the subscribed callback, if there is one.
     pub(crate) fn emit(&self, event: WmEvent) {
-        if let Some(on_event) = self.on_event.lock().unwrap().as_ref() {
+        if let Some(on_event) = self.on_event.lock().expect("the event callback").as_ref() {
             on_event(event);
         }
     }
@@ -46,21 +46,27 @@ impl Fake {
 
 impl Wm for Fake {
     fn windows(&self) -> Vec<Window> {
-        self.windows.lock().unwrap().clone()
+        self.windows.lock().expect("the fake window list").clone()
     }
 
     fn focus(&self, id: &str) -> bool {
-        self.focused.lock().unwrap().push(id.to_owned());
+        self.focused
+            .lock()
+            .expect("the focus log")
+            .push(id.to_owned());
         true
     }
 
     fn close(&self, id: &str) -> bool {
-        self.closed.lock().unwrap().push(id.to_owned());
+        self.closed
+            .lock()
+            .expect("the close log")
+            .push(id.to_owned());
         true
     }
 
     fn subscribe(&self, on_event: Box<dyn Fn(WmEvent) + Send>) {
-        *self.on_event.lock().unwrap() = Some(on_event);
+        *self.on_event.lock().expect("the event callback") = Some(on_event);
     }
 }
 
@@ -91,11 +97,13 @@ mod tests {
 
         let seen = Arc::new(Mutex::new(Vec::new()));
         let sink = seen.clone();
-        fake.subscribe(Box::new(move |event| sink.lock().unwrap().push(event)));
+        fake.subscribe(Box::new(move |event| {
+            sink.lock().expect("the event sink").push(event)
+        }));
         fake.emit(WmEvent::Opened);
         fake.emit(WmEvent::Snapshot);
         assert_eq!(
-            *seen.lock().unwrap(),
+            *seen.lock().expect("the collected events"),
             vec![WmEvent::Opened, WmEvent::Snapshot]
         );
     }

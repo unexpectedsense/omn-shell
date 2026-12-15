@@ -82,7 +82,8 @@ mod tests {
 
     #[test]
     fn the_snapshot_keeps_every_window_and_its_focus() {
-        let list = windows_json(include_str!("../../../tests/fixtures/niri-windows.json")).unwrap();
+        let list = windows_json(include_str!("../../../tests/fixtures/niri-windows.json"))
+            .expect("the window fixture");
         assert_eq!(list.len(), 3);
         assert_eq!(list[0].id, 1);
         assert_eq!(list[0].app_id, "org.example.Editor");
@@ -95,8 +96,8 @@ mod tests {
 
     #[test]
     fn the_workspaces_name_each_output() {
-        let outputs =
-            workspaces_json(include_str!("../../../tests/fixtures/niri-workspaces.json")).unwrap();
+        let outputs = workspaces_json(include_str!("../../../tests/fixtures/niri-workspaces.json"))
+            .expect("the workspace fixture");
         assert_eq!(outputs.get(&10).map(String::as_str), Some("DP-1"));
         assert_eq!(outputs.get(&11).map(String::as_str), Some("HDMI-A-1"));
     }
