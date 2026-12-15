@@ -1,0 +1,5 @@
+[
+  {"id": 1, "title": "Untitled", "app_id": "org.example.Editor", "pid": 4101, "workspace_id": 10, "is_focused": true, "is_urgent": false},
+  {"id": 2, "title": "Notes", "app_id": "org.example.Notes", "pid": 4102, "workspace_id": 11, "is_focused": false, "is_urgent": true},
+  {"id": 3, "title": null, "app_id": null, "pid": 4103, "workspace_id": null, "is_focused": false, "is_urgent": false}
+]

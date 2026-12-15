@@ -12,6 +12,7 @@
 mod detect;
 #[cfg(test)]
 mod fake;
+mod niri;
 mod no_wm;
 
 /// One open window, normalised across compositors.
