@@ -5,10 +5,6 @@
 //! by the opaque id string the compositor gave. Nothing here reads the environment or spawns a
 //! process; the detector and the niri backend are their own modules.
 
-// The layer is wired into the runtime by Task 7 of the step-3 plan; until then its items have no
-// production caller. Remove this allow when the runtime task lands.
-#![allow(dead_code)]
-
 use std::sync::Arc;
 
 mod detect;
@@ -17,6 +13,7 @@ mod fake;
 mod niri;
 mod no_wm;
 
+pub(crate) use detect::detect;
 #[cfg(test)]
 pub(crate) use fake::Fake;
 pub(crate) use niri::Niri;
@@ -55,7 +52,10 @@ pub(crate) enum WmEvent {
 /// command to a thread instead of waiting for the compositor.
 pub(crate) trait Wm: Send + Sync {
     fn windows(&self) -> Vec<Window>;
+    // The dock's press handling lands in step 4; until then only the fake drives these.
+    #[allow(dead_code)]
     fn focus(&self, id: &str) -> bool;
+    #[allow(dead_code)]
     fn close(&self, id: &str) -> bool;
     fn subscribe(&self, on_event: Box<dyn Fn(WmEvent) + Send>);
 }

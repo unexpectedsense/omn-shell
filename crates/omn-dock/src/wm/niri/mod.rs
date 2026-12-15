@@ -206,6 +206,7 @@ impl Drop for Niri {
 }
 
 /// Send one `niri msg action` on its own thread. `false` only when the thread could not start.
+#[allow(dead_code)] // step 4's press handler calls it
 fn action(verb: &str, id: &str) -> bool {
     let verb = verb.to_owned();
     let id = id.to_owned();

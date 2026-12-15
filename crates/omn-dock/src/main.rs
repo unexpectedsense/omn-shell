@@ -88,5 +88,5 @@ fn main() {
         }
         return;
     }
-    runtime::run();
+    runtime::run(wm::starts(rune::is_headless(), std::env::args()));
 }

@@ -12,6 +12,8 @@ use rune::{
 use crate::apps;
 use crate::dock::config::Config;
 use crate::dock::{self, Anchor, Dock};
+use crate::wm;
+use crate::wm::Wm;
 
 /// Whether the dock has anything to draw. An empty `pinnedApps` hides the overlays instead of
 /// leaving an empty pill on the bottom edge.
@@ -30,7 +32,12 @@ fn target(display: &Display) -> DisplayTarget {
 /// This display's dock: the pill anchored to the bottom edge, centred on the display, with the
 /// row itself anchored to the centre or the pointer. The overlay is exactly as wide as the
 /// worst-case magnified row, so no pointer position can outgrow it.
-fn overlay(app: &mut App<Dock>, display: &Display, config: &Config) -> OverlayHandle<Dock> {
+fn overlay(
+    app: &mut App<Dock>,
+    display: &Display,
+    config: &Config,
+    wm: Option<&Arc<dyn wm::Wm>>,
+) -> OverlayHandle<Dock> {
     let geometry = config.geometry();
     let spec = OverlaySpec {
         name: "omn-dock",
@@ -76,7 +83,10 @@ fn overlay(app: &mut App<Dock>, display: &Display, config: &Config) -> OverlayHa
     };
     // The icons decode at this display's scale, and `setup` hands the dock the overlay's waker
     // so a decode that lands repaints the frame it appears in.
-    let dock = config.dock().with_scale(display.scale as f32);
+    let mut dock = config.dock().with_scale(display.scale as f32);
+    if let Some(wm) = wm {
+        dock = dock.with_wm(wm.clone());
+    }
     let handle = app.overlay(spec.setup(Dock::setup), dock);
     // An empty `pinnedApps` hides the dock. The surface is still created (the specs above
     // prewarm), so `setup` runs and the watcher's first resolution lands through it; `apply`
@@ -87,12 +97,26 @@ fn overlay(app: &mut App<Dock>, display: &Display, config: &Config) -> OverlayHa
     handle
 }
 
-pub(crate) fn run() {
+pub(crate) fn run(start_wm: bool) {
     rune::run_windows_with(RunOptions { accessory: true }, move |displays| {
         let (config, warnings) = Config::load();
         for warning in warnings {
             eprintln!("omn-dock: {warning}");
         }
+        let (backend, niri) = if start_wm {
+            let (detected, warnings) =
+                wm::detect(&|key| rune::env::var(key), &|path| path.exists());
+            for warning in warnings {
+                eprintln!("omn-dock: {warning}");
+            }
+            let (selection, warnings) = detected.backend();
+            for warning in warnings {
+                eprintln!("omn-dock: {warning}");
+            }
+            (Some(selection.wm), selection.niri)
+        } else {
+            (None, None)
+        };
         let geometry = config.geometry();
         let mut app = App::new(AppSpec {
             scenes: dock::previews::SCENES,
@@ -106,12 +130,33 @@ pub(crate) fn run() {
         .windowless();
         let docks: Vec<OverlayHandle<Dock>> = displays
             .iter()
-            .map(|display| overlay(&mut app, display, &config))
+            .map(|display| overlay(&mut app, display, &config, backend.as_ref()))
             .collect();
         watch_config(&docks, config);
+        if let Some(wm) = &backend {
+            deliver_windows(&docks, wm.windows());
+        }
+        if let Some(niri) = niri {
+            let weak = Arc::downgrade(&niri);
+            let docks = docks.clone();
+            niri.subscribe(Box::new(move |_| {
+                if let Some(niri) = weak.upgrade() {
+                    deliver_windows(&docks, niri.windows());
+                }
+            }));
+        }
         let windows: Vec<AnyWindowSpec> = vec![WindowSpec::from_app("omn-dock", app).into()];
         windows
     });
+}
+
+/// Hand the backend's current windows to every display's dock. `set_windows` commits only when the
+/// list differs, so a repeated event costs a comparison and no frame.
+fn deliver_windows(docks: &[OverlayHandle<Dock>], windows: Vec<wm::Window>) {
+    for dock in docks {
+        let windows = windows.clone();
+        dock.update_if(move |s, _| s.set_windows(windows));
+    }
 }
 
 /// Follows `dock.jsonc` while the dock runs. The file is only touched here, on this thread: a
