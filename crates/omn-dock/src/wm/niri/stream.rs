@@ -43,20 +43,28 @@ pub(super) fn run(
         if let Some((windows, workspaces)) = snapshot {
             let windows = parse::windows_json(&windows);
             let workspaces = parse::workspaces_json(&workspaces);
+            let mut unreadable = false;
             let applied = {
                 let mut cache = lock(cache);
                 let mut applied = false;
-                if let Some(windows) = windows {
-                    applied |= cache.apply(Change::Windows(windows)).is_some();
+                match windows {
+                    Some(windows) => applied |= cache.apply(Change::Windows(windows)).is_some(),
+                    None => unreadable = true,
                 }
-                if let Some(workspaces) = workspaces {
-                    applied |= cache.apply(Change::Workspaces(workspaces)).is_some();
+                match workspaces {
+                    Some(workspaces) => {
+                        applied |= cache.apply(Change::Workspaces(workspaces)).is_some();
+                    }
+                    None => unreadable = true,
                 }
                 applied
             };
             if applied {
                 emit(WmEvent::Snapshot);
-            } else {
+            }
+            // Either half can fail on its own: a windows list that parses keeps the set alive
+            // while the workspace map that names its outputs does not, and vice versa.
+            if unreadable {
                 warn_once(
                     warn,
                     &mut last_warning,
@@ -118,10 +126,23 @@ fn warn_once(warn: &mut dyn FnMut(String), last: &mut Option<String>, message: S
 }
 
 /// The waiting schedule, indexed by the attempt that just failed: 1, 2, 4, 8, then 10 seconds.
-pub(super) fn backoff(attempt: u32) {
+fn wait_secs(attempt: u32) -> u64 {
     const WAITS: [u64; 5] = [1, 2, 4, 8, 10];
-    let seconds = WAITS.get(attempt as usize).copied().unwrap_or(10);
-    std::thread::sleep(Duration::from_secs(seconds));
+    WAITS.get(attempt as usize).copied().unwrap_or(10)
+}
+
+/// Sleep the attempt's wait in short steps, so a stop during the wait ends the thread promptly
+/// instead of after the full backoff.
+pub(super) fn backoff(attempt: u32, stop: &AtomicBool) {
+    let mut left = Duration::from_secs(wait_secs(attempt));
+    while !left.is_zero() {
+        if stop.load(Ordering::Relaxed) {
+            return;
+        }
+        let step = left.min(Duration::from_millis(100));
+        std::thread::sleep(step);
+        left -= step;
+    }
 }
 
 /// The production [`Io`]: `niri msg --json` for snapshots and `niri msg --json event-stream` for
@@ -274,6 +295,35 @@ mod tests {
             cache.lock().expect("the niri cache").windows().is_empty(),
             "a disconnect clears the set"
         );
+    }
+
+    #[test]
+    fn a_snapshot_half_that_does_not_parse_warns_and_keeps_the_other() {
+        let cache = Mutex::new(Cache::default());
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut io = Scripted::new(&stop, [Some((WINDOWS, "not json"))], [Some("")]);
+        let mut events = Vec::new();
+        let mut warnings = Vec::new();
+        run(
+            &cache,
+            &stop,
+            &mut io,
+            &mut |_| {},
+            &mut |event| events.push(event),
+            &mut |warning| warnings.push(warning),
+        );
+        assert_eq!(
+            events,
+            vec![WmEvent::Snapshot, WmEvent::Snapshot],
+            "the windows half applied and the disconnect cleared it"
+        );
+        assert_eq!(warnings.len(), 1, "the workspace half failed: {warnings:?}");
+    }
+
+    #[test]
+    fn the_retry_schedule_grows_to_ten_seconds() {
+        let waits: Vec<u64> = (0..6).map(wait_secs).collect();
+        assert_eq!(waits, vec![1, 2, 4, 8, 10, 10]);
     }
 
     #[test]

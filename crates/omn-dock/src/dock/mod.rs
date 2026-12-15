@@ -292,7 +292,6 @@ impl Dock {
     }
 
     /// The compositor backend this dock asks for the running windows.
-    #[allow(dead_code)] // the runtime installs it in the next task
     pub(crate) fn with_wm(mut self, wm: Arc<dyn wm::Wm>) -> Self {
         self.wm = Some(wm);
         self
@@ -300,7 +299,6 @@ impl Dock {
 
     /// Replace the running windows. Returns whether the list changed, so the caller only asks
     /// for a frame when something moved.
-    #[allow(dead_code)] // the runtime delivers them in the next task
     pub(crate) fn set_windows(&mut self, windows: Vec<wm::Window>) -> bool {
         if self.windows == windows {
             return false;

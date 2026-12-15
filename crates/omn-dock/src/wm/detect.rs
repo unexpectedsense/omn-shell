@@ -56,9 +56,13 @@ pub(crate) fn detect(
     if let Some((first, _)) = valid.first() {
         if valid.len() > 1 {
             let names: Vec<&str> = valid.iter().map(|(_, name)| *name).collect();
+            let list = match names.as_slice() {
+                [a, b] => format!("{a} and {b}"),
+                [a, b, c] => format!("{a}, {b} and {c}"),
+                _ => names.join(", "),
+            };
             warnings.push(format!(
-                "{} both validate; using {} (set `OMN_WM` to choose)",
-                names.join(" and "),
+                "{list} validate; using {} (set `OMN_WM` to choose)",
                 names[0]
             ));
         }
@@ -183,6 +187,28 @@ mod tests {
             warning.contains("niri") && warning.contains("mango"),
             "{warning}"
         );
+    }
+
+    #[test]
+    fn three_crossed_signals_are_all_named() {
+        let result = detect(
+            &env(&[
+                ("XDG_RUNTIME_DIR", "/run/user/1000"),
+                ("HYPRLAND_INSTANCE_SIGNATURE", "abc_1"),
+                ("NIRI_SOCKET", "/run/user/1000/niri.sock"),
+                ("MANGO_INSTANCE_SIGNATURE", "/run/user/1000/mango.sock"),
+            ]),
+            &exists(&[
+                "/run/user/1000/hypr/abc_1/.socket2.sock",
+                "/run/user/1000/niri.sock",
+                "/run/user/1000/mango.sock",
+            ]),
+        );
+        assert_eq!(result.0, Detected::Hyprland);
+        let warning = one_warning(&result).to_lowercase();
+        for name in ["hyprland", "niri", "mango"] {
+            assert!(warning.contains(name), "{warning}");
+        }
     }
 
     #[test]

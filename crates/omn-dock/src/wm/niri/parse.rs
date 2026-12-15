@@ -7,10 +7,11 @@ use serde_json::Value;
 use super::{Change, RawWindow};
 
 /// Every window niri reports, in its order. A record without a numeric `id` is dropped; the
-/// nullable fields become empty strings or `None`.
+/// nullable fields become empty strings or `None`. A non-empty list that keeps nothing is
+/// unreadable, not an empty session, so a protocol drift warns instead of clearing the dock.
 pub(super) fn windows_json(text: &str) -> Option<Vec<RawWindow>> {
     let value: Value = serde_json::from_str(text).ok()?;
-    Some(windows(value.as_array()?))
+    windows(value.as_array()?)
 }
 
 /// The id → output name map the snapshot needs to name each window's display.
@@ -26,7 +27,7 @@ pub(super) fn event_json(line: &str) -> Option<Change> {
     let object = value.as_object()?;
     let (key, body) = object.iter().next()?;
     Some(match key.as_str() {
-        "WindowsChanged" => Change::Windows(windows(body.get("windows")?.as_array()?)),
+        "WindowsChanged" => Change::Windows(windows(body.get("windows")?.as_array()?)?),
         "WorkspacesChanged" => Change::Workspaces(workspaces(body.get("workspaces")?.as_array()?)),
         "WindowOpenedOrChanged" => Change::Opened(window(body.get("window")?)?),
         "WindowClosed" => Change::Closed(body.get("id")?.as_u64()?),
@@ -38,8 +39,12 @@ pub(super) fn event_json(line: &str) -> Option<Change> {
     })
 }
 
-fn windows(array: &[Value]) -> Vec<RawWindow> {
-    array.iter().filter_map(window).collect()
+fn windows(array: &[Value]) -> Option<Vec<RawWindow>> {
+    let parsed: Vec<RawWindow> = array.iter().filter_map(window).collect();
+    if parsed.is_empty() && !array.is_empty() {
+        return None;
+    }
+    Some(parsed)
 }
 
 fn window(value: &Value) -> Option<RawWindow> {
@@ -107,5 +112,31 @@ mod tests {
         assert!(windows_json("not json").is_none());
         assert!(windows_json(r#"{"windows": []}"#).is_none());
         assert!(workspaces_json("[] trailing").is_none());
+    }
+
+    #[test]
+    fn a_list_of_unreadable_records_is_none_but_an_empty_list_is_not() {
+        let drifted = r#"[
+            {"title": "Draft"},
+            {"app_id": "org.example.Editor", "workspace_id": 10}
+        ]"#;
+        assert!(
+            windows_json(drifted).is_none(),
+            "every record lacked an id, so the shape is unknown"
+        );
+        assert_eq!(
+            windows_json("[]").map(|list| list.len()),
+            Some(0),
+            "an empty session is a real empty list"
+        );
+        let partial = r#"[
+            {"id": 1, "app_id": "org.example.Editor"},
+            {"title": "no id"}
+        ]"#;
+        assert_eq!(
+            windows_json(partial).map(|list| list.len()),
+            Some(1),
+            "the records that parse are kept"
+        );
     }
 }

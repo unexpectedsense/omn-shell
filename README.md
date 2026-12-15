@@ -64,8 +64,8 @@ compositor's own signal is read and kept only if its path exists: `NIRI_SOCKET`,
 `MANGO_INSTANCE_SIGNATURE`, or Hyprland's second socket at
 `$XDG_RUNTIME_DIR/hypr/<signature>/.socket2.sock`. The desktop names `XDG_CURRENT_DESKTOP`,
 `XDG_SESSION_DESKTOP` and `DESKTOP_SESSION` are the fallback. Crossed signals take the fixed order
-Hyprland, niri, Mango and one warning names both; `OMN_WM` chooses instead. With nothing found the
-dock is a launcher and says so once.
+Hyprland, niri, Mango and one warning lists every compositor that validated, not just the winner;
+`OMN_WM` chooses instead. With nothing found the dock is a launcher and says so once.
 
 Only niri has a backend today. At connect it runs `niri msg --json windows` and `niri msg --json
 workspaces`, then follows `niri msg --json event-stream`; a stream that ends is retried after 1, 2,

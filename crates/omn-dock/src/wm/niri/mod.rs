@@ -184,7 +184,7 @@ impl Wm for Niri {
                     &cache,
                     &stop,
                     &mut io,
-                    &mut stream::backoff,
+                    &mut |attempt| stream::backoff(attempt, &stop),
                     &mut emit,
                     &mut |warning| eprintln!("omn-dock: {warning}"),
                 );
@@ -202,6 +202,9 @@ impl Drop for Niri {
             drop(child.kill());
             drop(child.wait());
         }
+        // The thread is not joined: the backoff checks the flag every 100 ms, and a callback that
+        // upgraded its `Weak<Niri>` can make the stream thread the last owner, so joining it here
+        // could wait on itself. It wakes, sees the flag and exits.
     }
 }
 

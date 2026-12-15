@@ -220,7 +220,8 @@ target keys and the invalid-JSON error, and `README.md` has both the command and
   `WindowsChanged` carries a whole replacement list, which is the cheapest way to resynchronise
   after a reconnect.
 - No process is spawned on the UI thread during a frame, input or animation; the stream feeds the
-  dock through the runtime clock, as the bar's `desktop/niri.rs` does.
+  dock through `update_if`, the seam the config watcher uses: an event commits only when the window
+  set differs, and nothing polls.
 - Reconnect when the stream ends, with a growing wait, and stop the child when the dock exits.
 
 Done when: on niri, opening, focusing and closing windows updates the dock's running set with no
@@ -229,10 +230,11 @@ never runs `niri msg`.
 
 Checked 2026-12-15 (**observed on one install**): two windows opened grew the set, a focus moved
 it, a close removed the id, and four idle seconds printed no trace. Killing the dock's own
-`event-stream` child cleared the set and the next retry refilled it, reaping the old child and
-repeating no warning. The full niri stop and restart is **to confirm**: it was not run because it
-can take the session down. The dock exited with SIGTERM and left no `niri msg` child; Ctrl+C from
-a terminal was not the path used.
+`event-stream` child cleared the set and the next retry refilled it, repeating no warning. A first
+run exposed the killed child as `<defunct>`; the next connection now reaps the previous child, and
+a rerun after the fix showed one new child and no zombie. The full niri stop and restart is **to
+confirm**: it was not run because it can take the session down. The dock exited with SIGTERM and
+left no `niri msg` child; Ctrl+C from a terminal was not the path used.
 
 Depends on: nothing (step 4 needs it).
 
@@ -401,8 +403,9 @@ process scan, no compositor command at start-up. The AGS detector reads only the
    (`src/main.c:466`), Hyprland's name is `Hyprland`.
 4. Nothing matches: the `NoWm` backend. The dock starts as a launcher only — pinned apps launch,
    no running dots, no popup windows — and prints **one** warning on stderr, never one per frame.
-   A backend whose socket exists but whose connection fails also lands here, with the one warning
-   naming the compositor it tried.
+   A compositor whose signal exists but whose connection fails gives the same launcher-only dock,
+   with one warning naming the compositor it tried; its backend keeps retrying, so a transient IPC
+   outage recovers without a restart.
 
 **Crossed signals.** Two variables can validate at once: a Mango session started from a niri
 session inherits `NIRI_SOCKET` if niri exported it and its socket outlives it, and a nested
