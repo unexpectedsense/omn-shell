@@ -143,7 +143,23 @@ impl Menu {
             self.close();
             return;
         }
+        // The card's own on-demand keyboard grab makes the compositor report no window focused;
+        // that is not a user focus change. The snapshot's mark stays, re-applied by id, and a
+        // push that names another window still moves it.
+        let marked = self
+            .windows
+            .iter()
+            .find(|window| window.focused)
+            .map(|window| window.id.clone());
         self.windows = fresh;
+        if self.windows.iter().any(|window| window.focused) {
+            return;
+        }
+        if let Some(id) = marked
+            && let Some(window) = self.windows.iter_mut().find(|window| window.id == id)
+        {
+            window.focused = true;
+        }
     }
 
     /// Hide the card: give the keys back, drop the catcher's hole and hide the surface. It stays
@@ -630,6 +646,28 @@ mod tests {
         );
         dynamic_menu.on_windows(&[]);
         assert!(!dynamic_menu.is_open());
+    }
+
+    #[test]
+    fn the_cards_own_key_grab_does_not_clear_the_mark() {
+        // Opening the card gives it on-demand keys, so the compositor reports no window focused;
+        // that is the card's grab, not a user focus change.
+        let (mut menu, _) = open_menu_with(vec![window("1", true), window("2", false)]);
+        menu.on_windows(&[window("1", false), window("2", false)]);
+        assert!(menu.is_open());
+        assert!(
+            menu.lines()[0].focused,
+            "the mark the snapshot took survives the grab"
+        );
+        assert!(!menu.lines()[1].focused);
+
+        menu.on_windows(&[window("1", false), window("2", true)]);
+        assert!(menu.is_open());
+        assert!(!menu.lines()[0].focused);
+        assert!(
+            menu.lines()[1].focused,
+            "a user focus change still moves the mark"
+        );
     }
 
     #[test]
