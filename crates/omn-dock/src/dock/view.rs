@@ -1,6 +1,6 @@
 //! The dock's drawing: one pill, a live row of pinned apps and an input band.
 
-use rune::{Cx, El, Family, PointerEvent, SurfaceFit, TextStyle, Tx, el, text};
+use rune::{Cx, El, Family, PointerEvent, PointerPress, SurfaceFit, TextStyle, Tx, el, text};
 
 use crate::apps::Entry;
 
@@ -167,7 +167,11 @@ pub(crate) fn view(s: &Dock, _cx: &mut Cx<Dock>) -> El {
         // The band routes a press to its icon; it is a surface, not a control. A button role
         // would put a nameless button in the accessibility tree and make the motion gate read
         // this ink-free leaf as a second painted box over every label.
-        .on_background_press_tx(pressed);
+        .on_background_press_tx(pressed)
+        // A secondary press opens the window menu for the icon under it. While the menu is open
+        // its own catcher owns every press but the card's hole, so a second right press closes
+        // the menu and never reaches this handler.
+        .on_secondary_press(secondary);
     if !frozen {
         band = if s.anchor == Anchor::Pointer {
             band.live_rect(&s.band)
@@ -216,5 +220,11 @@ fn changed(s: &mut Dock, inside: bool, tx: &mut Tx) {
 
 fn pressed(s: &mut Dock, tx: &mut Tx) {
     s.activate();
+    tx.live_only();
+}
+
+fn secondary(s: &mut Dock, p: PointerPress, tx: &mut Tx) {
+    s.move_pointer(p.x); // sets `pointer` and settles the pose at the press point
+    s.open_menu();
     tx.live_only();
 }

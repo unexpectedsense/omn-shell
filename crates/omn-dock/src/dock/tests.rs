@@ -1909,6 +1909,20 @@ fn a_set_state_push_keeps_the_backend_and_its_windows() {
 }
 
 #[test]
+fn the_menu_anchor_is_the_item_centre_in_display_points() {
+    let g = Geometry::from_icon_size(24.0, EXPANSION).with_items(3);
+    let dock = Dock::new(g, Magnify::Full).with_display((800.0, 600.0));
+    assert!(close(
+        dock.display_centre(0.0),
+        (800.0 - g.surface_w()) / 2.0
+    ));
+    assert!(
+        close(dock.display_centre(g.surface_w() / 2.0), 400.0),
+        "the surface's middle is the display's"
+    );
+}
+
+#[test]
 fn set_config_applies_the_live_keys_without_touching_the_row() {
     let apps = apps::fixtures::apps(3);
     let mut dock = Dock::new(

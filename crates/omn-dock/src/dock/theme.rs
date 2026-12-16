@@ -55,6 +55,32 @@ pub(crate) fn label() -> Color {
     oklcha(0.96, 0.004, 265.0, 0.92)
 }
 
+/// The menu's row text: near-white on the dark panel, near-black on the light one, so the card
+/// reads as the dock's own panel rather than a second surface.
+pub(crate) fn text(theme: Theme) -> Color {
+    match theme {
+        Theme::Dark => oklcha(0.94, 0.004, 265.0, 0.95),
+        Theme::Light => oklcha(0.24, 0.012, 265.0, 0.95),
+    }
+}
+
+/// The running-app dot: [`text`] at 60 %, so it marks the entry under the icon without competing
+/// with the icon or the label.
+// The dot draws in Task 12; it lives here so both colours come from one place.
+#[allow(dead_code)]
+pub(crate) fn dot(theme: Theme) -> Color {
+    match theme {
+        Theme::Dark => oklcha(0.94, 0.004, 265.0, 0.60),
+        Theme::Light => oklcha(0.24, 0.012, 265.0, 0.60),
+    }
+}
+
+/// The menu's focused row: a soft accent that stays legible on both panels, so the mark reads
+/// without moving the row.
+pub(crate) fn accent() -> Color {
+    oklcha(0.72, 0.14, 255.0, 1.0)
+}
+
 /// The fixed opaque backdrop the headless scene paints behind the transparent headroom, so the
 /// PNG can be read and hashed without a wallpaper behind it. The live dock never draws it.
 pub(crate) fn snapshot_backdrop() -> Color {

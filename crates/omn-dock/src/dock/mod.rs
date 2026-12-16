@@ -3,11 +3,12 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use rune::{Live, Tx};
+use rune::{Live, OverlayHandle, Tx};
 
 pub(crate) mod config;
 pub(crate) mod icons;
 pub(crate) mod layout;
+pub(crate) mod menu;
 pub(crate) mod previews;
 pub(crate) mod theme;
 pub(crate) mod view;
@@ -215,12 +216,13 @@ pub(crate) struct Dock {
     waker: Option<rune::Waker>,
     /// The display scale the icons are decoded at.
     pub(crate) scale: f32,
-    /// The display's logical size in points: a popup is placed inside it. Set by Task 9's
-    /// `with_display`; the menu placement is its only reader.
-    #[allow(dead_code)]
+    /// The display's logical size in points: a popup is placed inside it. Set by [`Self::with_display`];
+    /// the menu's placement is its only reader.
     pub(crate) display_w: f32,
-    #[allow(dead_code)]
     pub(crate) display_h: f32,
+    /// This display's window menu: its own overlay, created hidden and shown by a secondary
+    /// press. The runtime installs it; the scenes and the tests leave it `None`.
+    pub(crate) menu: Option<OverlayHandle<menu::Menu>>,
     /// A frozen pose from a real exit sequence, painted verbatim by the view. Only the exit
     /// snapshots set it; the live dock and the settled scenes leave it `None`.
     pub(crate) capture: Option<Capture>,
@@ -269,6 +271,7 @@ impl Dock {
             scale: 1.0,
             display_w: 0.0,
             display_h: 0.0,
+            menu: None,
             capture: None,
             scales: pose.bell.iter().map(|s| Live::new(*s)).collect(),
             expansion: Live::new(pose.expansion),
@@ -319,6 +322,27 @@ impl Dock {
     /// The display scale the icons decode at.
     pub(crate) fn with_scale(mut self, scale: f32) -> Self {
         self.scale = scale;
+        self
+    }
+
+    /// This display's menu overlay, created by the runtime beside the dock's own. Until an
+    /// overlay exists the press computes the card and stops; only the state's own tests drive it
+    /// without one.
+    // Task 11 creates the menu overlay and installs its handle.
+    #[allow(dead_code)]
+    pub(crate) fn with_menu(mut self, menu: OverlayHandle<menu::Menu>) -> Self {
+        self.menu = Some(menu);
+        self
+    }
+
+    /// The display's logical size in points. The dock overlay is centred on the edge, so a point
+    /// in the surface's own coordinates is not yet a point on the display; the menu's placement
+    /// needs the display's size to say where it may sit.
+    // Task 11 reads both from the output.
+    #[allow(dead_code)]
+    pub(crate) fn with_display(mut self, display: (f32, f32)) -> Self {
+        self.display_w = display.0;
+        self.display_h = display.1;
         self
     }
 
@@ -615,6 +639,14 @@ impl Dock {
         self.geometry.item_center(i)
     }
 
+    /// An item's centre in the dock surface's own points as a point on the display. The dock
+    /// overlay is centred on the edge, so the surface's left edge sits half the difference in;
+    /// without this the card would centre on the surface's middle rather than the icon's on every
+    /// display wider than the dock.
+    pub(crate) fn display_centre(&self, item_centre: f32) -> f32 {
+        item_centre + (self.display_w - self.geometry.surface_w()) / 2.0
+    }
+
     /// The icon whose settled slot contains `x`, if any. In full mode the icons have spread, so
     /// the slot is wider and further along; in place mode it is the rest slot (the drawn rects
     /// overlap and the rest slot decides the press).
@@ -666,6 +698,51 @@ impl Dock {
             launch::Action::Nothing => {}
         }
         self.last_action = Some(action);
+    }
+
+    /// The secondary press on the band: open this display's menu over the icon under the pointer.
+    ///
+    /// Every step reads cached state — the slot, the entry, the windows the join already holds,
+    /// the settled pose, the icon's rest rect — and the only calls that leave this function are
+    /// the handle's, each of which queues its work. A press on the pill's padding opens nothing.
+    pub(crate) fn open_menu(&mut self) {
+        let Some(x) = self.pointer else {
+            return;
+        };
+        let Some(slot) = self.slot_at(x) else {
+            return;
+        };
+        let Some(entry) = self.apps.get(slot).cloned() else {
+            return;
+        };
+        let windows = self.matching(slot);
+        // The settled pose, not a frame mid-animation: the press measures where the row comes to
+        // rest, so the card lands above the icon the pointer will be over.
+        let pose = self.geometry.pose_with(Some(x), self.mode, self.anchor);
+        // The icon's drawn top from the display's bottom edge. The square scales from its bottom
+        // centre, so its top rises by `icon * (1 - total)` and the slot's own lift is its rise.
+        let rest = self.geometry.item_rects()[slot][1];
+        let icon = self.geometry.icon;
+        let top =
+            self.geometry.window_h() - (rest + icon - icon * pose.total[slot] - pose.rises[slot]);
+        let card = menu::height(windows.len());
+        let (place, arrow) = menu::placement(
+            top,
+            self.display_centre(pose.slots[slot][0]),
+            card,
+            (self.display_w, self.display_h),
+        );
+        let Some(handle) = self.menu.clone() else {
+            return;
+        };
+        handle.update(move |m, _| m.open(entry, windows, arrow));
+        // Resize before placing and showing, so the surface is already the card's height when it
+        // maps; all of them land in one event-loop turn.
+        handle.resize((menu::MENU_W, card));
+        handle.set_placement(Some(place));
+        handle.set_outside(menu::hole(place));
+        handle.show();
+        handle.request_keys();
     }
 }
 
