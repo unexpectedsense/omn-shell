@@ -71,12 +71,12 @@ Verified in this repository today:
   `Pin It`/`Unpin It` and `Close`, an entry with a window carries one dot, the entry under the
   pointer shows its name in the label's 34 pt of reserved headroom, and an unpinned app with a
   window joins the row after the pins; `Pin It` rewrites only the `pinnedApps` array, atomically,
-  and the dock hides only when there is neither a pin nor an open window. Step 4 is not ticked:
-  its "Done when" needs a live session. **Read in source**
+  and the dock hides only when there is neither a pin nor an open window. **Read in source**
   (`crates/omn-dock/src/apps/launch.rs`, `crates/omn-dock/src/apps/running.rs`,
   `crates/omn-dock/src/dock/menu.rs`, `crates/omn-dock/src/dock/view.rs`,
   `crates/omn-dock/src/runtime/row.rs`, `crates/omn-dock/src/runtime/pins.rs`); the four actions,
-  a pin across a restart and a `LocalSend`-style id are **to confirm** live.
+  a pin across a restart and a `LocalSend`-style id are **observed on one install** (2026-12-16, the
+  evidence under step 4).
 - Snapshots and a verifier: `crates/omn-dock/snapshots/` and `scripts/verify-dock-snapshots.sh`.
 - The measurements of the spike are in `design/2026-12-11-dock-spike.md`: 0.00 % idle, 60 fps
   sweep, 37.5 % of one core for two displays.
@@ -299,10 +299,10 @@ restart; a pin whose id differs from the window's app id
 (`omn-dock-check-class` → `FixtureClassCheck`) drew its dot and focused its window; Escape, an
 outside press and a second right click on the same icon each closed the card; the hover label read
 the `.desktop` `Name` "Alacritty" and `tooltip.enabled = false` removed it after the reload; four
-idle seconds printed no trace, and the dock held one `event-stream` child and no `niri msg action`
-child; `pkill -x omn-dock` left no `omn-dock` layer. The empty-dock hide branch was proven with a
-scratch `OMN_WM=none` dock (no pins → no pill, one pin → pill): the owner's two windows keep the
-real dock shown, and they may not be closed.
+idle seconds printed no row line, and the dock held one `event-stream` child and no
+`niri msg action` child; `pkill -x omn-dock` left no `omn-dock` layer. The empty-dock hide branch
+was proven with a scratch `OMN_WM=none` dock (no pins → no pill, one pin → pill): the owner's two
+windows keep the real dock shown, and they may not be closed.
 
 The same check found and closed two defects. First, the card's focus mark was dropped by its own
 key grab: the snapshot marked the focused window, the card's on-demand grab made niri report no
