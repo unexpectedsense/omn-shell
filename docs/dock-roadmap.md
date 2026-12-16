@@ -62,16 +62,27 @@ Verified in this repository today:
   all read from `dock.jsonc` (step 1).
 - The pinned list (`pinnedApps`) with real icons resolved through the `.desktop` database and the
   GTK icon theme, `specialIcon` overrides, a labelled fallback for an unresolved id, and the scans
-  and decodes off the UI thread; an empty list hides the dock (step 2).
+  and decodes off the UI thread (step 2).
 - The window-manager layer: environment detection, a niri backend following `niri msg --json
   event-stream` with reconnect and shutdown, a no-window-manager backend and a fake; every dock
   keeps the running set (step 3).
+- The interaction on that set: a left press focuses the entry's first window or launches it (the
+  pin's `cmd`, the `.desktop` `Exec`, the id), a right press opens that entry's window menu with
+  `Pin It`/`Unpin It` and `Close`, an entry with a window carries one dot, the entry under the
+  pointer shows its name in the label's 34 pt of reserved headroom, and an unpinned app with a
+  window joins the row after the pins; `Pin It` rewrites only the `pinnedApps` array, atomically,
+  and the dock hides only when there is neither a pin nor an open window. Step 4 is not ticked:
+  its "Done when" needs a live session. **Read in source**
+  (`crates/omn-dock/src/apps/launch.rs`, `crates/omn-dock/src/apps/running.rs`,
+  `crates/omn-dock/src/dock/menu.rs`, `crates/omn-dock/src/dock/view.rs`,
+  `crates/omn-dock/src/runtime/row.rs`, `crates/omn-dock/src/runtime/pins.rs`); the four actions,
+  a pin across a restart and a `LocalSend`-style id are **to confirm** live.
 - Snapshots and a verifier: `crates/omn-dock/snapshots/` and `scripts/verify-dock-snapshots.sh`.
 - The measurements of the spike are in `design/2026-12-11-dock-spike.md`: 0.00 % idle, 60 fps
   sweep, 37.5 % of one core for two displays.
 
-Missing, in the order below: interaction, a control socket, a Nix package, tuning with a full row,
-other compositors, and the parity gate.
+Missing, in the order below: a control socket, a Nix package, tuning with a full row, other
+compositors, and the parity gate.
 
 ## Steps
 
@@ -113,8 +124,8 @@ one key at a time:
 | AGS key | Shape | Where it lands |
 | --- | --- | --- |
 | `magnify` | sizes and factors | `dock.jsonc`, step 1 |
-| `dots.show` | bool, default `true` | `dock.jsonc`, read by step 4 |
-| `tooltip.enabled` | bool, default `true` | `dock.jsonc`, read by step 4 |
+| `dots.show` | bool, default `true` | `dock.jsonc`, step 4 (landed) |
+| `tooltip.enabled` | bool, default `true` | `dock.jsonc`, step 4 (landed) |
 | `theme` | `"light"` / `"dark"` | `dock.jsonc` as the mode; the dark and light colours are built in until a dock palette file lands |
 | `pinnedApps` | array of `{ id, cmd? }` | `dock.jsonc`, step 2 (landed) |
 | `specialIcon` | map of app id (or class) to icon name | `dock.jsonc`, step 2 (landed) |

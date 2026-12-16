@@ -10,7 +10,7 @@ for the niri Wayland compositor, drawn with Rune: one `wlr-layer-shell` surface 
 anchored to the top edge and reserving its height. It owns the workspace line, window title, clock,
 network, sound, battery and control centre, plus the items `items.jsonc` adds. `omn-dock` is a
 bottom dock for the same compositor: one surface per display, a centred pill that magnifies under
-the pointer and draws the pinned apps' icons until its roadmap lands.
+the pointer and draws the pinned apps' icons with the running apps' after them.
 
 - Rust 2024; `rust-toolchain.toml` pins 1.99.1.
 - Runtime dependencies are only `rune`, `serde_json` and `zbus`.
@@ -72,14 +72,19 @@ and the binaries `omn-bar` and `omn-dock`. The bar's layer rule and its allowlis
 - `crates/omn-bar/src/theme/` — `palette.rs` and `jsonc.rs` (shims over `omn-theme`) and
   `settings.rs` (the bar's own file); `crates/omn-bar/src/i18n.rs` — message keys and catalogs.
 - `crates/omn-dock/src/main.rs` — crate docs;
-  `crates/omn-dock/src/apps/` — `mod.rs` (pins, `Entry`, `resolve`), `desktop.rs` (the `.desktop`
-  reader and search order), `icons.rs` (theme, `Inherits`, size probing), `migrate.rs`
+  `crates/omn-dock/src/apps/` — `mod.rs` (pins, `Entry`, `resolve`, the window join), `desktop.rs`
+  (the `.desktop` reader and search order), `icons.rs` (theme, `Inherits`, size probing),
+  `launch.rs` (the `Exec` parser, `Action` and the launcher), `running.rs` (the catalog and the
+  unpinned row), `pins.rs` (the `Pins` trait and the in-place `pinnedApps` edit), `migrate.rs`
   (`--migrate-ags`), `fixtures.rs` (the embedded fixture apps);
-  `crates/omn-dock/src/dock/` — `mod.rs` (geometry, curve, timing), `view.rs`, `layout.rs`,
-  `config.rs` (`dock.jsonc`: path, parse, write-on-first-run, watcher stamp),
-  `icons.rs` (the cached decodes), `theme.rs` (the dock's colour rules on the shared `Color`),
-  `previews.rs`, tests and motion gates; `crates/omn-dock/src/runtime/mod.rs` — one bottom
-  overlay per display, the resolver and the `dock.jsonc` watcher;
+  `crates/omn-dock/src/dock/` — `mod.rs` (geometry, curve, timing, `set_state` and the press
+  actions), `view.rs` (the pill, the row, the dots and the label), `layout.rs`, `menu.rs` (the
+  window menu's state, placement and view), `config.rs` (`dock.jsonc`: path, parse,
+  write-on-first-run, watcher stamp), `icons.rs` (the cached decodes), `theme.rs` (the dock's
+  colour rules on the shared `Color`), `previews.rs`, tests and motion gates;
+  `crates/omn-dock/src/runtime/` — `mod.rs` (one bottom overlay and one menu overlay per display,
+  the watcher), `menu.rs` (one display's menu overlay), `row.rs` (the row hub: the one push, the
+  layout and the menu close rules), `pins.rs` (the `dock.jsonc` pin board);
   `crates/omn-dock/src/wm/` — `mod.rs` (the trait, `Window`, `WmEvent`, `Selection` and the
   headless gate), `detect.rs` (environment only), `no_wm.rs`, `fake.rs`, and
   `niri/{mod,parse,stream}.rs` (the cache, the JSON parsers and the `niri msg` stream).
@@ -105,6 +110,13 @@ and the binaries `omn-bar` and `omn-dock`. The bar's layer rule and its allowlis
 - Every compositor call goes behind `wm::Wm`: the detector reads environment variables only,
   validates them with `stat`, `NoWm` is a real backend, and tests drive `Fake`. Never run
   `niri msg`, `mmsg` or `hyprctl` against the live session in a test.
+- A press computes one `Action` and queues it: focus and close go to `wm::Wm`, a launch to a
+  short-lived thread. The pin toggle is the one file write on a press path — one read of
+  `dock.jsonc` plus one atomic rewrite of the `pinnedApps` array — and nothing else on a press
+  touches a file.
+- The window menu is a snapshot taken at open: it never reads a file, and a focus mark updates in
+  place while any other change closes it. The row hub (`runtime/row.rs`) owns the one push: a pin
+  change and a window event each land there, and every dock and menu is fed from that push.
 - The AGS dock is the reference for behaviour, not code to copy: its geometry, curve and
   interaction are recorded in `design/2026-12-11-dock-spike.md` and the roadmap.
 - `scripts/verify-dock-snapshots.sh` covers the dock's captures only; the bar's verifier and its
@@ -137,14 +149,16 @@ sound, apps, items. JSONC; the first run writes defaults; most files reload whil
 (`sound.jsonc` is read at start-up). Invalid values warn and keep the default.
 
 `~/.config/omynix/apps/omn-dock/dock.jsonc`, overridable with `OMN_DOCK_CONFIG`: `pinnedApps`
-(ordered `{ id, cmd? }`, 0..=60; an empty list hides the dock), `specialIcon` (app id or class to
-icon name; case and `.desktop` ignored), the icon size, the magnification mode and anchor, the
+(ordered `{ id, cmd? }`, 0..=60; the dock hides only when there is neither a pin nor an open
+window), `specialIcon` (app id or class to icon name; case and `.desktop` ignored), `dots.show`
+and `tooltip.enabled` (both default `true`), the icon size, the magnification mode and anchor, the
 three exit timings, the glass and blur fills, the theme and the internal sweep. Same contract:
 JSONC, a documented default on the first run, out-of-range values clamp, invalid values warn and
 keep the default. The anchor and the sweep are start-up only because they size the surface and
 decide the poll; a change there warns that a restart is needed. Every other key applies live, and
-a changed pinned list re-resolves off the UI thread. The watcher reads the file, never a press
-path.
+a changed pinned list re-resolves off the UI thread. The watcher reads the file and the first run
+writes the defaults; the pin toggle is the only other writer — one read plus one atomic rewrite on
+the press that flips it.
 
 ## Rune rules that apply here
 

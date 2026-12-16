@@ -123,7 +123,7 @@ pub(crate) struct Entry {
 }
 ```
 
-- `apps::matches(entry, window) -> bool`: `normalise(window.app_id)` equals the normalised `class`,
+- `Entry::matches(&self, window) -> bool`: `normalise(window.app_id)` equals the normalised `class`,
   `stem` or `id`, whichever the entry has. One function, used by the dot, the menu, the click and
   the label. `normalise` is the existing lowercase-and-drop-`.desktop` helper.
 - `desktop::find` gains a third pass after the file stem and the `Name`: an entry whose

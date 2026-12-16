@@ -173,8 +173,9 @@ pub(crate) fn run(start_wm: bool) {
     });
 }
 
-/// Follows `dock.jsonc` while the dock runs. The file is only touched here, on this thread: a
-/// press never stats or reads it, and a handler that only moves a `Live` never sees it.
+/// Follows `dock.jsonc` while the dock runs. This thread is where the file is read while the dock
+/// runs; the one exception is the pin toggle, which does its read plus its atomic rewrite inline
+/// on the press that flips it, and a handler that only moves a `Live` never sees the file.
 ///
 /// The first resolution runs before the loop, so the built-in settings (or a file that is already
 /// there) reach the hub without waiting two seconds. A later edit re-resolves only when the

@@ -7,8 +7,8 @@
 //! The card is a snapshot, like AGS's: a focus change updates a mark in place, and every other
 //! change — a window opened or closed, a dynamic entry leaving the row, a row change, a reload, a
 //! hide, Escape, an outside press or any action — closes it. It never reads a file and never
-//! resizes while open, and its only work on a press is to hand one id to the backend or one `Pin`
-//! to the board; both queue.
+//! resizes while open. On a press it hands one id to the backend, which queues the call, or one
+//! `Pin` to the board, whose toggle reads and atomically rewrites `dock.jsonc` inline.
 //!
 //! The state owns the card, not the display: the runtime owns the overlay surface, so the
 //! placement and the display's size arrive with the press that opens it.

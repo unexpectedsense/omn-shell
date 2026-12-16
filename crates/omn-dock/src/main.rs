@@ -47,18 +47,33 @@
 //!
 //! The settings live in `~/.config/omynix/apps/omn-dock/dock.jsonc`, or `$OMN_DOCK_CONFIG`:
 //! JSONC, written with documented defaults on the first run and followed while the dock runs. It
-//! holds `pinnedApps` (an ordered array of `{ "id", "cmd"? }`, 0..=60; an empty list hides the
-//! dock), `specialIcon` (app id to icon-theme name), the icon size (16..=96, default 24), the
-//! magnification mode, the anchor, the three exit timings, the glass and blur fills, the theme
-//! and the internal sweep. An invalid value warns once and keeps its default; an out-of-range one
-//! clamps. The anchor and the sweep are read at start-up because they size the surface and decide
-//! whether the overlay registers a poll; every other key applies to a running dock, including a
-//! changed pinned list, which re-resolves and resizes the row without a restart.
+//! holds `pinnedApps` (an ordered array of `{ "id", "cmd"? }`, 0..=60), `specialIcon` (app id to
+//! icon-theme name), one dot per entry with a window (`dots.show`, on by default), the hover
+//! label and the 34 pt of headroom it reserves (`tooltip.enabled`, on by default), the icon size
+//! (16..=96, default 24), the magnification mode, the anchor, the three exit timings, the glass
+//! and blur fills, the theme and the internal sweep. An invalid value warns once and keeps its
+//! default; an out-of-range one clamps. The anchor and the sweep are read at start-up because
+//! they size the surface and decide whether the overlay registers a poll; every other key applies
+//! to a running dock, including a changed pinned list, which re-resolves and resizes the row
+//! without a restart. The dock hides when there is neither a pin nor an open window.
 //!
 //! The dock detects its compositor from the environment (`wm::detect`) and, on niri, follows
 //! `niri msg --json event-stream` from a background thread: a snapshot at connect, then events,
-//! with a growing wait before a reconnect. The window set lands in `Dock::windows`, ready for the
-//! running dots and the popup; a scene, a headless run or a session with no window manager starts
+//! with a growing wait before a reconnect. The window set feeds the join (`Entry::matches`, one
+//! function for the dot, the menu, the click and the label): a left press focuses the entry's first
+//! window, or else runs the pin's `cmd`, the `.desktop` `Exec` (its parsed arguments, with the raw
+//! text as the fallback) and the id, in that order, and every path only queues its work. Each
+//! entry with a window gets its dot in the indicator strip, and the entry under the pointer shows
+//! its name above the peak, inside the headroom the label reserves.
+//!
+//! A secondary press opens that entry's window menu, its own overlay per display: a snapshot at
+//! open of the entry's windows, the focused one marked, then `Pin It`/`Unpin It` and, with
+//! windows, `Close`. Escape, a press outside, a window opened or closed, a row change, a reload, a
+//! hide or any action closes it, and a focus change only moves the mark. The row is dynamic — the
+//! pins in `pinnedApps` order, then one entry per unpinned app that has a window — so an opening
+//! window widens the surface and its close narrows it again. `Pin It` is the only file write on a
+//! press path: one read of `dock.jsonc` and one atomic rewrite of the `pinnedApps` array, after
+//! which the watcher reloads it. A scene, a headless run or a session with no window manager starts
 //! none of it.
 //!
 //! ```sh

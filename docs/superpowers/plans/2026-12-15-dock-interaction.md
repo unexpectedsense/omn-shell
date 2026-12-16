@@ -121,7 +121,7 @@ fn find_matches_the_stem_then_the_name_then_the_class() {
     assert_eq!(find("Fixture_App", &[dir.clone()]).unwrap().0, dir.join("fixture_app.desktop"), "the stem");
     assert_eq!(find("Fixture App", &[dir.clone()]).unwrap().0, dir.join("fixture_app.desktop"), "the name");
     assert_eq!(find("Wanted", &[dir.clone()]).unwrap().0, dir.join("by-name.desktop"), "the name beats the class");
-    assert_eq!(find("wanted-class", &[dir.clone()]).unwrap(), None);
+    assert_eq!(find("wanted-class", &[dir.clone()]), None);
     drop(fs::remove_dir_all(dir));
 }
 
