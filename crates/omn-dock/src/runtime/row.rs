@@ -32,9 +32,9 @@ pub(crate) struct Layout {
 /// The geometry and visibility a configuration, a row length and a window list ask for.
 ///
 /// The pin count sets the width before the watcher's first resolution lands, and the row length
-/// can only widen it from there: a running app that closed narrows the surface back. The hidden
-/// surface keeps a legal one-item size because the overlay is prewarmed even when hidden, so
-/// bringing the dock back never resizes it from nothing.
+/// can only widen it from there: a running app that closed narrows the surface back. The one-item
+/// floor keeps every size legal while the dock is hidden — a hidden dock may have no surface at
+/// all — and the push resizes it before the show that makes one.
 pub(crate) fn layout(config: &Config, row_len: usize, windows: &[Window]) -> Layout {
     let items = config
         .pinned
@@ -59,8 +59,11 @@ struct Inner {
     row: Vec<Entry>,
     /// The geometry the docks were last resized to.
     geometry: Geometry,
-    /// Whether the docks were last shown.
-    shown: bool,
+    /// Whether the docks were last shown, or `None` before the first push. The first push applies
+    /// show or hide exactly once, so a dock that starts hidden is never left to a prewarmed
+    /// surface. Whether that surface exists at all is the spec's `prewarm` (see
+    /// `runtime::overlay`): one that starts empty is not prewarmed.
+    shown: Option<bool>,
     /// The backdrop the docks were last given.
     blur: bool,
     /// The running row's one-scan-per-app-id cache, dropped when `specialIcon` changes.
@@ -103,8 +106,8 @@ impl Hub {
     ///
     /// It builds the catalog from the environment but resolves nothing: the pin count alone sets
     /// the first geometry, and the watcher's first `set_pins` fills the row. The one push here is
-    /// what applies the start-up visibility — a pinned dock shows, an empty one stays hidden and
-    /// prewarmed — so the surfaces are created without deciding it themselves.
+    /// what applies the start-up visibility — a pinned dock shows, an empty one starts and stays
+    /// hidden without a surface — so the surfaces are created without deciding it themselves.
     pub(crate) fn new(
         docks: Vec<OverlayHandle<Dock>>,
         menus: Vec<OverlayHandle<Menu>>,
@@ -132,9 +135,9 @@ impl Hub {
                 windows: Vec::new(),
                 row: Vec::new(),
                 geometry,
-                // Hidden until a push says otherwise, so that first push always applies the
-                // visibility instead of trusting a surface that was never shown.
-                shown: false,
+                // Unknown until the first push, so that push always applies the visibility
+                // instead of trusting a surface that was never shown.
+                shown: None,
                 blur,
                 catalog,
             }),
@@ -233,7 +236,7 @@ impl Hub {
                 config_changed || state_changed
             });
         }
-        if lay.shown != inner.shown {
+        if Some(lay.shown) != inner.shown {
             if lay.shown {
                 for dock in &self.docks {
                     dock.show();
@@ -261,7 +264,7 @@ impl Hub {
             inner.row = (*published).clone();
         }
         inner.geometry = geometry;
-        inner.shown = lay.shown;
+        inner.shown = Some(lay.shown);
         inner.blur = config.blur;
         row_changed
     }
@@ -398,14 +401,22 @@ mod tests {
         {
             let inner = lock(&hub.inner);
             assert!(inner.row.is_empty(), "no pin has resolved yet");
-            assert!(inner.shown, "the first push shows a pinned dock");
+            assert_eq!(
+                inner.shown,
+                Some(true),
+                "the first push shows a pinned dock"
+            );
             assert_eq!(inner.geometry, layout(&config, 0, &[]).geometry);
             assert_eq!(inner.geometry.items, 3, "the pin count is the width");
             assert_eq!(inner.blur, config.blur);
         }
 
         let empty = Hub::new(Vec::new(), Vec::new(), Config::default());
-        assert!(!lock(&empty.inner).shown, "and hides an empty one");
+        assert_eq!(
+            lock(&empty.inner).shown,
+            Some(false),
+            "and hides an empty one"
+        );
     }
 
     #[test]
@@ -423,7 +434,7 @@ mod tests {
         {
             let inner = lock(&hub.inner);
             assert_eq!(inner.row, entries);
-            assert!(inner.shown);
+            assert_eq!(inner.shown, Some(true));
             assert_eq!(inner.geometry.items, 2);
         }
         assert!(
@@ -451,7 +462,7 @@ mod tests {
                 inner.geometry.items, 2,
                 "the running row widens the surface"
             );
-            assert!(inner.shown);
+            assert_eq!(inner.shown, Some(true));
         }
         assert!(hub.set_windows(Vec::new()), "the running row went away");
         {

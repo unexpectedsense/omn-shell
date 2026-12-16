@@ -57,7 +57,13 @@ fn overlay(
         display: target(display),
         // Input is only where the view marks `.hit()`: the band, never the headroom.
         input: OverlayInput::Regions,
-        prewarm: true,
+        // A dock that starts with no pin is hidden, and prewarming it would map a surface
+        // before the first push can hide it. Rune prewarms a hidden overlay again while its
+        // availability is still unknown — the startup hide cancels the pending layer before its
+        // first configure — so the surface would stay mapped and reserve its strip with nothing
+        // drawn. Without prewarm the first `show` makes it at the geometry the push already
+        // resized to. A pinned dock starts shown, so it keeps the prewarmed surface.
+        prewarm: !config.pinned.is_empty(),
         ..Default::default()
     })
     // Above ordinary windows, like the bar, so toasts and notifications can cover it.
@@ -97,8 +103,9 @@ fn overlay(
     if let Some(wm) = wm {
         dock = dock.with_wm(wm.clone());
     }
-    // The hub's first push decides whether the dock shows: its spec above prewarms the surface,
-    // so `setup` runs and the watcher's first resolution lands through it either way.
+    // The hub's first push decides whether the dock shows. A dock that starts with pins is
+    // prewarmed here and shown by that push; an empty one starts with no surface at all and is
+    // hidden before it can reserve its strip, its first show making the surface on demand.
     app.overlay(spec.setup(Dock::setup), dock)
 }
 
