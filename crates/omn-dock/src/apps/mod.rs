@@ -8,6 +8,7 @@ pub(crate) mod fixtures;
 pub(crate) mod icons;
 pub(crate) mod launch;
 pub(crate) mod migrate;
+pub(crate) mod running;
 
 /// One entry of `pinnedApps`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,19 +45,22 @@ pub(crate) struct Entry {
 impl Entry {
     /// Whether the window's `app_id` names this entry: its id, its class or its file stem, in that
     /// order, each compared through [`normalise`].
-    // The running row and the window menu join through this in step 4.
-    #[allow(dead_code)]
+    ///
+    /// A window without an `app_id` matches nothing, and a blank candidate is skipped: an empty
+    /// `StartupWMClass=` would otherwise join every app-id-less window, and an empty id or stem
+    /// must not stand for a name either.
     pub(crate) fn matches(&self, window: &crate::wm::Window) -> bool {
         let app_id = normalise(&window.app_id);
-        normalise(&self.id) == app_id
-            || self
-                .class
-                .as_deref()
-                .is_some_and(|class| normalise(class) == app_id)
-            || self
-                .stem
-                .as_deref()
-                .is_some_and(|stem| normalise(stem) == app_id)
+        if app_id.is_empty() {
+            return false;
+        }
+        let agrees = |candidate: &str| {
+            let candidate = normalise(candidate);
+            !candidate.is_empty() && candidate == app_id
+        };
+        agrees(&self.id)
+            || self.class.as_deref().is_some_and(agrees)
+            || self.stem.as_deref().is_some_and(agrees)
     }
 }
 
@@ -172,7 +176,10 @@ pub(crate) fn resolve_env(
 
 /// The `specialIcon` names in order (the id, then the class), and the full icon candidate list
 /// (the specials, the entry's `Icon`, then the id). The caller de-duplicates the candidates.
-fn icon_candidates<'a>(
+///
+/// Both the pinned row's [`resolve`] and the running row's catalog build their icons from this one
+/// list, so a `specialIcon` key picks the same file for a pin and for its window.
+pub(crate) fn icon_candidates<'a>(
     id: &'a str,
     class: Option<&'a str>,
     icon: Option<&'a str>,
@@ -297,6 +304,30 @@ mod tests {
         assert!(entry.matches(&window("LocalSend")));
         assert!(entry.matches(&window("LocalSend.desktop")));
         assert!(!entry.matches(&window("org.example.Other")));
+    }
+
+    #[test]
+    fn a_blank_class_does_not_match_a_window_without_an_app_id() {
+        // `StartupWMClass=` parses to an empty class and niri reports an empty `app_id` for a
+        // window without one; both normalise to `""`, so the empty candidate must be absent.
+        let entry = entry_with("LocalSend", Some(""), Some("LocalSend"));
+        assert!(!entry.matches(&window("")), "a blank class is no candidate");
+        assert!(
+            !entry.matches(&window("org.example.Other")),
+            "and it does not widen the join either"
+        );
+        // A class that names something still joins its own window.
+        let entry = entry_with("LocalSend", Some("localsend_app"), Some("LocalSend"));
+        assert!(entry.matches(&window("localsend_app")));
+        assert!(!entry.matches(&window("")));
+    }
+
+    #[test]
+    fn an_empty_app_id_matches_no_entry() {
+        // Even an entry whose every candidate is blank cannot claim a window it cannot name.
+        let blank = entry_with("", Some(""), Some(""));
+        assert!(!blank.matches(&window("")));
+        assert!(!entry_with("LocalSend", None, None).matches(&window("")));
     }
 
     #[test]
