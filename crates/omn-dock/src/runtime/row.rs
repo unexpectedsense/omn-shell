@@ -14,12 +14,12 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use rune::{ExclusiveZone, OverlayHandle, WindowBackdrop};
 
-use crate::apps::running::{self, Catalog};
 use crate::apps::Entry;
+use crate::apps::running::{self, Catalog};
+use crate::dock::Dock;
 use crate::dock::config::Config;
 use crate::dock::layout::Geometry;
 use crate::dock::menu::Menu;
-use crate::dock::Dock;
 use crate::wm::Window;
 
 /// What one push decides: the geometry the surfaces take and whether the dock is shown.
@@ -317,7 +317,11 @@ mod tests {
         };
         let two = layout(&config, 2, &[]);
         assert!(two.shown);
-        let three = layout(&config, 3, &[window("1", "a"), window("2", "b"), window("3", "c")]);
+        let three = layout(
+            &config,
+            3,
+            &[window("1", "a"), window("2", "b"), window("3", "c")],
+        );
         assert!(three.shown);
         assert!(three.geometry.surface_w() > two.geometry.surface_w());
         let one = layout(&config, 1, &[window("1", "a")]);
@@ -329,7 +333,17 @@ mod tests {
     fn the_dock_hides_only_with_neither_a_pin_nor_a_window() {
         assert!(!layout(&Config::default(), 0, &[]).shown);
         assert!(layout(&Config::default(), 1, &[window("1", "other")]).shown);
-        assert!(layout(&Config { pinned: pins(1), ..Config::default() }, 1, &[]).shown);
+        assert!(
+            layout(
+                &Config {
+                    pinned: pins(1),
+                    ..Config::default()
+                },
+                1,
+                &[]
+            )
+            .shown
+        );
     }
 
     #[test]
@@ -337,9 +351,23 @@ mod tests {
         let hidden = layout(&Config::default(), 0, &[]);
         assert!(!hidden.shown);
         assert_eq!(hidden.geometry.items, crate::dock::layout::ITEMS_MIN);
-        let one = layout(&Config { pinned: pins(1), ..Config::default() }, 1, &[]);
+        let one = layout(
+            &Config {
+                pinned: pins(1),
+                ..Config::default()
+            },
+            1,
+            &[],
+        );
         assert_eq!(one.geometry.surface_w(), hidden.geometry.surface_w());
-        let two = layout(&Config { pinned: pins(2), ..Config::default() }, 2, &[]);
+        let two = layout(
+            &Config {
+                pinned: pins(2),
+                ..Config::default()
+            },
+            2,
+            &[],
+        );
         assert!(two.geometry.surface_w() > hidden.geometry.surface_w());
         assert!(two.geometry.pill_h() >= hidden.geometry.pill_h());
     }
@@ -419,7 +447,10 @@ mod tests {
             assert_eq!(inner.row.len(), 2);
             assert_eq!(inner.row[1].id, "fixture-elsewhere");
             assert!(!inner.row[1].pinned, "the running app is not a pin");
-            assert_eq!(inner.geometry.items, 2, "the running row widens the surface");
+            assert_eq!(
+                inner.geometry.items, 2,
+                "the running row widens the surface"
+            );
             assert!(inner.shown);
         }
         assert!(hub.set_windows(Vec::new()), "the running row went away");
