@@ -42,7 +42,7 @@ pub(crate) const ITEMS_MAX: usize = 60;
 pub(crate) const GAP_RATIO: f32 = 4.0 / 24.0;
 pub(crate) const PAD_RATIO: f32 = 7.0 / 24.0;
 /// The strip under the icons: 2 points of gap, the 3-point running-app dot and 1 point to the
-/// pill's edge. It is a constant of its own even though the dots are not drawn yet.
+/// pill's edge. It is a constant of its own, read by the geometry and by the dot that hangs in it.
 pub(crate) const INDICATOR_STRIP_RATIO: f32 = 6.0 / 24.0;
 /// The pill is a rounded rectangle, not a capsule: AGS's effective radius is 5 at base 24.
 pub(crate) const PILL_RADIUS_RATIO: f32 = 5.0 / 24.0;

@@ -200,7 +200,8 @@ impl Menu {
     }
 
     /// Do what `row` asks, then close. A window row that outlived its snapshot focuses nothing
-    /// and still closes; every call to the backend or the board only queues its work.
+    /// and still closes; the backend call queues its work, and the board's toggle does its one
+    /// read and atomic rewrite inline.
     pub(crate) fn press(&mut self, row: Row) {
         match row {
             Row::Window(i) => {

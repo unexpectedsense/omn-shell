@@ -60,7 +60,7 @@
 //! The dock detects its compositor from the environment (`wm::detect`) and, on niri, follows
 //! `niri msg --json event-stream` from a background thread: a snapshot at connect, then events,
 //! with a growing wait before a reconnect. The window set feeds the join (`Entry::matches`, one
-//! function for the dot, the menu, the click and the label): a left press focuses the entry's first
+//! function for the dot, the menu and the click): a left press focuses the entry's first
 //! window, or else runs the pin's `cmd`, the `.desktop` `Exec` (its parsed arguments, with the raw
 //! text as the fallback) and the id, in that order, and every path only queues its work. Each
 //! entry with a window gets its dot in the indicator strip, and the entry under the pointer shows

@@ -64,8 +64,9 @@ item listing the app's windows, the focused one in bold, then `Pin It`/`Unpin It
 are windows, `Close`; pressing a window focuses it, and Escape, a press outside, a window opened
 or closed or a row change closes the card. Each entry with a window carries one dot in the strip
 under the icons, and the entry under the pointer shows its name above the peak. `Pin It` rewrites
-the `pinnedApps` array in `dock.jsonc` in place, so comments and every other key survive, and the
-running dock reloads the new list at once.
+the `pinnedApps` array in `dock.jsonc` in place, so comments and every other key survive; a file
+with no such key is re-rendered from the parsed settings instead. The running dock reloads the new
+list at once.
 
 ### Compositor
 

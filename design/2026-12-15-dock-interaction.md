@@ -23,7 +23,7 @@ the dot flag (`lib/magnifier.ts:686`, read in source), the tooltip (`lib/magnifi
 
 - A single join function from a row entry to the windows of its app: the entry's `StartupWMClass`,
   its `.desktop` file stem and its id, compared case-insensitively against `Window::app_id`. It
-  feeds the dot, the menu, the click and the hover label.
+  feeds the dot, the menu and the click.
 - Left click, in this order: focus the first matching window; otherwise run the pin's `cmd` through
   `sh`; otherwise launch the `.desktop` `Exec` directly; if that fails, run the `Exec` through
   `sh`; with no `.desktop` at all, run the entry's id through `sh`. Never a second instance while
@@ -124,8 +124,8 @@ pub(crate) struct Entry {
 ```
 
 - `Entry::matches(&self, window) -> bool`: `normalise(window.app_id)` equals the normalised `class`,
-  `stem` or `id`, whichever the entry has. One function, used by the dot, the menu, the click and
-  the label. `normalise` is the existing lowercase-and-drop-`.desktop` helper.
+  `stem` or `id`, whichever the entry has. One function, used by the dot, the menu and the click.
+  `normalise` is the existing lowercase-and-drop-`.desktop` helper.
 - `desktop::find` gains a third pass after the file stem and the `Name`: an entry whose
   `StartupWMClass` matches case-insensitively. That pass is what lets a running `localsend_app`
   find its own `.desktop`; it also lets a pin name a class.

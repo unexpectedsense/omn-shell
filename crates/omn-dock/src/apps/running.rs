@@ -5,8 +5,8 @@
 //! [`Catalog`] keeps one `.desktop` scan per app id and caps itself at [`CAP`] ids, so a session
 //! that opens many short-lived apps cannot grow the dock's memory.
 
-// Nothing here is reachable from `main` until the runtime's row adopts it (step 4); the tests are
-// the only callers meanwhile.
+// `runtime/row.rs` calls `running` on every push; the module-wide `allow` below stays for the
+// helpers only the tests use, like `Catalog::len`.
 #![allow(dead_code)]
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
