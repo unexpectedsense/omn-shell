@@ -1,6 +1,7 @@
 //! The dock's runtime: one bottom overlay per display and the watcher that follows `dock.jsonc`.
 
 mod pins;
+mod row;
 
 use std::sync::Arc;
 use std::time::Duration;
