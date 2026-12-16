@@ -1890,6 +1890,91 @@ fn the_hovered_icon_shows_its_name_above_the_peak_and_tooltip_off_hides_it() {
     assert!(rt.presented("dock-tooltip").is_none());
 }
 
+/// The text the hover label draws, read from the tree the last frame presented.
+fn tooltip_name(rt: &Runtime<Dock>) -> Option<String> {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("dock-tooltip-name"))
+        .and_then(|e| e.text)
+}
+
+#[test]
+fn the_hover_label_follows_the_pointer_and_leaves_with_it() {
+    let g = Geometry::from_icon_size(24.0, EXPANSION)
+        .with_items(3)
+        .with_tooltip(true);
+    let dock = Dock::new(g, Magnify::Full).with_apps(apps::fixtures::apps(3));
+    let mut rt = runtime(dock);
+    rt.frame(0.0);
+    assert_eq!(tooltip_name(&rt), None, "at rest there is no label");
+
+    let y = g.headroom() + g.pill_h() / 2.0;
+    rt.pointer_move(g.item_center(0), y);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        tooltip_name(&rt).as_deref(),
+        Some("Fixture A"),
+        "the label names the entry the pointer entered"
+    );
+
+    rt.pointer_move(g.item_center(2), y);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        tooltip_name(&rt).as_deref(),
+        Some("Fixture C"),
+        "a crossing repaints the label with the new name"
+    );
+
+    rt.pointer_leave();
+    settle_frames(&mut rt);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(tooltip_name(&rt), None, "leaving removes the panel");
+}
+
+#[test]
+fn a_dot_follows_the_spread_on_a_live_move() {
+    let g = Geometry::from_icon_size(24.0, EXPANSION)
+        .with_items(3)
+        .with_tooltip(true);
+    let mut dock = Dock::new(g, Magnify::Full).with_apps(apps::fixtures::apps(3));
+    dock.set_windows(vec![a_window("1", "fixture-b")]);
+    let mut rt = runtime(dock);
+    rt.frame(0.0);
+
+    let y = g.headroom() + g.pill_h() / 2.0;
+    rt.pointer_move(g.item_center(1), y);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.slot_at(g.item_center(1)), Some(1));
+    let before = rt.presented("dock-dot-1").expect("the dot").0;
+
+    // This move stays inside slot 1, so the handler is live-only and the view never re-runs:
+    // only a bound dot can follow the peak's shift.
+    let inside = g.item_center(1) + g.icon * 0.25;
+    rt.pointer_move(inside, y);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        rt.state.slot_at(inside),
+        Some(1),
+        "the move stays in slot 1"
+    );
+    let after = rt.presented("dock-dot-1").expect("the dot").0;
+    let settled = g.pose(Some(inside), Magnify::Full).slots[1][0];
+    assert!(
+        after[0] < before[0] - 2.0,
+        "the dot follows the spread: {} -> {}",
+        before[0],
+        after[0]
+    );
+    assert!(
+        close(after[0] + after[2] / 2.0, settled),
+        "the dot sits on the settled slot's centre"
+    );
+    assert!(
+        close(after[1], before[1]),
+        "the dot stays in its strip and never rises"
+    );
+}
+
 fn a_window(id: &str, app_id: &str) -> crate::wm::Window {
     crate::wm::Window {
         id: id.to_owned(),

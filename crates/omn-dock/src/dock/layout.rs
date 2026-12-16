@@ -69,8 +69,8 @@ pub(crate) const DOT_SIZE: f32 = 3.0;
 /// the 3 pt dot and 1 pt to the pill's edge, so the centre sits `1 + 1.5` from the bottom.
 pub(crate) const DOT_CENTRE_FROM_BOTTOM: f32 = 2.5;
 
-/// The hover label's text: 11 pt at the menu rows' body weight, so the name reads as the dock's
-/// own label rather than a second style.
+/// The hover label's text: 11 pt at a medium weight between the menu's body and title, so the
+/// name reads as the dock's own label rather than a second style.
 pub(crate) const TOOLTIP: TextStyle = TextStyle::new(11.0, 500.0).family(Family::Named("Inter"));
 
 /// The curve's peak in slots: the icon under the pointer reaches `MAX_SCALE` before expansion.
@@ -267,6 +267,18 @@ impl Geometry {
     pub(crate) fn item_center(&self, i: usize) -> f32 {
         let r = self.item_rects()[i];
         r[0] + r[2] / 2.0
+    }
+
+    /// The running dot's rect for one settled slot: a `DOT_SIZE` circle centred on the slot's x,
+    /// hung in the indicator strip above the surface's bottom edge. The dot never rises, so only
+    /// the slot's x moves it.
+    pub(crate) fn dot_rect(&self, slot: [f32; 2]) -> [f32; 4] {
+        [
+            slot[0] - DOT_SIZE / 2.0,
+            self.window_h() - DOT_CENTRE_FROM_BOTTOM - DOT_SIZE / 2.0,
+            DOT_SIZE,
+            DOT_SIZE,
+        ]
     }
 
     /// The AGS cosine falloff (before expansion), measured from the icon's rest centre:

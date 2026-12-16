@@ -5,7 +5,7 @@ use rune::{Cx, El, Family, PointerEvent, PointerPress, SurfaceFit, TextStyle, Tx
 use crate::apps::Entry;
 
 use super::Dock;
-use super::layout::{DOT_CENTRE_FROM_BOTTOM, DOT_SIZE, TOOLTIP, TOOLTIP_H, TOOLTIP_TIP_GAP};
+use super::layout::{TOOLTIP, TOOLTIP_H, TOOLTIP_TIP_GAP};
 use super::theme;
 use super::{Anchor, anim_band, anim_expansion, anim_in};
 
@@ -147,25 +147,26 @@ pub(crate) fn view(s: &Dock, _cx: &mut Cx<Dock>) -> El {
     }
 
     // The running dot: one per entry that has a window, hanging in the indicator strip under the
-    // pill's edge. It sits on the settled slot's centre, refreshed by every pose, so it follows
-    // the spread; the dot never rises with the icon above it. It is a child of the root, not of
-    // the slot, because the slot's rect is already in surface points and nesting it there would
-    // apply the offset twice.
-    for (i, slot) in s.slots.iter().enumerate() {
+    // pill's edge. Its rect is bound, not authored: the view does not re-run on a live-only move,
+    // so a dot bound only at commit time would keep the rest x while the row spreads. The strip
+    // never rises with the icon above it. It is a child of the root, not of the slot, because the
+    // slot's rect is already in surface points and nesting it there would apply the offset twice.
+    for (i, live) in s.dot_rects.iter().enumerate() {
         if !s.dots || s.window_count(i) == 0 {
             continue;
         }
-        root = root.child(
-            el().key(format!("dock-dot-{i}"))
-                .absolute(
-                    slot[0] - DOT_SIZE / 2.0,
-                    g.window_h() - DOT_CENTRE_FROM_BOTTOM - DOT_SIZE / 2.0,
-                )
-                .w(DOT_SIZE)
-                .h(DOT_SIZE)
-                .radius(DOT_SIZE / 2.0)
-                .fill(theme::dot(s.theme)),
-        );
+        let r = live.get();
+        let mut dot = el()
+            .key(format!("dock-dot-{i}"))
+            .absolute(r[0], r[1])
+            .w(r[2])
+            .h(r[3])
+            .radius(r[2] / 2.0)
+            .fill(theme::dot(s.theme));
+        if !frozen {
+            dot = dot.live_rect(live);
+        }
+        root = root.child(dot);
     }
 
     // The hover label rides above the peak, so a drawn icon can never overlap it.
@@ -242,6 +243,7 @@ fn hover_label(s: &Dock) -> Option<El> {
                     .px(6.0)
                     .child(
                         text(name.clone())
+                            .key("dock-tooltip-name")
                             .truncate()
                             .font(TOOLTIP)
                             .color(theme::text(s.theme)),
@@ -267,8 +269,14 @@ fn glyph(icon: f32) -> TextStyle {
 }
 
 fn moved(s: &mut Dock, p: PointerEvent, tx: &mut Tx) {
+    // The hover label names the entry under the pointer, and it is drawn by the view, not bound:
+    // crossing from one slot to another must run the view or the panel would keep the last name.
+    // Inside one slot only live-bound values change, so the move paints without a commit.
+    let before = s.pointer.and_then(|x| s.slot_at(x));
     s.move_pointer(p.window_x);
-    tx.live_only();
+    if !s.tooltip || before == s.slot_at(p.window_x) {
+        tx.live_only();
+    }
     // The pointer row's gain is frame-driven: ask for the poll round that starts or continues
     // the ramp in this same frame. A poll with no ramp is quiet.
     if s.anchor == Anchor::Pointer {
@@ -279,7 +287,11 @@ fn moved(s: &mut Dock, p: PointerEvent, tx: &mut Tx) {
 fn changed(s: &mut Dock, inside: bool, tx: &mut Tx) {
     if !inside {
         s.rest();
-        tx.live_only();
+        // Leaving removes the hover label, so the view has to run when the label is on; with it
+        // off the only change is in bound values. The dots are bound either way.
+        if !s.tooltip {
+            tx.live_only();
+        }
         if s.anchor == Anchor::Pointer {
             tx.request_poll();
         }

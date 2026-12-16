@@ -37,12 +37,12 @@
 //! indicator strip, and the entry under the pointer shows its name above the peak.
 //!
 //! The surface is exactly as wide as the worst-case magnified row and taller than the pill: the
-//! extra space above is transparent, takes no input and reserves no zone, so a magnified icon
-//! grows upward without resizing the surface. Input is the union of the pill, the drawn icons and
-//! their rise, so a magnified icon above the pill keeps the curve alive instead of flickering;
-//! the band opens instantly and stays armed for 120 ms after the pointer leaves, so a re-entry in
-//! the headroom does not restart from rest. The row then returns to rest in 150 ms and the shared
-//! expansion in 200 ms. Only the pill is reserved
+//! extra space above is transparent except for the hover label's one-line panel, takes no input
+//! and reserves no zone, so a magnified icon grows upward without resizing the surface. Input is
+//! the union of the pill, the drawn icons and their rise, so a magnified icon above the pill keeps
+//! the curve alive instead of flickering; the band opens instantly and stays armed for 120 ms
+//! after the pointer leaves, so a re-entry in the headroom does not restart from rest. The row
+//! then returns to rest in 150 ms and the shared expansion in 200 ms. Only the pill is reserved
 //! (`exclusive_zone(ExclusiveZone::Reserve(PILL_H))`).
 //!
 //! The settings live in `~/.config/omynix/apps/omn-dock/dock.jsonc`, or `$OMN_DOCK_CONFIG`:
