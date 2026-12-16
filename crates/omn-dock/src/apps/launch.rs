@@ -10,10 +10,6 @@
 //! id last. [`Spawn`] hands the job to its own thread; no press waits for an app, and nothing here
 //! runs on the UI thread.
 
-// Nothing here is reachable from `main` until the press path adopts it in step 4; the tests are the
-// only callers meanwhile.
-#![allow(dead_code)]
-
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -176,7 +172,9 @@ pub(crate) trait Launcher: Send + Sync {
     fn submit(&self, job: Job) -> bool;
 }
 
-/// The production launcher: one named thread per job, so a press returns at once.
+/// The production launcher: one named thread per job, so a press returns at once. The runtime
+/// installs it in Task 11; until then only the `Launcher` trait and the fake are exercised.
+#[allow(dead_code)]
 pub(crate) struct Spawn;
 
 impl Launcher for Spawn {
@@ -191,6 +189,8 @@ impl Launcher for Spawn {
 /// Carry out one job on the launch thread. `home` is resolved here, not in `submit`: it reads the
 /// environment, and the press path should touch nothing at all. The thread waits for the child so
 /// a launcher that does not fork is reaped; the child keeps running if the dock exits.
+// Reached only through `Spawn::submit`, which Task 11 installs; no test may start a process.
+#[allow(dead_code)]
 fn launch(job: Job) {
     let home = rune::dirs::home();
     let home = home.as_deref();
@@ -211,6 +211,8 @@ fn launch(job: Job) {
 
 /// Run `command` from home, with no stdio, and wait for it. The error is only a failure to start
 /// or wait, which is what makes the shell fallback worth trying; a non-zero exit is not one.
+// The launch thread Task 11 installs is the only caller.
+#[allow(dead_code)]
 fn run(command: &mut Command, home: Option<&Path>) -> std::io::Result<()> {
     if let Some(home) = home {
         command.current_dir(home);
@@ -225,6 +227,8 @@ fn run(command: &mut Command, home: Option<&Path>) -> std::io::Result<()> {
 
 /// Run `command` through a POSIX `sh -c`, waiting for it. A shell that cannot start at all is the
 /// only failure worth a line: the app's own output is dropped, and its exit code is its own.
+// Reached only through the launch thread Task 11 installs.
+#[allow(dead_code)]
 fn shell(command: &str, home: Option<&Path>) {
     let mut sh = Command::new("sh");
     sh.arg("-c").arg(command);
@@ -236,6 +240,8 @@ fn shell(command: &str, home: Option<&Path>) {
 /// The program and arguments of a [`Job::Run`], or `None` when there is no program to start and
 /// the fallback must stand in. The parser rejects an empty `Exec`, but a `Job` can be built by
 /// hand, so a bare or empty `argv` takes the shell path instead of a panic on `argv[0]`.
+// Reached only through the launch thread Task 11 installs.
+#[allow(dead_code)]
 fn direct(argv: &[String]) -> Option<(&str, &[String])> {
     let (program, args) = argv.split_first()?;
     (!program.is_empty()).then_some((program.as_str(), args))

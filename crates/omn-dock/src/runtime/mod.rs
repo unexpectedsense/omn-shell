@@ -278,6 +278,10 @@ fn plan(config: &Config) -> Plan {
 /// Push one reloaded configuration to every display's dock. The geometry keys resize the surface,
 /// the exclusive zone and the backdrop; the state update re-runs the view; and an empty pinned
 /// list hides the overlay (or brings it back when pins are added).
+///
+/// The interim bridge until the row hub carries the dynamic row: the reloaded file's geometry and
+/// the dock's current row land in one `update`, so the keys and the pose cannot disagree for a
+/// frame. Its item count still comes from the pin count, not from the row.
 fn apply(docks: &[OverlayHandle<Dock>], config: Config) {
     let plan = plan(&config);
     for dock in docks {
@@ -285,7 +289,15 @@ fn apply(docks: &[OverlayHandle<Dock>], config: Config) {
         dock.set_exclusive_zone(ExclusiveZone::Reserve(plan.zone));
         dock.set_window_backdrop(plan.backdrop);
         let config = config.clone();
-        dock.update(move |s, _| s.reload(&config));
+        dock.update(move |s, _| {
+            let apps = s.apps.clone();
+            let windows = s.windows.clone();
+            let geometry = config.geometry();
+            // `update` repaints either way, so the two `bool`s are dropped, not short-circuited:
+            // both calls run, so the keys and the pose land in one frame.
+            s.set_config(&config);
+            s.set_state(apps, windows, geometry);
+        });
         if plan.shown {
             dock.show();
         } else {

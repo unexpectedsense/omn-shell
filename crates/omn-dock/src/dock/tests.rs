@@ -10,6 +10,7 @@ use super::previews;
 use super::view::view;
 use super::*;
 use crate::apps;
+use crate::apps::launch::{Action, Job};
 
 /// A runtime drawing `dock`. A dock with no apps gets the fixture row, so the layout tests that
 /// only care about the geometry still have the icons their assertions read.
@@ -403,7 +404,73 @@ fn a_press_under_the_pointer_lands_on_the_drawn_icon() {
     rt.pointer_down(pointer, y);
     rt.pointer_up(pointer, y);
     rt.frame(1.0 / 60.0);
-    assert_eq!(rt.state.pressed, Some(7));
+    assert_eq!(
+        rt.state.last_action,
+        Some(Action::Shell("fixture-h".to_owned())),
+        "with no window and no launcher, the eighth fixture app records its shell action"
+    );
+}
+
+#[test]
+fn a_press_under_the_pointer_records_the_focus_action() {
+    let g = Geometry::from_icon_size(24.0, EXPANSION).with_items(8);
+    let window = a_window("1", "fixture-a");
+    let mut dock =
+        Dock::new(g, Magnify::Full).with_wm(Arc::new(crate::wm::Fake::new(vec![window.clone()])));
+    // One push: the row, the window and the join must all land together, or `matching` is empty.
+    assert!(dock.set_state(apps::fixtures::apps(8), vec![window], g));
+    dock.settle(Some(g.item_center(0)));
+    dock.activate();
+    assert_eq!(dock.last_action, Some(Action::Focus("1".to_owned())));
+}
+
+#[test]
+fn a_press_outside_every_slot_records_nothing() {
+    let g = Geometry::from_icon_size(24.0, EXPANSION).with_items(3);
+    let mut dock = Dock::new(g, Magnify::Full).with_apps(apps::fixtures::apps(3));
+    dock.settle(Some(g.pill_rect()[0] / 2.0)); // left padding, outside every slot
+    dock.activate();
+    assert_eq!(dock.last_action, None);
+}
+
+#[test]
+fn a_press_without_a_window_queues_the_launch_for_the_launcher() {
+    let g = Geometry::from_icon_size(24.0, EXPANSION).with_items(3);
+    let launcher = Arc::new(apps::launch::Fake::default());
+    let mut dock = Dock::new(g, Magnify::Full)
+        .with_apps(apps::fixtures::apps(3))
+        .with_launcher(launcher.clone());
+    dock.settle(Some(g.item_center(0)));
+    dock.activate();
+    // The fixture app has no `cmd`, `Exec` or window, so its id is the shell and the job is queued.
+    assert_eq!(launcher.jobs(), vec![Job::Shell("fixture-a".to_owned())]);
+    assert_eq!(
+        dock.last_action,
+        Some(Action::Shell("fixture-a".to_owned()))
+    );
+}
+
+#[test]
+fn set_state_grows_and_shrinks_the_row_without_losing_the_apps() {
+    let two = Geometry::from_icon_size(24.0, EXPANSION).with_items(2);
+    let mut dock = Dock::new(two, Magnify::Full);
+    let three = apps::fixtures::apps(3);
+    let g3 = Geometry::from_icon_size(24.0, EXPANSION).with_items(3);
+    assert!(dock.set_state(three, Vec::new(), g3));
+    assert_eq!(dock.geometry.items, 3);
+    assert_eq!(dock.apps.len(), 3);
+    assert_eq!(dock.geometry.window_h(), g3.window_h());
+    let one = apps::fixtures::apps(1);
+    let g1 = Geometry::from_icon_size(24.0, EXPANSION).with_items(1);
+    assert!(dock.set_state(one, Vec::new(), g1));
+    assert_eq!(dock.geometry.items, 1);
+    let apps = dock.apps.clone();
+    let windows = dock.windows.clone();
+    let geometry = dock.geometry;
+    assert!(
+        !dock.set_state(apps, windows, geometry),
+        "a repeat push commits nothing"
+    );
 }
 
 #[test]
@@ -1755,10 +1822,10 @@ fn the_slot_holds_still_while_the_icon_decodes() {
     assert_eq!(before, after, "the icon draws inside its unchanged slot");
 }
 
-fn a_window(id: &str) -> crate::wm::Window {
+fn a_window(id: &str, app_id: &str) -> crate::wm::Window {
     crate::wm::Window {
         id: id.to_owned(),
-        app_id: "org.example.Editor".to_owned(),
+        app_id: app_id.to_owned(),
         title: "Untitled".to_owned(),
         focused: false,
         urgent: false,
@@ -1771,32 +1838,72 @@ fn the_windows_are_kept_until_they_change() {
     let g = Geometry::from_icon_size(24.0, Anchor::Center.ambient()).with_items(1);
     let mut dock = Dock::new(g, Magnify::Full);
     assert!(dock.windows.is_empty());
-    assert!(dock.set_windows(vec![a_window("1")]));
+    assert!(dock.set_windows(vec![a_window("1", "org.example.Editor")]));
     assert!(
-        !dock.set_windows(vec![a_window("1")]),
+        !dock.set_windows(vec![a_window("1", "org.example.Editor")]),
         "the same list commits nothing"
     );
     assert_eq!(dock.windows.len(), 1);
-    assert!(dock.set_windows(vec![a_window("2")]));
+    assert!(dock.set_windows(vec![a_window("2", "org.example.Editor")]));
     assert_eq!(dock.windows[0].id, "2");
 }
 
 #[test]
-fn a_geometry_reload_keeps_the_backend_and_its_windows() {
-    let g = Geometry::from_icon_size(24.0, Anchor::Center.ambient()).with_items(1);
-    let fake: Arc<dyn crate::wm::Wm> = Arc::new(crate::wm::Fake::new(vec![a_window("1")]));
+fn set_state_applies_a_new_geometry_and_keeps_the_backend() {
+    let g = Geometry::from_icon_size(24.0, EXPANSION).with_items(1);
+    let window = a_window("1", "fixture-a");
+    let fake: Arc<dyn crate::wm::Wm> = Arc::new(crate::wm::Fake::new(vec![window.clone()]));
     let mut dock = Dock::new(g, Magnify::Full).with_wm(fake);
-    assert!(dock.set_windows(vec![a_window("1")]));
 
-    let config = Config {
-        icon_size: 40.0, // a different geometry takes the rebuild branch
+    let g40 = Config {
+        icon_size: 40.0, // a different geometry rebuilds the pose
+        tooltip: true,
         ..Config::default()
-    };
-    dock.reload(&config);
+    }
+    .geometry();
+    assert!(dock.set_state(apps::fixtures::apps(1), vec![window], g40));
+
+    assert_eq!(dock.geometry.icon, 40.0);
+    assert!(dock.tooltip, "the rebuild mirrors the geometry's headroom");
+    assert!(
+        dock.wm.is_some(),
+        "the push must not drop the compositor backend"
+    );
+    assert_eq!(dock.windows.len(), 1);
+    assert_eq!(dock.window_count(0), 1, "the join lands in the same push");
+}
+
+#[test]
+fn a_wider_row_keeps_the_pointer_settled() {
+    let mut dock = Dock::default();
+    dock.settle(Some(dock.item_center(3)));
+    let pointer = dock.pointer;
+    assert!(pointer.is_some());
+
+    let g = Geometry::from_icon_size(24.0, EXPANSION).with_items(7);
+    assert!(dock.set_state(apps::fixtures::apps(7), Vec::new(), g));
+    assert_eq!(dock.geometry.items, 7);
+    assert_eq!(
+        dock.pointer, pointer,
+        "the push keeps the pointer where it was"
+    );
+    assert_eq!(dock.slots.len(), 7, "one drawn slot per entry");
+    assert_eq!(dock.gain, 0.0, "the centred anchor has no gain to ramp");
+}
+
+#[test]
+fn a_set_state_push_keeps_the_backend_and_its_windows() {
+    let g = Geometry::from_icon_size(24.0, Anchor::Center.ambient()).with_items(1);
+    let window = a_window("1", "org.example.Editor");
+    let fake: Arc<dyn crate::wm::Wm> = Arc::new(crate::wm::Fake::new(vec![window.clone()]));
+    let mut dock = Dock::new(g, Magnify::Full).with_wm(fake);
+
+    let g40 = Geometry::from_icon_size(40.0, Anchor::Center.ambient()).with_items(1);
+    assert!(dock.set_state(apps::fixtures::apps(1), vec![window], g40));
 
     assert!(
         dock.wm.is_some(),
-        "the reload must not drop the compositor backend"
+        "the push must not drop the compositor backend"
     );
     assert_eq!(dock.windows.len(), 1);
 }

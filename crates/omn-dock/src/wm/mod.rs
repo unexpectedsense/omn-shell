@@ -52,9 +52,8 @@ pub(crate) enum WmEvent {
 /// command to a thread instead of waiting for the compositor.
 pub(crate) trait Wm: Send + Sync {
     fn windows(&self) -> Vec<Window>;
-    // The dock's press handling lands in step 4; until then only the fake drives these.
-    #[allow(dead_code)]
     fn focus(&self, id: &str) -> bool;
+    // Task 9's menu closes a window through this; until then only the fake drives it.
     #[allow(dead_code)]
     fn close(&self, id: &str) -> bool;
     fn subscribe(&self, on_event: Box<dyn Fn(WmEvent) + Send>);

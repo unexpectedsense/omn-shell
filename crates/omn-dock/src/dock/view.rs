@@ -215,6 +215,6 @@ fn changed(s: &mut Dock, inside: bool, tx: &mut Tx) {
 }
 
 fn pressed(s: &mut Dock, tx: &mut Tx) {
-    s.press();
+    s.activate();
     tx.live_only();
 }

@@ -21,6 +21,7 @@ mod motion_tests;
 mod tests;
 
 use crate::apps;
+use crate::apps::launch;
 use crate::wm;
 use layout::{Geometry, Pose};
 
@@ -197,6 +198,16 @@ pub(crate) struct Dock {
     /// The running windows the backend last reported. Step 3 stores them; the row does not draw
     /// them yet.
     pub(crate) windows: Vec<wm::Window>,
+    /// Each entry's matching window indices, rebuilt with the row so a press never joins. The
+    /// entry's slot keys the outer list; the indices point into `windows`.
+    pub(crate) join: Vec<Vec<usize>>,
+    /// Where a press's launch goes. `None` in scenes and tests without one, so a press only
+    /// records its [`Self::last_action`].
+    launcher: Option<Arc<dyn launch::Launcher>>,
+    /// The decision the last press computed, whether or not the action reached its seam.
+    // The tests assert on it; Task 9's menu reads it to shade the open entry.
+    #[allow(dead_code)]
+    pub(crate) last_action: Option<launch::Action>,
     /// Each app's decoded icon, keyed on the list, the icon size and the display scale.
     pub(crate) icons: Icons,
     /// The overlay's waker, so a decode that lands asks for the frame it appears in. Set by the
@@ -204,6 +215,12 @@ pub(crate) struct Dock {
     waker: Option<rune::Waker>,
     /// The display scale the icons are decoded at.
     pub(crate) scale: f32,
+    /// The display's logical size in points: a popup is placed inside it. Set by Task 9's
+    /// `with_display`; the menu placement is its only reader.
+    #[allow(dead_code)]
+    pub(crate) display_w: f32,
+    #[allow(dead_code)]
+    pub(crate) display_h: f32,
     /// A frozen pose from a real exit sequence, painted verbatim by the view. Only the exit
     /// snapshots set it; the live dock and the settled scenes leave it `None`.
     pub(crate) capture: Option<Capture>,
@@ -218,8 +235,6 @@ pub(crate) struct Dock {
     pub(crate) rises: Vec<f32>,
     /// The target slot of each icon, for mapping a press to the icon it lands on.
     pub(crate) slots: Vec<[f32; 2]>,
-    /// The icon the last press landed on (step 3 records it; launching apps comes later).
-    pub(crate) pressed: Option<usize>,
     /// Whether the internal sweep is driving the curve instead of the pointer.
     pub(crate) sweep: bool,
     sweep_start: Option<f64>,
@@ -246,9 +261,14 @@ impl Dock {
             apps: Arc::new(Vec::new()),
             wm: None,
             windows: Vec::new(),
+            join: Vec::new(),
+            launcher: None,
+            last_action: None,
             icons: Icons::default(),
             waker: None,
             scale: 1.0,
+            display_w: 0.0,
+            display_h: 0.0,
             capture: None,
             scales: pose.bell.iter().map(|s| Live::new(*s)).collect(),
             expansion: Live::new(pose.expansion),
@@ -257,7 +277,6 @@ impl Dock {
             band: Live::new(pose.band),
             rises: pose.rises,
             slots: pose.slots,
-            pressed: None,
             sweep: false,
             sweep_start: None,
             sweep_done: false,
@@ -288,9 +307,12 @@ impl Dock {
         self
     }
 
-    /// The apps the row draws, left to right, from the resolved `pinnedApps`.
+    /// The apps the row draws, left to right, from the resolved `pinnedApps`. The join is built
+    /// here too, so a dock the tests or a scene configures by hand carries the same cache a push
+    /// would give it.
     pub(crate) fn with_apps(mut self, apps: Arc<Vec<apps::Entry>>) -> Self {
         self.apps = apps;
+        self.rebuild_join();
         self
     }
 
@@ -306,14 +328,102 @@ impl Dock {
         self
     }
 
-    /// Replace the running windows. Returns whether the list changed, so the caller only asks
-    /// for a frame when something moved.
-    pub(crate) fn set_windows(&mut self, windows: Vec<wm::Window>) -> bool {
-        if self.windows == windows {
-            return false;
+    /// Where a press's launch goes. The runtime installs the thread-backed launcher; the tests
+    /// install the recording fake, and a dock without one only records [`Self::last_action`].
+    // Task 11 installs the production `Spawn`; until then only the tests call this.
+    #[allow(dead_code)]
+    pub(crate) fn with_launcher(mut self, launcher: Arc<dyn launch::Launcher>) -> Self {
+        self.launcher = Some(launcher);
+        self
+    }
+
+    /// One push for everything the row hub changes: the row's apps, the running windows and the
+    /// geometry. `rebuild` re-creates the pose when the count or a measurement moved, and the join
+    /// is rebuilt with the app list, so a caller cannot leave it stale. Returns whether anything
+    /// visible changed, so a repeated push asks for no frame.
+    pub(crate) fn set_state(
+        &mut self,
+        row: Arc<Vec<apps::Entry>>,
+        windows: Vec<wm::Window>,
+        geometry: Geometry,
+    ) -> bool {
+        let mut changed = false;
+        if geometry != self.geometry {
+            self.rebuild(geometry);
+            changed = true;
         }
-        self.windows = windows;
-        true
+        if *row != *self.apps || windows != self.windows {
+            self.apps = row;
+            self.windows = windows;
+            self.rebuild_join();
+            changed = true;
+        }
+        if changed {
+            self.load_icons();
+        }
+        changed
+    }
+
+    /// Replace the running windows through [`Self::set_state`], so the join can never go stale.
+    pub(crate) fn set_windows(&mut self, windows: Vec<wm::Window>) -> bool {
+        let apps = self.apps.clone();
+        let geometry = self.geometry;
+        self.set_state(apps, windows, geometry)
+    }
+
+    /// Replace the geometry and the pose it derives, keeping everything a push must preserve: the
+    /// backend, the row and its join, the decoded icons, the waker, the scale, the display size and
+    /// the pointer. The `Live`s are re-created exactly as [`Self::new`] builds them, then settled
+    /// at the current pointer, so a geometry change under a still pointer lands at once. Icons are
+    /// the caller's job: the icon size may have moved with the geometry.
+    pub(crate) fn rebuild(&mut self, geometry: Geometry) {
+        self.geometry = geometry;
+        self.tooltip = geometry.tooltip > 0.0;
+        let pose = geometry.pose(None, self.mode);
+        self.scales = pose.bell.iter().map(|s| Live::new(*s)).collect();
+        self.expansion = Live::new(pose.expansion);
+        self.offsets = pose.offsets.iter().map(|o| Live::new(*o)).collect();
+        self.pill = Live::new(pose.pill);
+        self.band = Live::new(pose.band);
+        self.rises = pose.rises;
+        self.slots = pose.slots;
+        self.settle(self.pointer);
+    }
+
+    /// Rebuild every entry's matching window indices from the row and the window list. The outer
+    /// list follows the row, so [`Self::matching`] and [`Self::window_count`] stay aligned with it.
+    fn rebuild_join(&mut self) {
+        let apps = &self.apps;
+        let windows = &self.windows;
+        let join: Vec<Vec<usize>> = apps
+            .iter()
+            .map(|entry| {
+                windows
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, window)| entry.matches(window))
+                    .map(|(i, _)| i)
+                    .collect()
+            })
+            .collect();
+        self.join = join;
+    }
+
+    /// The running windows that join `entry`: the ones a press would focus, in window order.
+    pub(crate) fn matching(&self, entry: usize) -> Vec<wm::Window> {
+        self.join
+            .get(entry)
+            .into_iter()
+            .flatten()
+            .filter_map(|j| self.windows.get(*j).cloned())
+            .collect()
+    }
+
+    /// How many windows join `entry`: the running dot's test.
+    // The view draws the dot from this in Task 12; the tests read it now.
+    #[allow(dead_code)]
+    pub(crate) fn window_count(&self, entry: usize) -> usize {
+        self.join.get(entry).map_or(0, Vec::len)
     }
 
     /// Give the dock its overlay's waker and decode the current list. The runtime calls this once
@@ -323,15 +433,12 @@ impl Dock {
         self.load_icons();
     }
 
-    /// Replace the row's apps. Returns whether the list changed; the caller repaints either way,
-    /// and the icons decode only when something the key reads moved.
+    /// Replace the row's apps through [`Self::set_state`], so the join and the icons follow one
+    /// push. Returns whether the list changed; the caller repaints either way.
     pub(crate) fn set_apps(&mut self, apps: Arc<Vec<apps::Entry>>) -> bool {
-        if *apps == *self.apps {
-            return false;
-        }
-        self.apps = apps;
-        self.load_icons();
-        true
+        let windows = self.windows.clone();
+        let geometry = self.geometry;
+        self.set_state(apps, windows, geometry)
     }
 
     /// Request the icons at the current size and scale. Without a waker (the scenes and the
@@ -350,38 +457,6 @@ impl Dock {
             .load_blocking(self.scale, self.geometry.peak(), &self.apps);
     }
 
-    /// Apply a reloaded `dock.jsonc` to a running dock. The state keys, `mode` included, change in
-    /// place through [`Self::set_config`]; a new icon size, item count or headroom rebuilds the
-    /// whole dock and rests the row. Either way the apps, their decoded icons, the waker and the
-    /// scale survive the rebuild.
-    pub(crate) fn reload(&mut self, config: &config::Config) {
-        self.set_config(config);
-        let geometry = config.geometry();
-        if geometry != self.geometry {
-            // The whole-struct rebuild the step-3 `reload` wrote: it preserves the apps, the
-            // backend, the windows, the icons, the waker and the scale. Deleted in Task 6, when
-            // the row hub owns the geometry and the item count.
-            let backdrop = self.backdrop;
-            let capture = self.capture.take();
-            let apps = self.apps.clone();
-            let wm = self.wm.take();
-            let windows = std::mem::take(&mut self.windows);
-            let icons = std::mem::take(&mut self.icons);
-            let waker = self.waker.clone();
-            let scale = self.scale;
-            *self = config.dock();
-            self.backdrop = backdrop;
-            self.capture = capture;
-            self.apps = apps;
-            self.wm = wm;
-            self.windows = windows;
-            self.icons = icons;
-            self.waker = waker;
-            self.scale = scale;
-        }
-        self.load_icons();
-    }
-
     /// Apply the keys that live in the dock's state, returning whether any of them changed. The
     /// geometry and the row are not touched: the row hub's push carries those. `tooltip` is not
     /// here because it mirrors the geometry, so the rebuild that carries the headroom writes it.
@@ -397,12 +472,12 @@ impl Dock {
         self.style = style;
         self.theme = config.theme;
         self.dots = config.dots;
-        // `mode` is live: today `reload` rebuilds on it, so ignoring it here would stop the key
-        // applying between this task and Task 6. The settle is the interim pose update; Task 6
-        // swaps it for `self.rebuild(self.geometry)`.
+        // `mode` is live: the curve's shape changes under a still pointer, so the pose is rebuilt
+        // at the current geometry and pointer rather than left on the old mode.
         if self.mode != config.mode {
             self.mode = config.mode;
-            self.settle(self.pointer);
+            let geometry = self.geometry;
+            self.rebuild(geometry);
             changed = true;
         }
         changed
@@ -551,9 +626,46 @@ impl Dock {
             .rposition(|[center, width]| x >= center - width / 2.0 && x < center + width / 2.0)
     }
 
-    /// Record the icon under the last pointer position.
-    pub(crate) fn press(&mut self) {
-        self.pressed = self.pointer.and_then(|x| self.slot_at(x));
+    /// The press on the band: decide what the icon under the pointer asks for and hand it to the
+    /// compositor or the launcher. Nothing here waits: `wm.focus` and `Launcher::submit` both
+    /// queue their work. A press on the pill's padding, outside every slot, does nothing.
+    pub(crate) fn activate(&mut self) {
+        let Some(i) = self.pointer.and_then(|x| self.slot_at(x)) else {
+            return;
+        };
+        let Some(entry) = self.apps.get(i).cloned() else {
+            return;
+        };
+        let action = launch::action(&entry, &self.matching(i));
+        match &action {
+            launch::Action::Focus(id) => {
+                if let Some(wm) = &self.wm
+                    && !wm.focus(id)
+                {
+                    eprintln!("omn-dock: could not focus window `{id}`");
+                }
+            }
+            launch::Action::Run { argv, fallback } => {
+                let job = launch::Job::Run {
+                    argv: argv.clone(),
+                    fallback: fallback.clone(),
+                };
+                if let Some(launcher) = &self.launcher
+                    && !launcher.submit(job)
+                {
+                    eprintln!("omn-dock: could not queue `{fallback}`");
+                }
+            }
+            launch::Action::Shell(command) => {
+                if let Some(launcher) = &self.launcher
+                    && !launcher.submit(launch::Job::Shell(command.clone()))
+                {
+                    eprintln!("omn-dock: could not queue `{command}`");
+                }
+            }
+            launch::Action::Nothing => {}
+        }
+        self.last_action = Some(action);
     }
 }
 

@@ -1090,7 +1090,7 @@ mod tests {
     }
 
     #[test]
-    fn reloading_a_running_dock_applies_the_keys() {
+    fn set_config_applies_the_parsed_keys() {
         let mut dock = Dock::default();
         let config = Config {
             icon_size: 28.0,
@@ -1110,31 +1110,20 @@ mod tests {
             theme: Theme::Light,
             sweep: false,
         };
-        dock.reload(&config);
-        assert_eq!(dock.geometry.icon, 28.0);
-        assert_eq!(dock.geometry.items, 9);
+        assert!(dock.set_config(&config));
         assert_eq!(dock.timing, config.timing);
         assert!(dock.style.glass);
         assert_eq!(dock.theme, Theme::Light);
         assert!(!dock.dots);
-        assert!(dock.tooltip, "the rebuilt geometry mirrors the headroom");
-        assert!(close(dock.geometry.tooltip, layout::TOOLTIP_HEADROOM));
-    }
-
-    #[test]
-    fn a_structural_reload_rests_the_row() {
-        let mut dock = Dock::default();
-        dock.settle(Some(dock.item_center(3)));
-        assert!(dock.pointer.is_some());
-
-        let config = Config {
-            pinned: pins(7),
-            ..Config::default()
-        };
-        dock.reload(&config);
-        assert_eq!(dock.geometry.items, 7);
-        assert_eq!(dock.pointer, None);
-        assert_eq!(dock.gain, 0.0);
+        assert_eq!(
+            dock.geometry,
+            Geometry::default(),
+            "the geometry and the row wait for the row hub's push"
+        );
+        assert!(
+            !dock.set_config(&config),
+            "a second identical application commits nothing"
+        );
     }
 
     #[test]
