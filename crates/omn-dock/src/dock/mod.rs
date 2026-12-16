@@ -183,6 +183,13 @@ pub(crate) struct Dock {
     pub(crate) style: Style,
     /// The dark or light pill colours.
     pub(crate) theme: Theme,
+    /// One dot under each entry that has a window.
+    pub(crate) dots: bool,
+    /// The hover label is on: the geometry reserves its headroom and the view draws the name.
+    // Filled from the geometry by `Dock::new`, not by `set_config`; the view reads it once it
+    // draws the label.
+    #[allow(dead_code)]
+    pub(crate) tooltip: bool,
     /// The apps in the row, left to right; an empty list draws no icons.
     pub(crate) apps: Arc<Vec<apps::Entry>>,
     /// The compositor backend, when the session has one. `None` in scenes and with no WM.
@@ -234,6 +241,8 @@ impl Dock {
             timing: Timing::DEFAULT,
             style: Style::default(),
             theme: Theme::Dark,
+            dots: true,
+            tooltip: geometry.tooltip > 0.0,
             apps: Arc::new(Vec::new()),
             wm: None,
             windows: Vec::new(),
@@ -341,12 +350,17 @@ impl Dock {
             .load_blocking(self.scale, self.geometry.peak(), &self.apps);
     }
 
-    /// Apply a reloaded `dock.jsonc` to a running dock. A new size, count or mode rebuilds the
-    /// per-icon `Live`s and rests the row; the other keys change in place. Either way the apps,
-    /// their decoded icons, the waker and the scale survive the rebuild.
+    /// Apply a reloaded `dock.jsonc` to a running dock. The state keys, `mode` included, change in
+    /// place through [`Self::set_config`]; a new icon size, item count or headroom rebuilds the
+    /// whole dock and rests the row. Either way the apps, their decoded icons, the waker and the
+    /// scale survive the rebuild.
     pub(crate) fn reload(&mut self, config: &config::Config) {
+        self.set_config(config);
         let geometry = config.geometry();
-        if geometry != self.geometry || config.mode != self.mode {
+        if geometry != self.geometry {
+            // The whole-struct rebuild the step-3 `reload` wrote: it preserves the apps, the
+            // backend, the windows, the icons, the waker and the scale. Deleted in Task 6, when
+            // the row hub owns the geometry and the item count.
             let backdrop = self.backdrop;
             let capture = self.capture.take();
             let apps = self.apps.clone();
@@ -364,14 +378,34 @@ impl Dock {
             self.icons = icons;
             self.waker = waker;
             self.scale = scale;
-        } else {
-            self.timing = config.timing;
-            self.style = Style {
-                glass: config.glass,
-            };
-            self.theme = config.theme;
         }
         self.load_icons();
+    }
+
+    /// Apply the keys that live in the dock's state, returning whether any of them changed. The
+    /// geometry and the row are not touched: the row hub's push carries those. `tooltip` is not
+    /// here because it mirrors the geometry, so the rebuild that carries the headroom writes it.
+    pub(crate) fn set_config(&mut self, config: &config::Config) -> bool {
+        let style = Style {
+            glass: config.glass,
+        };
+        let mut changed = self.timing != config.timing
+            || self.style != style
+            || self.theme != config.theme
+            || self.dots != config.dots;
+        self.timing = config.timing;
+        self.style = style;
+        self.theme = config.theme;
+        self.dots = config.dots;
+        // `mode` is live: today `reload` rebuilds on it, so ignoring it here would stop the key
+        // applying between this task and Task 6. The settle is the interim pose update; Task 6
+        // swaps it for `self.rebuild(self.geometry)`.
+        if self.mode != config.mode {
+            self.mode = config.mode;
+            self.settle(self.pointer);
+            changed = true;
+        }
+        changed
     }
 
     /// Aim every bound value at the settled pose for `pointer`; `snap` lands immediately

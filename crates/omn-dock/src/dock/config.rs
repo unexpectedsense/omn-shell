@@ -27,10 +27,14 @@ use crate::apps::{self, Pin};
 pub(crate) struct Config {
     /// The icon size in points, 16..=96.
     pub(crate) icon_size: f32,
-    /// The apps in the dock, left to right. An empty list hides the dock.
+    /// The apps in the dock, left to right. The dock hides only with no pins and no open window.
     pub(crate) pinned: Vec<Pin>,
     /// Per-app icon overrides, matched on the id or the `StartupWMClass`.
     pub(crate) special: BTreeMap<String, String>,
+    /// One dot under each entry that has a window.
+    pub(crate) dots: bool,
+    /// The hover label's name above the row, and the 34 pt it reserves.
+    pub(crate) tooltip: bool,
     /// Full magnification or in-place scaling.
     pub(crate) mode: Magnify,
     /// The row anchor, read at start-up because the surface is sized for it.
@@ -53,6 +57,8 @@ impl Default for Config {
             icon_size: layout::ICON_DEFAULT,
             pinned: Vec::new(),
             special: BTreeMap::new(),
+            dots: true,
+            tooltip: true,
             mode: Magnify::Full,
             anchor: Anchor::Center,
             timing: Timing::DEFAULT,
@@ -176,6 +182,16 @@ impl Config {
         if let Some(value) = object.get("specialIcon") {
             config.special = special_from(value, &mut warnings);
         }
+        if let Some(section) = section(object, "dots", &mut warnings)
+            && let Some(value) = section.get("show")
+        {
+            config.dots = boolean(value, "dots.show", config.dots, &mut warnings);
+        }
+        if let Some(section) = section(object, "tooltip", &mut warnings)
+            && let Some(value) = section.get("enabled")
+        {
+            config.tooltip = boolean(value, "tooltip.enabled", config.tooltip, &mut warnings);
+        }
         if object.contains_key("items") {
             warnings.push("`items` was replaced by `pinnedApps`; ignoring it".to_owned());
         }
@@ -280,13 +296,24 @@ impl Config {
   }},
 
   // The apps in the dock, left to right. Each entry is a `.desktop` id, for example
-  // {{ "id": "org.example.App" }}; the optional "cmd" is the command to launch, reserved for
-  // a later step. An empty list hides the dock, and at most 60 entries are kept.
+  // {{ "id": "org.example.App" }}; the optional "cmd" is the command to launch, which a press
+  // that pins an app writes here. The dock hides only with no pins and no open window, and at
+  // most 60 entries are kept.
   "pinnedApps": [{pinned}],
 
   // Per-app icon overrides: an app's `.desktop` id (or its StartupWMClass) mapped to an
   // icon-theme name. It is used only when the icon theme has that icon.
   "specialIcon": {special},
+
+  // One 3 pt dot under each entry that has a window.
+  "dots": {{
+    "show": {dots}
+  }},
+
+  // The name label above the hovered icon. On, the surface reserves 34 pt above the pill.
+  "tooltip": {{
+    "enabled": {tooltip}
+  }},
 
   // Milliseconds. The entry is fixed at 150 ms; these three run the exit.
   "timing": {{
@@ -320,6 +347,8 @@ impl Config {
             anchor = anchor,
             pinned = pinned.join(", "),
             special = special,
+            dots = self.dots,
+            tooltip = self.tooltip,
             exit_delay = ms_text(self.timing.exit_delay),
             out = ms_text(self.timing.out),
             base_out = ms_text(self.timing.base_out),
@@ -330,10 +359,12 @@ impl Config {
         )
     }
 
-    /// The geometry these settings describe, with the ambient growth the anchor asks for.
+    /// The geometry these settings describe, with the ambient growth the anchor asks for and the
+    /// hover label's headroom when the label is on.
     pub(crate) fn geometry(&self) -> Geometry {
         Geometry::from_icon_size(self.icon_size, self.anchor.ambient())
             .with_items(self.items().max(layout::ITEMS_MIN))
+            .with_tooltip(self.tooltip)
     }
 
     /// A fresh dock for these settings.
@@ -344,6 +375,7 @@ impl Config {
             .with_style(Style { glass: self.glass })
             .with_theme(self.theme);
         dock.sweep = self.sweep;
+        dock.dots = self.dots;
         dock
     }
 }
@@ -634,6 +666,8 @@ mod tests {
         let text = Config::default().render();
         assert!(text.contains("\"pinnedApps\": []"), "{text}");
         assert!(text.contains("\"specialIcon\": {}"), "{text}");
+        assert!(text.contains("\"show\": true"), "{text}");
+        assert!(text.contains("\"enabled\": true"), "{text}");
         assert!(!text.contains("\"items\""), "{text}");
         let (parsed, warnings) = Config::from_jsonc(&text).expect("the documented default parses");
         assert_eq!(parsed, Config::default());
@@ -649,6 +683,8 @@ mod tests {
                 { "id": "org.example.two", "cmd": "fixture --new" }
             ],
             "specialIcon": { "org.example.one": "fixture-icon" },
+            "dots": { "show": false },
+            "tooltip": { "enabled": false },
             "timing": { "exit_delay": 90, "out": 140, "base_out": 180 },
             "style": { "glass": true, "blur": true },
             "theme": "light",
@@ -663,6 +699,8 @@ mod tests {
             config.special.get("org.example.one").map(String::as_str),
             Some("fixture-icon")
         );
+        assert!(!config.dots);
+        assert!(!config.tooltip);
         assert_eq!(config.mode, Magnify::InPlace);
         assert_eq!(config.anchor, Anchor::Pointer);
         assert!(close(config.timing.exit_delay, 0.090));
@@ -827,6 +865,8 @@ mod tests {
             special: [(("org.example.one").to_owned(), "one".to_owned())]
                 .into_iter()
                 .collect(),
+            dots: false,
+            tooltip: false,
             mode: Magnify::InPlace,
             anchor: Anchor::Pointer,
             timing: Timing {
@@ -1001,6 +1041,8 @@ mod tests {
             icon_size: 30.0,
             pinned: pins(5),
             special: BTreeMap::new(),
+            dots: false,
+            tooltip: true,
             mode: Magnify::InPlace,
             anchor: Anchor::Pointer,
             timing: Timing {
@@ -1023,6 +1065,28 @@ mod tests {
         assert!(dock.style.glass);
         assert_eq!(dock.theme, Theme::Light);
         assert!(dock.sweep);
+        assert!(!dock.dots);
+        assert!(dock.tooltip, "the label's allowance reaches the dock");
+        assert!(
+            close(dock.geometry.tooltip, layout::TOOLTIP_HEADROOM),
+            "the geometry carries the headroom"
+        );
+    }
+
+    #[test]
+    fn the_interaction_keys_parse_warn_and_default() {
+        let (config, warnings) =
+            Config::from_jsonc(r#"{"dots":{"show":false},"tooltip":{"enabled":false}}"#)
+                .expect("valid JSONC");
+        assert!(!config.dots && !config.tooltip);
+        assert!(warnings.is_empty());
+        assert_eq!(config.geometry().tooltip, 0.0, "no headroom");
+
+        let (config, warnings) =
+            Config::from_jsonc(r#"{"dots":{"show":"yes"},"tooltip":{"enabled":1}}"#)
+                .expect("valid JSONC");
+        assert!(config.dots && config.tooltip);
+        assert_eq!(warnings.len(), 2);
     }
 
     #[test]
@@ -1032,6 +1096,8 @@ mod tests {
             icon_size: 28.0,
             pinned: pins(9),
             special: BTreeMap::new(),
+            dots: false,
+            tooltip: true,
             mode: Magnify::Full,
             anchor: Anchor::Center,
             timing: Timing {
@@ -1050,6 +1116,9 @@ mod tests {
         assert_eq!(dock.timing, config.timing);
         assert!(dock.style.glass);
         assert_eq!(dock.theme, Theme::Light);
+        assert!(!dock.dots);
+        assert!(dock.tooltip, "the rebuilt geometry mirrors the headroom");
+        assert!(close(dock.geometry.tooltip, layout::TOOLTIP_HEADROOM));
     }
 
     #[test]

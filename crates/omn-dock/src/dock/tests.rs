@@ -1800,3 +1800,27 @@ fn a_geometry_reload_keeps_the_backend_and_its_windows() {
     );
     assert_eq!(dock.windows.len(), 1);
 }
+
+#[test]
+fn set_config_applies_the_live_keys_without_touching_the_row() {
+    let apps = apps::fixtures::apps(3);
+    let mut dock = Dock::new(
+        Geometry::from_icon_size(24.0, EXPANSION).with_items(3),
+        Magnify::Full,
+    )
+    .with_apps(apps.clone());
+    let config = Config {
+        dots: false,
+        mode: Magnify::InPlace,
+        ..Config::default()
+    };
+    assert!(dock.set_config(&config));
+    assert!(!dock.dots);
+    assert_eq!(dock.mode, Magnify::InPlace);
+    assert_eq!(*dock.apps, *apps);
+    assert_eq!(dock.geometry.items, 3, "the row is untouched");
+    assert!(
+        !dock.set_config(&config),
+        "a second identical application commits nothing"
+    );
+}

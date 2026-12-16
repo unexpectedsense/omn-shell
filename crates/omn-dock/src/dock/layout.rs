@@ -47,6 +47,31 @@ pub(crate) const PILL_RADIUS_RATIO: f32 = 5.0 / 24.0;
 /// The placeholder square's radius, kept from step 2.
 pub(crate) const ITEM_RADIUS_RATIO: f32 = 0.28;
 
+// The label and the running dot are absolute points, not icon ratios: AGS fixes both, so they do
+// not grow with the icon size.
+//
+// The label's headroom is what makes the surface taller. The pill and the icons stay measured from
+// the bottom edge, so turning the label on only grows the surface upward and moves nothing else.
+//
+// The four measurements below are read by the view that draws the dots and the label; they land
+// here, beside the headroom, so the geometry and that drawing cannot disagree on a number. The
+// `allow`s leave with that view.
+/// The room the hover label reserves above the pill, when `tooltip.enabled` is on.
+pub(crate) const TOOLTIP_HEADROOM: f32 = 34.0;
+/// The air between the tallest drawn icon and the label's bottom edge.
+#[allow(dead_code)]
+pub(crate) const TOOLTIP_TIP_GAP: f32 = 4.0;
+/// The label's box height: one line of 11 pt text centred in it.
+#[allow(dead_code)]
+pub(crate) const TOOLTIP_H: f32 = 20.0;
+/// The running-app dot's diameter, inside the indicator strip under the icon.
+#[allow(dead_code)]
+pub(crate) const DOT_SIZE: f32 = 3.0;
+/// The running dot's centre above the surface's bottom edge: the indicator strip is 2 pt of gap,
+/// the 3 pt dot and 1 pt to the pill's edge, so the centre sits `1 + 1.5` from the bottom.
+#[allow(dead_code)]
+pub(crate) const DOT_CENTRE_FROM_BOTTOM: f32 = 2.5;
+
 /// The curve's peak in slots: the icon under the pointer reaches `MAX_SCALE` before expansion.
 pub(crate) const MAX_SCALE: f32 = 2.2;
 /// The macOS-like growth of every icon while the pointer is inside, with its own slower easing.
@@ -81,6 +106,8 @@ pub(crate) struct Geometry {
     pub(crate) pad_bottom: f32,
     pub(crate) radius: f32,
     pub(crate) bottom_gap: f32,
+    /// The room above the pill the hover label reserves; `0` when the label is off.
+    pub(crate) tooltip: f32,
     pub(crate) expansion: f32,
     pub(crate) max_scale: f32,
     pub(crate) rise_factor: f32,
@@ -101,6 +128,7 @@ impl Geometry {
             pad_bottom: size * INDICATOR_STRIP_RATIO,
             radius: size * PILL_RADIUS_RATIO,
             bottom_gap: BOTTOM_GAP,
+            tooltip: 0.0,
             expansion,
             max_scale: MAX_SCALE,
             rise_factor: RISE_FACTOR,
@@ -112,6 +140,13 @@ impl Geometry {
     /// The same geometry with `items` icons, for the live row and the tests.
     pub(crate) fn with_items(mut self, items: usize) -> Self {
         self.items = items;
+        self
+    }
+
+    /// The same geometry with the hover label's headroom, or without it. It only lengthens the
+    /// surface: the pill and the icons keep their absolute distance from the bottom edge.
+    pub(crate) fn with_tooltip(mut self, enabled: bool) -> Self {
+        self.tooltip = if enabled { TOOLTIP_HEADROOM } else { 0.0 };
         self
     }
 
@@ -130,9 +165,10 @@ impl Geometry {
         self.icon + self.pad_top + self.pad_bottom
     }
 
-    /// The transparent room above the pill a magnified, risen icon grows into.
+    /// The transparent room above the pill a magnified, risen icon grows into, plus the hover
+    /// label's allowance when the label is on.
     pub(crate) fn headroom(&self) -> f32 {
-        (self.peak() + self.rise_max() - (self.icon + self.pad_top)).max(0.0)
+        (self.peak() + self.rise_max() - (self.icon + self.pad_top) + self.tooltip).max(0.0)
     }
 
     /// The overlay's height: headroom, pill and bottom gap.
@@ -535,5 +571,35 @@ pub(crate) struct Pose {
 impl Default for Geometry {
     fn default() -> Self {
         Self::from_icon_size(ICON_DEFAULT, EXPANSION)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Floats compared as the geometry stores them.
+    fn close(a: f32, b: f32) -> bool {
+        (a - b).abs() < 1e-5
+    }
+
+    #[test]
+    fn the_tooltip_only_grows_the_surface_upward() {
+        let plain = Geometry::from_icon_size(24.0, EXPANSION).with_items(15);
+        let label = plain.with_tooltip(true);
+        assert!(
+            close(label.window_h() - plain.window_h(), 34.0),
+            "+34 headroom"
+        );
+        assert!(
+            close(label.pill_rect()[1] - plain.pill_rect()[1], 34.0),
+            "the pill rises"
+        );
+        assert!(
+            close(label.pill_rect()[3], plain.pill_rect()[3]),
+            "same pill height"
+        );
+        assert!(close(label.pill_rect()[0], plain.pill_rect()[0]), "same x");
+        assert!(close(label.surface_w(), plain.surface_w()), "no wider");
     }
 }
