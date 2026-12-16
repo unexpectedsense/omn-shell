@@ -256,7 +256,7 @@ used.
 
 Depends on: nothing (step 4 needs it).
 
-### [ ] Step 4 — Interaction
+### [x] Step 4 — Interaction
 
 Reproduce the AGS behaviour (`widget/dock.tsx:239-290`, `widget/popup-menu.tsx:114-240`):
 
@@ -288,6 +288,40 @@ Reproduce the AGS behaviour (`widget/dock.tsx:239-290`, `widget/popup-menu.tsx:1
 Done when: the four actions work live on niri and in headless scenes; a pin survives a restart; a
 pinned `LocalSend`-style entry (id ≠ app id) shows its dot and focuses its window; the only file
 write on a press path is the pin toggle.
+
+Checked 2026-12-16 (**observed on one install**): with empty pins, opening an alacritty window
+added it to the running row with a dot and closing it removed the entry; with a pin, a left click
+launched it and a second click focused it while exactly one instance ran; a pin added by hand
+reloaded live; the card listed one row per window, pressing a row focused that window and closed
+the card, and `Close` closed both alacritty windows while `Pin It`/`Unpin It` rewrote only the
+`pinnedApps` array, keeping the file's comment and its other keys, with the pin surviving a
+restart; a pin whose id differs from the window's app id
+(`omn-dock-check-class` → `FixtureClassCheck`) drew its dot and focused its window; Escape, an
+outside press and a second right click on the same icon each closed the card; the hover label read
+the `.desktop` `Name` "Alacritty" and `tooltip.enabled = false` removed it after the reload; four
+idle seconds printed no trace, and the dock held one `event-stream` child and no `niri msg action`
+child; `pkill -x omn-dock` left no `omn-dock` layer. The empty-dock hide branch was proven with a
+scratch `OMN_WM=none` dock (no pins → no pill, one pin → pill): the owner's two windows keep the
+real dock shown, and they may not be closed.
+
+The same check found and closed two defects. First, the card's focus mark was dropped by its own
+key grab: the snapshot marked the focused window, the card's on-demand grab made niri report no
+window focused, and the hub's next push replaced the snapshot with an all-unfocused list before the
+draw (**observed**: the snapshot had `focused: true`, the next push `false`; the row drew plain).
+`Menu::on_windows` now re-applies the mark by window id when an incoming list has no focused
+window, and still moves it when one does; rechecked live with the window focused, the row drew in
+the accent bold style, and the next open after Escape marked it again — niri restored the focused
+window on Escape. Second, a dock that was never shown kept its prewarmed surface mapped and
+reserved its strip: empty pins with `OMN_WM=none` listed two `omn-dock` layers and shrank a tiled
+window from 679 to 642, and the running dock did the same because the startup hide was undone by a
+re-prewarm before the surface's first configure (**observed**; Rune's re-prewarm **read in
+source**). The last-shown state is now tri-state and only a dock whose start-up config has pins is
+prewarmed; rechecked live: empty pins → no `omn-dock` layer and 679, one pin → two layers and 642,
+pins removed → no layer and 679.
+
+**To confirm**: the exact hover-label delay, the surface height change when `tooltip.enabled` goes
+off (**read in source**: `TOOLTIP_HEADROOM` 34 pt; not measured live), and the card's row heights
+and truncation (step 7).
 
 Depends on: steps 1, 2 and 3.
 
