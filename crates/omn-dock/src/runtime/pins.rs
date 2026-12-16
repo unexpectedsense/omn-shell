@@ -3,14 +3,20 @@
 //! [`Pins`] hands over one [`Pin`]; this board owns the file work behind it. A toggle reads the
 //! settings, drops every entry whose id is the target (case and a `.desktop` suffix ignored),
 //! appends the new pin when none was dropped, and rewrites only the `pinnedApps` array — or the
-//! whole documented file when it has no such key. The write is atomic: a sibling temporary with
-//! the original's permissions is renamed over the file, so the watcher and the user only ever see
-//! the old text or the new one. The watcher is woken once afterwards, so a running dock reloads.
+//! whole documented file when it has no such key. One writer runs at a time, so a board shared
+//! across the displays' menus never interleaves two read-modify-writes.
+//!
+//! The write is atomic: a sibling temporary, created with the original's permissions, is renamed
+//! over the real file, so the watcher and the user only ever see the old text or the new one. A
+//! symlinked settings file is written through its target, never replaced by a regular file; the
+//! guarantee is the visible file, not crash durability, since nothing here fsyncs. The watcher is
+//! woken once afterwards, so a running dock reloads.
 //!
 //! Nothing here runs on the frame or press path: Task 11 calls [`Pins::toggle`] off the UI thread.
 
 use std::fs;
 use std::io;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::mpsc::Sender;
@@ -20,13 +26,18 @@ use crate::apps::{self, Pin};
 use crate::dock::config::Config;
 use crate::dock::layout;
 
-/// The file behind the menu's pin toggle: the settings path, when there is one, and the channel
-/// that wakes the config watcher after a successful write.
+/// The file behind the menu's pin toggle: the settings path, when there is one, the lock that
+/// serialises this board's writers, and the channel that wakes the config watcher after a
+/// successful write.
 #[allow(dead_code)] // Task 11's menu is the first caller.
 pub(crate) struct PinBoard {
     /// The settings file to edit. `None` when the environment names no path, so a toggle reports
     /// `NotFound` instead of inventing one.
     path: Option<PathBuf>,
+    /// One read-modify-write at a time: [`Pins`] is `Send + Sync` and Task 11 shares one board
+    /// across every display, so two toggles must not share the temporary file. Held across the
+    /// file work, never across the wake send.
+    write: Mutex<()>,
     /// Wakes the watcher; the `Mutex` is here only so the board is `Sync`. It is held for the send
     /// alone, never across the file work.
     wake: Mutex<Sender<()>>,
@@ -38,6 +49,7 @@ impl PinBoard {
     pub(crate) fn new(path: Option<PathBuf>, wake: Sender<()>) -> Self {
         Self {
             path,
+            write: Mutex::new(()),
             wake: Mutex::new(wake),
         }
     }
@@ -56,6 +68,23 @@ impl Pins for PinBoard {
                 "no `dock.jsonc` to write",
             ));
         };
+        let pinned = self.edit(path, pin)?;
+        // The edit's lock is released first: a waiting toggle must not delay the watcher's wake.
+        self.wake();
+        Ok(pinned)
+    }
+}
+
+impl PinBoard {
+    /// The locked read-modify-write behind [`Pins::toggle`]: one writer at a time, so a board
+    /// shared across the displays' menus cannot lose or interleave an edit on the shared
+    /// temporary file.
+    fn edit(&self, path: &Path, pin: &Pin) -> io::Result<bool> {
+        let _writing = self
+            .write
+            .lock()
+            .map_err(|_| io::Error::other("the pin board's write lock is poisoned"))?;
+
         let text = fs::read_to_string(path)
             .map_err(|err| io::Error::new(err.kind(), format!("{}: {err}", path.display())))?;
         // Warnings are the watcher's to print on its own read; the edit only needs the values.
@@ -91,12 +120,9 @@ impl Pins for PinBoard {
         // the keys the parse read.
         let edited = replace_pins(&text, &config.pinned).unwrap_or_else(|| config.render());
         write_atomically(path, &edited)?;
-        self.wake();
         Ok(!removed)
     }
-}
 
-impl PinBoard {
     /// Wake the watcher once the edit is on disk. The lock is taken for the send alone, never
     /// across the file work; a poisoned lock is left alone rather than panicking a press.
     fn wake(&self) {
@@ -112,9 +138,17 @@ impl PinBoard {
 /// whole old file or the whole new one, never a half-written one. The temporary is `.<name>.tmp`
 /// in the same directory, so the rename never crosses a filesystem, and it is removed again when
 /// any step fails.
+///
+/// The guarantee is atomicity of the *visible* file, not crash durability: nothing here fsyncs, so
+/// a power loss may still lose the edit, with the original left in place.
 fn write_atomically(path: &Path, text: &str) -> io::Result<()> {
-    let temp = temp_path(path)?;
-    let result = write_temp(path, &temp, text);
+    // A symlinked settings file is written through its target: the temporary must be the real
+    // file's sibling and the rename must replace the real file, never the link. A file that does
+    // not exist is an error from the read above, so there is nothing to canonicalise here.
+    let real = fs::canonicalize(path)
+        .map_err(|err| io::Error::new(err.kind(), format!("{}: {err}", path.display())))?;
+    let temp = temp_path(&real)?;
+    let result = write_temp(&real, &temp, text);
     if result.is_err() {
         // The failure may be the write itself; either way nothing may be left behind.
         fs::remove_file(&temp).ok();
@@ -137,18 +171,49 @@ fn temp_path(path: &Path) -> io::Result<PathBuf> {
 }
 
 /// [`write_atomically`]'s steps, split out so the caller can remove whatever they may have
-/// created. The original's permissions are copied when it exists, so the rewrite keeps the file's
-/// mode; an original the read above saw and that has since vanished has no mode to keep.
+/// created. The original's permissions go on the temporary as it is created, so its body is never
+/// readable with a wider mode than the file it replaces; an original the read above saw and that
+/// has since vanished has no mode to keep.
 fn write_temp(path: &Path, temp: &Path, text: &str) -> io::Result<()> {
     let named = |err: io::Error| io::Error::new(err.kind(), format!("{}: {err}", path.display()));
-    fs::write(temp, text).map_err(named)?;
-    match fs::metadata(path) {
-        Ok(meta) => fs::set_permissions(temp, meta.permissions()).map_err(named)?,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+    let permissions = match fs::metadata(path) {
+        Ok(meta) => Some(meta.permissions()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => None,
         Err(err) => return Err(named(err)),
-    }
+    };
+    let mut file = open_temp(temp, permissions.as_ref()).map_err(named)?;
+    file.write_all(text.as_bytes()).map_err(named)?;
+    drop(file);
     fs::rename(temp, path).map_err(named)
 }
+
+/// The temporary, opened with the original's permissions: the mode is requested at creation and
+/// set on the handle again before the first byte, so a stale temporary from an earlier crash is
+/// narrowed too.
+fn open_temp(temp: &Path, permissions: Option<&fs::Permissions>) -> io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    if let Some(permissions) = permissions {
+        create_mode(&mut options, permissions);
+    }
+    let file = options.open(temp)?;
+    if let Some(permissions) = permissions {
+        file.set_permissions(permissions.clone())?;
+    }
+    Ok(file)
+}
+
+/// Ask the create to use `permissions`' mode. The umask can still narrow it, which is why
+/// [`open_temp`] sets the exact mode on the handle before writing the body.
+#[cfg(unix)]
+fn create_mode(options: &mut fs::OpenOptions, permissions: &fs::Permissions) {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    options.mode(permissions.mode() & 0o7777);
+}
+
+/// Outside unix the handle's permissions are still set before the body; there is no create mode.
+#[cfg(not(unix))]
+fn create_mode(_options: &mut fs::OpenOptions, _permissions: &fs::Permissions) {}
 
 #[cfg(test)]
 mod tests {
@@ -225,13 +290,14 @@ mod tests {
     fn a_broken_file_is_an_error_and_is_untouched() {
         let before = "{ \"pinnedApps\": ";
         let (dir, path) = file("broken", before);
-        let (tx, _rx) = std::sync::mpsc::channel();
+        let (tx, rx) = std::sync::mpsc::channel();
         assert!(
             PinBoard::new(Some(path.clone()), tx)
                 .toggle(&pin("x", None))
                 .is_err()
         );
         assert_eq!(fs::read_to_string(&path).unwrap(), before);
+        assert!(rx.try_recv().is_err(), "a parse failure wakes no watcher");
         drop(fs::remove_dir_all(dir));
     }
 
@@ -269,6 +335,38 @@ mod tests {
         assert!(board.toggle(&pin("new", None)).is_err());
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).expect("the restored mode");
         assert_eq!(fs::read_to_string(&path).unwrap(), "{\"pinnedApps\":[]}");
+        drop(fs::remove_dir_all(dir));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_file_is_written_through_not_replaced() {
+        use std::os::unix::fs::symlink;
+        let dir = scratch("symlink");
+        let managed = dir.join("managed.jsonc");
+        fs::write(&managed, "{\"pinnedApps\":[]}").expect("the managed fixture file");
+        let path = dir.join("dock.jsonc");
+        symlink(&managed, &path).expect("a symlinked settings file");
+
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let board = PinBoard::new(Some(path.clone()), tx);
+        assert!(board.toggle(&pin("new", None)).unwrap());
+
+        let link = fs::symlink_metadata(&path).expect("the link itself");
+        assert!(link.file_type().is_symlink(), "the link survives the edit");
+        let config = Config::from_jsonc(&fs::read_to_string(&managed).unwrap())
+            .unwrap()
+            .0;
+        assert_eq!(config.pinned.len(), 1, "the edit went through the link");
+        assert_eq!(config.pinned[0].id, "new");
+        assert!(
+            !dir.join(".managed.jsonc.tmp").exists(),
+            "the real file's temporary is gone"
+        );
+        assert!(
+            !dir.join(".dock.jsonc.tmp").exists(),
+            "no link-side temporary is left"
+        );
         drop(fs::remove_dir_all(dir));
     }
 
