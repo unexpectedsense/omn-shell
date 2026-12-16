@@ -5,6 +5,7 @@ use rune::{Cx, El, Family, PointerEvent, PointerPress, SurfaceFit, TextStyle, Tx
 use crate::apps::Entry;
 
 use super::Dock;
+use super::layout::{DOT_CENTRE_FROM_BOTTOM, DOT_SIZE, TOOLTIP, TOOLTIP_H, TOOLTIP_TIP_GAP};
 use super::theme;
 use super::{Anchor, anim_band, anim_expansion, anim_in};
 
@@ -145,6 +146,33 @@ pub(crate) fn view(s: &Dock, _cx: &mut Cx<Dock>) -> El {
         root = root.child(slot.child(expander.child(square)));
     }
 
+    // The running dot: one per entry that has a window, hanging in the indicator strip under the
+    // pill's edge. It sits on the settled slot's centre, refreshed by every pose, so it follows
+    // the spread; the dot never rises with the icon above it. It is a child of the root, not of
+    // the slot, because the slot's rect is already in surface points and nesting it there would
+    // apply the offset twice.
+    for (i, slot) in s.slots.iter().enumerate() {
+        if !s.dots || s.window_count(i) == 0 {
+            continue;
+        }
+        root = root.child(
+            el().key(format!("dock-dot-{i}"))
+                .absolute(
+                    slot[0] - DOT_SIZE / 2.0,
+                    g.window_h() - DOT_CENTRE_FROM_BOTTOM - DOT_SIZE / 2.0,
+                )
+                .w(DOT_SIZE)
+                .h(DOT_SIZE)
+                .radius(DOT_SIZE / 2.0)
+                .fill(theme::dot(s.theme)),
+        );
+    }
+
+    // The hover label rides above the peak, so a drawn icon can never overlap it.
+    if let Some(label) = hover_label(s) {
+        root = root.child(label);
+    }
+
     // The input band sits above the glass and the row but paints nothing. It is the union of the
     // pill, every drawn icon and its rise, so the pointer can stay on a magnified icon above the
     // pill without leaving the dock and collapsing the curve (the anti-flicker reset). It opens
@@ -180,6 +208,46 @@ pub(crate) fn view(s: &Dock, _cx: &mut Cx<Dock>) -> El {
         };
     }
     root.child(band)
+}
+
+/// The hover label's row: the name of the entry under the pointer, one line above the peak.
+///
+/// The box hugs its text and truncates at 60 % of the surface, because this Rune rev exposes no
+/// text measurement: the row reserves that room, the panel takes what it needs up to it, and the
+/// row centres the panel on the slot, clamped so the ends never leave the surface. It draws only
+/// when the label is on and the pointer is over a slot; a stale slot has no entry and no label.
+fn hover_label(s: &Dock) -> Option<El> {
+    if !s.tooltip {
+        return None;
+    }
+    let g = s.geometry;
+    let i = s.slot_at(s.pointer?)?;
+    let name = &s.apps.get(i)?.name;
+    let max_w = (g.surface_w() * 0.6).min(g.surface_w());
+    let x = (s.slots.get(i)?[0] - max_w / 2.0).clamp(0.0, g.surface_w() - max_w);
+    let y = g.window_h() - (g.pad_bottom + g.peak() + g.rise_max() + TOOLTIP_TIP_GAP + TOOLTIP_H);
+    Some(
+        el().absolute(x, y)
+            .w(max_w)
+            .h(TOOLTIP_H)
+            .justify_center()
+            .child(
+                el().key("dock-tooltip")
+                    .max_w(max_w)
+                    .h(TOOLTIP_H)
+                    .radius(6.0)
+                    .fill(theme::pill(false, s.theme))
+                    .items_center()
+                    .justify_center()
+                    .px(6.0)
+                    .child(
+                        text(name.clone())
+                            .truncate()
+                            .font(TOOLTIP)
+                            .color(theme::text(s.theme)),
+                    ),
+            ),
+    )
 }
 
 /// The one letter a fallback glyph shows: the app's initial, or `?` for a nameless entry.

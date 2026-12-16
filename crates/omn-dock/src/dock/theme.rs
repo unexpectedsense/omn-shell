@@ -66,8 +66,6 @@ pub(crate) fn text(theme: Theme) -> Color {
 
 /// The running-app dot: [`text`] at 60 %, so it marks the entry under the icon without competing
 /// with the icon or the label.
-// The dot draws in Task 12; it lives here so both colours come from one place.
-#[allow(dead_code)]
 pub(crate) fn dot(theme: Theme) -> Color {
     match theme {
         Theme::Dark => oklcha(0.94, 0.004, 265.0, 0.60),

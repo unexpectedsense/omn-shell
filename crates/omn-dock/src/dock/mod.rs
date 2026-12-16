@@ -188,16 +188,15 @@ pub(crate) struct Dock {
     /// One dot under each entry that has a window.
     pub(crate) dots: bool,
     /// The hover label is on: the geometry reserves its headroom and the view draws the name.
-    // Filled from the geometry by `Dock::new`, not by `set_config`; the view reads it once it
-    // draws the label.
-    #[allow(dead_code)]
+    // Filled from the geometry by `Dock::new` and `rebuild`, not by `set_config`, so the headroom
+    // and the drawing cannot disagree.
     pub(crate) tooltip: bool,
     /// The apps in the row, left to right; an empty list draws no icons.
     pub(crate) apps: Arc<Vec<apps::Entry>>,
     /// The compositor backend, when the session has one. `None` in scenes and with no WM.
     pub(crate) wm: Option<Arc<dyn wm::Wm>>,
-    /// The running windows the backend last reported. Step 3 stores them; the row does not draw
-    /// them yet.
+    /// The running windows the backend last reported. The running dots and the menu read them
+    /// through [`Self::join`].
     pub(crate) windows: Vec<wm::Window>,
     /// Each entry's matching window indices, rebuilt with the row so a press never joins. The
     /// entry's slot keys the outer list; the indices point into `windows`.
@@ -440,8 +439,6 @@ impl Dock {
     }
 
     /// How many windows join `entry`: the running dot's test.
-    // The view draws the dot from this in Task 12; the tests read it now.
-    #[allow(dead_code)]
     pub(crate) fn window_count(&self, entry: usize) -> usize {
         self.join.get(entry).map_or(0, Vec::len)
     }

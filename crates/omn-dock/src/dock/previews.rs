@@ -17,7 +17,7 @@
 //!
 //! ```sh
 //! cargo run -p omn-dock -- --scene dock-dark --snap /tmp/dock-dark.png \
-//!   --size 569.968x72.23232 --scale 2 --theme dark --at 1.0
+//!   --size 569.968x106.23232 --scale 2 --theme dark --at 1.0
 //! ```
 
 use super::layout::Geometry;
@@ -32,11 +32,14 @@ const SCENE_SCALE: f32 = 2.0;
 
 /// Pin one scene: icon size, item count, mode, opaque backdrop (so the headroom reads in a PNG)
 /// and the pointer over icon `focus` (or at rest). The eight fixture apps are decoded before the
-/// capture, so the PNG shows their real drawings, not the fallback glyphs.
+/// capture, so the PNG shows their real drawings, not the fallback glyphs. Every scene carries the
+/// hover label's headroom, so the capture and the live surface are the same height.
 fn scene(s: &mut Dock, icon: f32, items: usize, mode: Magnify, focus: Option<usize>) {
     // A new Dock, not a mutated one: the per-icon `Live`s are sized from the item count.
     *s = Dock::new(
-        Geometry::from_icon_size(icon, Anchor::Center.ambient()).with_items(items),
+        Geometry::from_icon_size(icon, Anchor::Center.ambient())
+            .with_items(items)
+            .with_tooltip(true),
         mode,
     )
     .with_scale(SCENE_SCALE)
@@ -94,7 +97,9 @@ fn dock_30_rest(s: &mut Dock) {
 /// with no ambient expansion. The scene snaps the pointer to `focus`'s rest centre.
 fn pointer_scene(s: &mut Dock, focus: usize) {
     *s = Dock::new(
-        Geometry::from_icon_size(24.0, Anchor::Pointer.ambient()).with_items(15),
+        Geometry::from_icon_size(24.0, Anchor::Pointer.ambient())
+            .with_items(15)
+            .with_tooltip(true),
         Magnify::Full,
     )
     .with_anchor(Anchor::Pointer)
@@ -156,7 +161,9 @@ fn dock_blur(s: &mut Dock) {
 /// with a 1 ms clock — the same animation and hover-delay machinery the shipped dock runs — and
 /// the presented rects are frozen into a [`Capture`], so the snapshot is that frame, not a guess.
 fn exit_scene(s: &mut Dock, ms: u32) {
-    let g = Geometry::from_icon_size(24.0, Anchor::Center.ambient()).with_items(15);
+    let g = Geometry::from_icon_size(24.0, Anchor::Center.ambient())
+        .with_items(15)
+        .with_tooltip(true);
     let mut live = Dock::new(g, Magnify::Full)
         .with_timing(Timing::DEFAULT)
         .with_scale(SCENE_SCALE)

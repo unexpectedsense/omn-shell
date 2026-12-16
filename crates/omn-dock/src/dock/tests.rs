@@ -926,6 +926,31 @@ fn every_scene_resizes_the_row() {
 }
 
 #[test]
+fn every_scene_reserves_the_tooltip_headroom() {
+    for (name, scene) in previews::SCENES {
+        let mut dock = Dock::default();
+        scene(&mut dock);
+        assert!(
+            close(dock.geometry.tooltip, TOOLTIP_HEADROOM),
+            "{name}: the 34 pt allowance"
+        );
+        assert!(dock.tooltip, "{name}: the label is on with the headroom");
+    }
+    let mut dock = Dock::default();
+    let scene = previews::SCENES
+        .iter()
+        .find(|(n, _)| *n == "dock-pointer-8")
+        .map(|(_, scene)| *scene)
+        .expect("the pointer scene");
+    scene(&mut dock);
+    assert!(
+        close(dock.geometry.window_h(), 99.136),
+        "the pointer scene is 34 taller"
+    );
+    assert!(close(dock.geometry.surface_w(), 530.8), "and no wider");
+}
+
+#[test]
 fn the_snapshot_scene_pins_the_pointer() {
     let mut dock = Dock::default();
     assert!(!dock.backdrop, "the live dock stays transparent");
@@ -1820,6 +1845,49 @@ fn the_slot_holds_still_while_the_icon_decodes() {
         .expect("item 0 renders after the decode")
         .0;
     assert_eq!(before, after, "the icon draws inside its unchanged slot");
+}
+
+#[test]
+fn a_window_draws_one_dot_under_its_entry_and_none_under_the_others() {
+    let g = Geometry::from_icon_size(24.0, EXPANSION).with_items(3);
+    let mut dock = Dock::new(g, Magnify::Full).with_apps(apps::fixtures::apps(3));
+    dock.set_windows(vec![a_window("1", "fixture-a")]);
+    let mut rt = runtime(dock);
+    rt.frame(0.0);
+    assert!(rt.presented("dock-dot-0").is_some());
+    assert!(rt.presented("dock-dot-1").is_none());
+
+    let mut no_dots = Dock::new(g, Magnify::Full).with_apps(apps::fixtures::apps(3));
+    no_dots.set_windows(vec![a_window("1", "fixture-a")]);
+    no_dots.dots = false;
+    let mut rt = runtime(no_dots);
+    rt.frame(0.0);
+    assert!(rt.presented("dock-dot-0").is_none());
+}
+
+#[test]
+fn the_hovered_icon_shows_its_name_above_the_peak_and_tooltip_off_hides_it() {
+    let g = Geometry::from_icon_size(24.0, EXPANSION)
+        .with_items(3)
+        .with_tooltip(true);
+    let mut dock = Dock::new(g, Magnify::Full).with_apps(apps::fixtures::apps(3));
+    dock.settle(Some(g.item_center(1)));
+    let mut rt = runtime(dock);
+    rt.frame(0.0);
+    let (label, _) = rt.presented("dock-tooltip").expect("the label");
+    let icon = rt.presented("dock-item-1").unwrap().0;
+    assert!(
+        label[1] + label[3] <= icon[1] + 0.01,
+        "the label clears the icon"
+    );
+    assert!(inside(label, g.surface_w(), g.window_h()));
+
+    let plain = Geometry::from_icon_size(24.0, EXPANSION).with_items(3);
+    let mut off = Dock::new(plain, Magnify::Full).with_apps(apps::fixtures::apps(3));
+    off.settle(Some(off.item_center(1)));
+    let mut rt = runtime(off);
+    rt.frame(0.0);
+    assert!(rt.presented("dock-tooltip").is_none());
 }
 
 fn a_window(id: &str, app_id: &str) -> crate::wm::Window {

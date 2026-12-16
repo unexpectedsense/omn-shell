@@ -17,6 +17,8 @@
 
 use std::f32::consts::PI;
 
+use rune::{Family, TextStyle};
+
 use super::{Anchor, Magnify};
 
 /// The icon size, in logical points, the dock uses with no environment override.
@@ -54,23 +56,22 @@ pub(crate) const ITEM_RADIUS_RATIO: f32 = 0.28;
 // the bottom edge, so turning the label on only grows the surface upward and moves nothing else.
 //
 // The four measurements below are read by the view that draws the dots and the label; they land
-// here, beside the headroom, so the geometry and that drawing cannot disagree on a number. The
-// `allow`s leave with that view.
+// here, beside the headroom, so the geometry and that drawing cannot disagree on a number.
 /// The room the hover label reserves above the pill, when `tooltip.enabled` is on.
 pub(crate) const TOOLTIP_HEADROOM: f32 = 34.0;
 /// The air between the tallest drawn icon and the label's bottom edge.
-#[allow(dead_code)]
 pub(crate) const TOOLTIP_TIP_GAP: f32 = 4.0;
 /// The label's box height: one line of 11 pt text centred in it.
-#[allow(dead_code)]
 pub(crate) const TOOLTIP_H: f32 = 20.0;
 /// The running-app dot's diameter, inside the indicator strip under the icon.
-#[allow(dead_code)]
 pub(crate) const DOT_SIZE: f32 = 3.0;
 /// The running dot's centre above the surface's bottom edge: the indicator strip is 2 pt of gap,
 /// the 3 pt dot and 1 pt to the pill's edge, so the centre sits `1 + 1.5` from the bottom.
-#[allow(dead_code)]
 pub(crate) const DOT_CENTRE_FROM_BOTTOM: f32 = 2.5;
+
+/// The hover label's text: 11 pt at the menu rows' body weight, so the name reads as the dock's
+/// own label rather than a second style.
+pub(crate) const TOOLTIP: TextStyle = TextStyle::new(11.0, 500.0).family(Family::Named("Inter"));
 
 /// The curve's peak in slots: the icon under the pointer reaches `MAX_SCALE` before expansion.
 pub(crate) const MAX_SCALE: f32 = 2.2;
