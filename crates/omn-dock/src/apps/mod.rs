@@ -8,6 +8,7 @@ pub(crate) mod fixtures;
 pub(crate) mod icons;
 pub(crate) mod launch;
 pub(crate) mod migrate;
+pub(crate) mod pins;
 pub(crate) mod running;
 
 /// One entry of `pinnedApps`.
