@@ -254,7 +254,9 @@ mod tests {
     fn plain_arguments_and_double_quotes_tokenise() {
         assert_eq!(argv("fixture --new", "Fixture", None).unwrap(), ["fixture", "--new"]);
         assert_eq!(argv("fixture \"a b\"", "Fixture", None).unwrap(), ["fixture", "a b"]);
-        assert_eq!(argv("fixture ''", "Fixture", None).unwrap(), ["fixture"]);
+        assert_eq!(argv("fixture \"\"", "Fixture", None).unwrap(), ["fixture"]);
+        // A single quote is not one of the spec's quotes, so an apostrophe stays literal.
+        assert_eq!(argv("fixture it's", "Fixture", None).unwrap(), ["fixture", "it's"]);
     }
 
     #[test]
@@ -316,7 +318,8 @@ Three passes, in this order, each a small function:
    rejected and its launch reaches the `sh -c` fallback.
 2. `tokenise`: split on unquoted spaces, `"` toggles quoting, inside quotes `\"`, `` \` ``, `\$`,
    `\\` are the quoted escapes and any other backslash is kept literal; an unclosed quote is an
-   error. Empty tokens from `''` are dropped. This is why the quoted `\$` case keeps its dollar.
+   error. A single quote is not a quote here, so an apostrophe stays literal. Empty tokens
+   from `""` are dropped. This is why the quoted `\$` case keeps its dollar.
 3. `fields`: for each token, walk it once left to right: `%%` → `%`; `%f/%F/%u/%U` → empty;
    `%i` → `--icon` and the `Icon` value as a separate argument (or nothing); `%c` → `name`; `%k` →
    the path; `%d/%D/%n/%N/%v/%m` → empty; any other `%x`, and a trailing `%`, → error. Appended

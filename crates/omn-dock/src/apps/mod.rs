@@ -6,6 +6,7 @@ use std::path::PathBuf;
 pub(crate) mod desktop;
 pub(crate) mod fixtures;
 pub(crate) mod icons;
+pub(crate) mod launch;
 pub(crate) mod migrate;
 
 /// One entry of `pinnedApps`.
