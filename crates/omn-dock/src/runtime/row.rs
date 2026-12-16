@@ -420,6 +420,28 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_hub_shows_and_hides_again_as_windows_come_and_go() {
+        let hub = hub_with(&Config::default());
+        assert_eq!(
+            lock(&hub.inner).shown,
+            Some(false),
+            "no pin and no window, so hidden"
+        );
+        assert!(hub.set_windows(vec![window("1", "fixture-elsewhere")]));
+        assert_eq!(
+            lock(&hub.inner).shown,
+            Some(true),
+            "the first window shows it"
+        );
+        assert!(hub.set_windows(Vec::new()));
+        assert_eq!(
+            lock(&hub.inner).shown,
+            Some(false),
+            "the last window hides it again"
+        );
+    }
+
+    #[test]
     fn a_pin_list_publishes_its_entries_and_a_repeat_publishes_nothing() {
         let config = Config {
             pinned: pins(2),

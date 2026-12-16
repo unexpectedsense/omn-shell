@@ -155,6 +155,11 @@ impl Menu {
         if self.windows.iter().any(|window| window.focused) {
             return;
         }
+        // A focused window outside this entry is another app's focus, not the card's grab: the
+        // snapshot's mark is stale then and must not come back.
+        if windows.iter().any(|window| window.focused) {
+            return;
+        }
         if let Some(id) = marked
             && let Some(window) = self.windows.iter_mut().find(|window| window.id == id)
         {
@@ -667,6 +672,19 @@ mod tests {
         assert!(
             menu.lines()[1].focused,
             "a user focus change still moves the mark"
+        );
+    }
+
+    #[test]
+    fn another_apps_focus_clears_the_mark_and_keeps_the_card() {
+        let (mut menu, _) = open_menu_with(vec![window("1", true)]);
+        let mut elsewhere = window("9", true);
+        elsewhere.app_id = "fixture-b".to_owned();
+        menu.on_windows(&[window("1", false), elsewhere]);
+        assert!(menu.is_open(), "the count for this entry did not change");
+        assert!(
+            !menu.lines()[0].focused,
+            "a focused window outside the entry clears the snapshot's mark"
         );
     }
 
