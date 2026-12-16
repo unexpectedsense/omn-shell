@@ -328,8 +328,6 @@ impl Dock {
     /// This display's menu overlay, created by the runtime beside the dock's own. Until an
     /// overlay exists the press computes the card and stops; only the state's own tests drive it
     /// without one.
-    // Task 11 creates the menu overlay and installs its handle.
-    #[allow(dead_code)]
     pub(crate) fn with_menu(mut self, menu: OverlayHandle<menu::Menu>) -> Self {
         self.menu = Some(menu);
         self
@@ -338,8 +336,6 @@ impl Dock {
     /// The display's logical size in points. The dock overlay is centred on the edge, so a point
     /// in the surface's own coordinates is not yet a point on the display; the menu's placement
     /// needs the display's size to say where it may sit.
-    // Task 11 reads both from the output.
-    #[allow(dead_code)]
     pub(crate) fn with_display(mut self, display: (f32, f32)) -> Self {
         self.display_w = display.0;
         self.display_h = display.1;
@@ -354,8 +350,6 @@ impl Dock {
 
     /// Where a press's launch goes. The runtime installs the thread-backed launcher; the tests
     /// install the recording fake, and a dock without one only records [`Self::last_action`].
-    // Task 11 installs the production `Spawn`; until then only the tests call this.
-    #[allow(dead_code)]
     pub(crate) fn with_launcher(mut self, launcher: Arc<dyn launch::Launcher>) -> Self {
         self.launcher = Some(launcher);
         self
@@ -389,6 +383,8 @@ impl Dock {
     }
 
     /// Replace the running windows through [`Self::set_state`], so the join can never go stale.
+    /// The tests drive it; the hub writes the row and the windows in one `set_state`.
+    #[allow(dead_code)]
     pub(crate) fn set_windows(&mut self, windows: Vec<wm::Window>) -> bool {
         let apps = self.apps.clone();
         let geometry = self.geometry;
@@ -455,14 +451,6 @@ impl Dock {
     pub(crate) fn setup(&mut self, waker: rune::Waker) {
         self.waker = Some(waker);
         self.load_icons();
-    }
-
-    /// Replace the row's apps through [`Self::set_state`], so the join and the icons follow one
-    /// push. Returns whether the list changed; the caller repaints either way.
-    pub(crate) fn set_apps(&mut self, apps: Arc<Vec<apps::Entry>>) -> bool {
-        let windows = self.windows.clone();
-        let geometry = self.geometry;
-        self.set_state(apps, windows, geometry)
     }
 
     /// Request the icons at the current size and scale. Without a waker (the scenes and the

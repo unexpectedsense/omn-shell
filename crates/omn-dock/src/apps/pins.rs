@@ -4,7 +4,7 @@
 //! comments, its key order and every other key must survive, so only the array's own `[`..`]` span
 //! is replaced. [`replace_pins`] is a pure byte scanner over the text — no file, no clock, no
 //! environment — and [`Pins`] is the seam the menu toggles through; the file board behind it lives
-//! in `runtime/pins.rs` and lands with Task 8.
+//! in `runtime/pins.rs`.
 
 use std::io;
 
@@ -19,7 +19,6 @@ const KEY: &str = "\"pinnedApps\"";
 ///
 /// The menu owns no file and reads none; the board behind this trait does the write, so a press
 /// only ever hands over one [`Pin`].
-#[allow(dead_code)] // Task 9's menu is the first caller.
 pub(crate) trait Pins: Send + Sync {
     /// Toggle `pin`, returning whether the app is pinned afterwards.
     fn toggle(&self, pin: &Pin) -> io::Result<bool>;
@@ -31,7 +30,6 @@ pub(crate) trait Pins: Send + Sync {
 /// The text before the array's `[` and after its `]` stays byte for byte, so every comment, the
 /// key order and the comma after the array survive. A key spelled inside a string or a comment is
 /// not the key, a bracket inside one does not move the depth, and comments do not nest.
-#[allow(dead_code)] // Task 8's file board is the first caller.
 pub(crate) fn replace_pins(text: &str, pins: &[Pin]) -> Option<String> {
     let bytes = text.as_bytes();
     let key = key_at(bytes)?;

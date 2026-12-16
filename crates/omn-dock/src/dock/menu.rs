@@ -1,7 +1,7 @@
 //! The window menu: one row per window of the app under the pointer, its pin action and `Close`.
 //!
 //! The menu is its own overlay per display, so the dock surface never resizes and the outside
-//! catcher belongs to Rune. Task 11 owns that spec, the hub that feeds it and the runtime wiring;
+//! catcher belongs to Rune. The runtime owns that spec, the hub that feeds it and the wiring;
 //! this file owns the state, the pure placement maths, the catcher's hole and the view.
 //!
 //! The card is a snapshot, like AGS's: a focus change updates a mark in place, and every other
@@ -12,11 +12,6 @@
 //!
 //! The state owns the card, not the display: the runtime owns the overlay surface, so the
 //! placement and the display's size arrive with the press that opens it.
-
-// Task 11 builds the menu's overlay and the hub that feeds it, and the runtime installs the
-// handle; until then the plain build reaches only `open`, `height`, `placement` and `hole`, and
-// the rest of the state's API would read as unused. The tests drive all of it.
-#![cfg_attr(not(test), allow(dead_code))]
 
 use std::sync::Arc;
 
@@ -107,13 +102,12 @@ impl Menu {
 
     /// Installs the overlay handle once the runtime has created the surface, as the bar's panels
     /// do. Without one (the tests) the state still opens and closes.
-    // Task 11 creates the overlay and calls this; no test can mint a handle.
-    #[allow(dead_code)]
     pub(crate) fn set_handle(&mut self, handle: OverlayHandle<Menu>) {
         self.handle = Some(handle);
     }
 
     /// Whether the card is showing.
+    #[allow(dead_code)] // the state's tests read it; the view draws the open card itself
     pub(crate) fn is_open(&self) -> bool {
         self.open
     }

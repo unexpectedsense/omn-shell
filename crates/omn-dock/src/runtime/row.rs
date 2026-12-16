@@ -10,9 +10,6 @@
 //! It may resolve `.desktop` entries through [`Catalog`], and every overlay call it makes only
 //! queues work for the event loop.
 
-// Task 11 creates the surfaces and starts the watcher; until then the tests are the only callers.
-#![cfg_attr(not(test), allow(dead_code))]
-
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use rune::{ExclusiveZone, OverlayHandle, WindowBackdrop};

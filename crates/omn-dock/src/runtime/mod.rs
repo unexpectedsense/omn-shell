@@ -1,9 +1,12 @@
-//! The dock's runtime: one bottom overlay per display and the watcher that follows `dock.jsonc`.
+//! The dock's runtime: one bottom overlay and one menu overlay per display, the row hub that
+//! feeds them and the watcher that follows `dock.jsonc`.
 
+mod menu;
 mod pins;
 mod row;
 
 use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::Duration;
 
 use rune::{
@@ -14,15 +17,12 @@ use rune::{
 
 use crate::apps;
 use crate::dock::config::Config;
+use crate::dock::menu::Menu;
 use crate::dock::{self, Anchor, Dock};
 use crate::wm;
 use crate::wm::Wm;
-
-/// Whether the dock has anything to draw. An empty `pinnedApps` hides the overlays instead of
-/// leaving an empty pill on the bottom edge.
-fn visible(config: &Config) -> bool {
-    !config.pinned.is_empty()
-}
+use pins::PinBoard;
+use row::Hub;
 
 /// Maps a display to the target Rune places an overlay on: its id, or the primary output.
 fn target(display: &Display) -> DisplayTarget {
@@ -39,7 +39,8 @@ fn overlay(
     app: &mut App<Dock>,
     display: &Display,
     config: &Config,
-    wm: Option<&Arc<dyn wm::Wm>>,
+    menu: &OverlayHandle<Menu>,
+    wm: Option<&Arc<dyn Wm>>,
 ) -> OverlayHandle<Dock> {
     let geometry = config.geometry();
     let spec = OverlaySpec {
@@ -85,19 +86,20 @@ fn overlay(
         spec
     };
     // The icons decode at this display's scale, and `setup` hands the dock the overlay's waker
-    // so a decode that lands repaints the frame it appears in.
-    let mut dock = config.dock().with_scale(display.scale as f32);
+    // so a decode that lands repaints the frame it appears in. The menu, the launcher and the
+    // display's size are this display's; only the row and the visibility come from the hub.
+    let mut dock = config
+        .dock()
+        .with_scale(display.scale as f32)
+        .with_menu(menu.clone())
+        .with_display(menu::logical_size(display))
+        .with_launcher(Arc::new(apps::launch::Spawn));
     if let Some(wm) = wm {
         dock = dock.with_wm(wm.clone());
     }
-    let handle = app.overlay(spec.setup(Dock::setup), dock);
-    // An empty `pinnedApps` hides the dock. The surface is still created (the specs above
-    // prewarm), so `setup` runs and the watcher's first resolution lands through it; `apply`
-    // shows the dock again when a config edit adds pins.
-    if visible(config) {
-        handle.show();
-    }
-    handle
+    // The hub's first push decides whether the dock shows: its spec above prewarms the surface,
+    // so `setup` runs and the watcher's first resolution lands through it either way.
+    app.overlay(spec.setup(Dock::setup), dock)
 }
 
 pub(crate) fn run(start_wm: bool) {
@@ -131,20 +133,38 @@ pub(crate) fn run(start_wm: bool) {
             )
         })
         .windowless();
+        // The menus' pin toggles write the file and wake the watcher through this one channel.
+        // The board is shared, so two displays can never interleave a read-modify-write.
+        let (wake, rx) = mpsc::channel();
+        let board: Arc<dyn apps::pins::Pins> = Arc::new(PinBoard::new(Config::path(), wake));
+        // The menus are created first: each dock's state carries its display's handle.
+        let menus: Vec<OverlayHandle<Menu>> = displays
+            .iter()
+            .map(|display| {
+                menu::overlay(
+                    &mut app,
+                    display,
+                    &config,
+                    backend.as_ref(),
+                    Some(board.clone()),
+                )
+            })
+            .collect();
         let docks: Vec<OverlayHandle<Dock>> = displays
             .iter()
-            .map(|display| overlay(&mut app, display, &config, backend.as_ref()))
+            .zip(&menus)
+            .map(|(display, menu)| overlay(&mut app, display, &config, menu, backend.as_ref()))
             .collect();
-        watch_config(&docks, config);
+        let hub = Hub::new(docks, menus, config.clone());
+        watch_config(hub.clone(), config, rx);
         if let Some(wm) = &backend {
-            deliver_windows(&docks, wm.windows());
+            hub.set_windows(wm.windows());
         }
         if let Some(niri) = niri {
             let weak = Arc::downgrade(&niri);
-            let docks = docks.clone();
             niri.subscribe(Box::new(move |_| {
                 if let Some(niri) = weak.upgrade() {
-                    deliver_windows(&docks, niri.windows());
+                    hub.set_windows(niri.windows());
                 }
             }));
         }
@@ -153,27 +173,23 @@ pub(crate) fn run(start_wm: bool) {
     });
 }
 
-/// Hand the backend's current windows to every display's dock. `set_windows` commits only when the
-/// list differs, so a repeated event costs a comparison and no frame.
-fn deliver_windows(docks: &[OverlayHandle<Dock>], windows: Vec<wm::Window>) {
-    for dock in docks {
-        let windows = windows.clone();
-        dock.update_if(move |s, _| s.set_windows(windows));
-    }
-}
-
 /// Follows `dock.jsonc` while the dock runs. The file is only touched here, on this thread: a
 /// press never stats or reads it, and a handler that only moves a `Live` never sees it.
 ///
 /// The first resolution runs before the loop, so the built-in settings (or a file that is already
-/// there) reach the docks without waiting two seconds. A later edit re-resolves only when the
-/// pinned list or the icon overrides moved; the other keys still apply through [`apply`].
-fn watch_config(docks: &[OverlayHandle<Dock>], applied: Config) {
-    let docks = docks.to_vec();
+/// there) reach the hub without waiting two seconds. A later edit re-resolves only when the
+/// pinned list or the icon overrides moved; every other key still applies through
+/// [`Hub::set_config`]. The pin board wakes this thread after a toggle, so a pin's own edit
+/// re-resolves at once instead of on the next poll.
+fn watch_config(hub: Arc<Hub>, applied: Config, rx: Receiver<()>) {
     let path = Config::path();
     std::thread::spawn(move || {
         let mut applied = applied;
-        resolve_and_deliver(&docks, &applied);
+        let (first, warnings) = apps::resolve_env(&applied.pinned, &applied.special);
+        for warning in warnings {
+            eprintln!("omn-dock: {warning}");
+        }
+        hub.set_pins(first, &applied);
         // No path: the first resolution was the whole job. The dock keeps its built-in row, and
         // there is no file to follow.
         let Some(path) = path else {
@@ -181,7 +197,11 @@ fn watch_config(docks: &[OverlayHandle<Dock>], applied: Config) {
         };
         let mut last = Config::stamp(Some(&path));
         loop {
-            std::thread::sleep(Duration::from_secs(2));
+            if let Err(RecvTimeoutError::Disconnected) = rx.recv_timeout(Duration::from_secs(2)) {
+                // Nothing can wake us any more. Wait out the interval so the file is still read
+                // on the same cadence, and the loop never becomes a spin.
+                std::thread::sleep(Duration::from_secs(2));
+            }
             let stamp = Config::stamp(Some(&path));
             if stamp == last {
                 continue;
@@ -202,34 +222,20 @@ fn watch_config(docks: &[OverlayHandle<Dock>], applied: Config) {
             for warning in warnings {
                 eprintln!("omn-dock: {warning}");
             }
+            // `keep_startup_keys` overwrites `applied`, so the comparison has to happen first.
             let lists_changed = next.pinned != applied.pinned || next.special != applied.special;
             let next = keep_startup_keys(next, &mut applied);
             if lists_changed {
-                resolve_and_deliver(&docks, &next);
+                let (entries, warnings) = apps::resolve_env(&next.pinned, &next.special);
+                for warning in warnings {
+                    eprintln!("omn-dock: {warning}");
+                }
+                hub.set_pins(entries, &next);
+            } else {
+                hub.set_config(&next);
             }
-            apply(&docks, next);
         }
     });
-}
-
-/// Resolve the pinned apps and hand the result to every display's dock. This runs on the watcher
-/// thread: the `.desktop` and icon-theme scans never touch the event thread.
-fn resolve_and_deliver(docks: &[OverlayHandle<Dock>], config: &Config) {
-    let (entries, warnings) = apps::resolve_env(&config.pinned, &config.special);
-    for warning in warnings {
-        eprintln!("omn-dock: {warning}");
-    }
-    deliver(docks, entries);
-}
-
-/// Replace the row on every display's dock. `set_apps` decodes only when the list, the icon size
-/// or the scale moved, so a dock already drawing these entries commits nothing.
-fn deliver(docks: &[OverlayHandle<Dock>], entries: Vec<apps::Entry>) {
-    let entries = Arc::new(entries);
-    for dock in docks {
-        let entries = entries.clone();
-        dock.update_if(move |s, _| s.set_apps(entries));
-    }
 }
 
 /// The two keys the surfaces were built with. `anchor` sizes the overlay and, with `sweep`,
@@ -254,61 +260,6 @@ fn keep_startup_keys(mut next: Config, applied: &mut Config) -> Config {
     next
 }
 
-/// What a reloaded configuration asks of one overlay. It is a plain value so a test can check the
-/// resize and the show/hide decision without a live overlay.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Plan {
-    size: (f32, f32),
-    zone: u32,
-    backdrop: WindowBackdrop,
-    shown: bool,
-}
-
-fn plan(config: &Config) -> Plan {
-    let geometry = config.geometry();
-    Plan {
-        size: (geometry.surface_w(), geometry.window_h()),
-        zone: (geometry.pill_h() + geometry.bottom_gap) as u32,
-        backdrop: if config.blur {
-            WindowBackdrop::Blur
-        } else {
-            WindowBackdrop::None
-        },
-        shown: visible(config),
-    }
-}
-
-/// Push one reloaded configuration to every display's dock. The geometry keys resize the surface,
-/// the exclusive zone and the backdrop; the state update re-runs the view; and an empty pinned
-/// list hides the overlay (or brings it back when pins are added).
-///
-/// The interim bridge until the row hub carries the dynamic row: the reloaded file's geometry and
-/// the dock's current row land in one `update`, so the keys and the pose cannot disagree for a
-/// frame. Its item count still comes from the pin count, not from the row.
-fn apply(docks: &[OverlayHandle<Dock>], config: Config) {
-    let plan = plan(&config);
-    for dock in docks {
-        dock.resize(plan.size);
-        dock.set_exclusive_zone(ExclusiveZone::Reserve(plan.zone));
-        dock.set_window_backdrop(plan.backdrop);
-        let config = config.clone();
-        dock.update(move |s, _| {
-            let apps = s.apps.clone();
-            let windows = s.windows.clone();
-            let geometry = config.geometry();
-            // `update` repaints either way, so the two `bool`s are dropped, not short-circuited:
-            // both calls run, so the keys and the pose land in one frame.
-            s.set_config(&config);
-            s.set_state(apps, windows, geometry);
-        });
-        if plan.shown {
-            dock.show();
-        } else {
-            dock.hide();
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -321,50 +272,6 @@ mod tests {
                 cmd: None,
             })
             .collect()
-    }
-
-    #[test]
-    fn an_empty_pinned_list_hides_the_dock() {
-        assert!(!visible(&Config::default()));
-        let one = Config {
-            pinned: vec![apps::Pin {
-                id: "fixture-a".into(),
-                cmd: None,
-            }],
-            ..Config::default()
-        };
-        assert!(visible(&one));
-    }
-
-    #[test]
-    fn an_empty_list_hides_and_resizes_to_one_item() {
-        use crate::dock::layout;
-
-        let empty = plan(&Config::default());
-        assert!(!empty.shown);
-        assert_eq!(
-            Config::default().geometry().items,
-            layout::ITEMS_MIN,
-            "the hidden surface still has a legal size"
-        );
-
-        let one = plan(&Config {
-            pinned: pins(1),
-            ..Config::default()
-        });
-        assert!(one.shown);
-        assert_eq!(
-            one.size, empty.size,
-            "a one-item row is the same legal size as the hidden surface"
-        );
-
-        let two = plan(&Config {
-            pinned: pins(2),
-            ..Config::default()
-        });
-        assert!(two.shown);
-        assert!(two.size.0 > empty.size.0);
-        assert!(two.zone >= empty.zone);
     }
 
     #[test]

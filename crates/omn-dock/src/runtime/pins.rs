@@ -12,7 +12,8 @@
 //! guarantee is the visible file, not crash durability, since nothing here fsyncs. The watcher is
 //! woken once afterwards, so a running dock reloads.
 //!
-//! Nothing here runs on the frame or press path: Task 11 calls [`Pins::toggle`] off the UI thread.
+//! Nothing here runs on a frame or an animation: the documented exception is the pin toggle's one
+//! read plus one atomic temp-and-rename on the press that flips it.
 
 use std::fs;
 use std::io;
@@ -29,21 +30,19 @@ use crate::dock::layout;
 /// The file behind the menu's pin toggle: the settings path, when there is one, the lock that
 /// serialises this board's writers, and the channel that wakes the config watcher after a
 /// successful write.
-#[allow(dead_code)] // Task 11's menu is the first caller.
 pub(crate) struct PinBoard {
     /// The settings file to edit. `None` when the environment names no path, so a toggle reports
     /// `NotFound` instead of inventing one.
     path: Option<PathBuf>,
-    /// One read-modify-write at a time: [`Pins`] is `Send + Sync` and Task 11 shares one board
-    /// across every display, so two toggles must not share the temporary file. Held across the
-    /// file work, never across the wake send.
+    /// One read-modify-write at a time: [`Pins`] is `Send + Sync` and one board is shared across
+    /// every display, so two toggles must not share the temporary file. Held across the file
+    /// work, never across the wake send.
     write: Mutex<()>,
     /// Wakes the watcher; the `Mutex` is here only so the board is `Sync`. It is held for the send
     /// alone, never across the file work.
     wake: Mutex<Sender<()>>,
 }
 
-#[allow(dead_code)] // Task 11's menu is the first caller.
 impl PinBoard {
     /// A board that edits `path` and wakes `wake` once per successful toggle.
     pub(crate) fn new(path: Option<PathBuf>, wake: Sender<()>) -> Self {
