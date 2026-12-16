@@ -19,7 +19,14 @@ fn entry(index: usize) -> Entry {
         id: format!("fixture-{letter}"),
         name: format!("Fixture {}", letter.to_ascii_uppercase()),
         class: None,
+        desktop: None,
+        stem: Some(format!("fixture-{letter}")),
+        icon_name: None,
+        exec: None,
         cmd: None,
+        pin_id: format!("fixture-{letter}"),
+        pin_cmd: None,
+        pinned: true,
         icon: IconSource::Fixture(icon(index)),
     }
 }

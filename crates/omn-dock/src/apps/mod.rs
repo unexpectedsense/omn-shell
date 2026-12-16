@@ -23,14 +23,40 @@ pub(crate) enum IconSource {
     Missing,
 }
 
-/// One resolved pinned app, ready to draw.
+/// One resolved pinned app, ready to draw and to join against the compositor's windows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Entry {
     pub(crate) id: String,
     pub(crate) name: String,
     pub(crate) class: Option<String>,
+    pub(crate) desktop: Option<PathBuf>,
+    pub(crate) stem: Option<String>,
+    pub(crate) icon_name: Option<String>,
+    pub(crate) exec: Option<String>,
     pub(crate) cmd: Option<String>,
+    pub(crate) pin_id: String,
+    pub(crate) pin_cmd: Option<String>,
+    pub(crate) pinned: bool,
     pub(crate) icon: IconSource,
+}
+
+impl Entry {
+    /// Whether the window's `app_id` names this entry: its id, its class or its file stem, in that
+    /// order, each compared through [`normalise`].
+    // The running row and the window menu join through this in step 4.
+    #[allow(dead_code)]
+    pub(crate) fn matches(&self, window: &crate::wm::Window) -> bool {
+        let app_id = normalise(&window.app_id);
+        normalise(&self.id) == app_id
+            || self
+                .class
+                .as_deref()
+                .is_some_and(|class| normalise(class) == app_id)
+            || self
+                .stem
+                .as_deref()
+                .is_some_and(|stem| normalise(stem) == app_id)
+    }
 }
 
 /// Resolve every pin against `dirs` and `roots`, keeping one entry per pin in order. An entry
@@ -50,11 +76,18 @@ pub(crate) fn resolve(
             id: pin.id.clone(),
             name: pin.id.clone(),
             class: None,
+            desktop: None,
+            stem: None,
+            icon_name: None,
+            exec: None,
             cmd: pin.cmd.clone(),
+            pin_id: pin.id.clone(),
+            pin_cmd: pin.cmd.clone(),
+            pinned: true,
             icon: IconSource::Missing,
         };
 
-        let Some((_, desktop)) = desktop::find(&pin.id, dirs) else {
+        let Some((path, desktop)) = desktop::find(&pin.id, dirs) else {
             warnings.push(format!(
                 "no .desktop entry for `{}`; drawing a labelled glyph",
                 pin.id
@@ -63,30 +96,26 @@ pub(crate) fn resolve(
             continue;
         };
 
+        entry.stem = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .map(str::to_owned);
+        entry.desktop = Some(path);
+        entry.icon_name = desktop.icon.clone();
+        entry.exec = desktop.exec;
         if let Some(name) = desktop.name {
             entry.name = name;
         }
         entry.class = desktop.class;
 
-        let id_key = normalise(&pin.id);
-        let class_key = entry.class.as_deref().map(normalise);
-        let id_special = special_for(special, &id_key);
-        let class_special = class_key
-            .as_deref()
-            .and_then(|key| special_for(special, key));
         // An id override wins over a class one, which wins over the entry's `Icon`, which wins over
         // the id used as an icon name. A missing id override does not hide a usable class one.
-        let special_names: Vec<&str> = [id_special, class_special]
-            .into_iter()
-            .flatten()
-            .map(String::as_str)
-            .collect();
-
-        let mut candidates: Vec<&str> = special_names.clone();
-        if let Some(icon) = desktop.icon.as_deref() {
-            candidates.push(icon);
-        }
-        candidates.push(&pin.id);
+        let (special_names, candidates) = icon_candidates(
+            &pin.id,
+            entry.class.as_deref(),
+            desktop.icon.as_deref(),
+            special,
+        );
 
         let mut chosen: Option<(&str, PathBuf)> = None;
         let mut tried: Vec<&str> = Vec::new();
@@ -101,9 +130,8 @@ pub(crate) fn resolve(
             }
         }
 
-        match chosen {
+        let icon = match chosen {
             Some((name, path)) => {
-                entry.icon = IconSource::File(path);
                 if !special_names.contains(&name)
                     && let Some(special) = special_names.first()
                 {
@@ -112,6 +140,7 @@ pub(crate) fn resolve(
                         pin.id
                     ));
                 }
+                IconSource::File(path)
             }
             None => {
                 let last = candidates.last().copied().unwrap_or(&pin.id);
@@ -119,8 +148,10 @@ pub(crate) fn resolve(
                     "the icon `{last}` for `{}` is not in the icon theme; drawing a labelled glyph",
                     pin.id
                 ));
+                IconSource::Missing
             }
-        }
+        };
+        entry.icon = icon;
 
         entries.push(entry);
     }
@@ -136,6 +167,30 @@ pub(crate) fn resolve_env(
     let home = rune::dirs::home();
     let dirs = desktop::search_dirs(&|key: &str| std::env::var_os(key), home.as_deref());
     resolve(pins, special, &dirs, &icons::Roots::from_env())
+}
+
+/// The `specialIcon` names in order (the id, then the class), and the full icon candidate list
+/// (the specials, the entry's `Icon`, then the id). The caller de-duplicates the candidates.
+fn icon_candidates<'a>(
+    id: &'a str,
+    class: Option<&'a str>,
+    icon: Option<&'a str>,
+    special: &'a BTreeMap<String, String>,
+) -> (Vec<&'a str>, Vec<&'a str>) {
+    let special_names: Vec<&'a str> = [Some(id), class]
+        .into_iter()
+        .flatten()
+        .filter_map(|key| special_for(special, &normalise(key)))
+        .map(String::as_str)
+        .collect();
+
+    let mut candidates = special_names.clone();
+    if let Some(icon) = icon {
+        candidates.push(icon);
+    }
+    candidates.push(id);
+
+    (special_names, candidates)
 }
 
 /// The `specialIcon` value whose key normalises to `key`.
@@ -204,6 +259,43 @@ mod tests {
             id: id.to_owned(),
             cmd: None,
         }
+    }
+
+    fn entry_with(id: &str, class: Option<&str>, stem: Option<&str>) -> Entry {
+        Entry {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            class: class.map(str::to_owned),
+            desktop: None,
+            stem: stem.map(str::to_owned),
+            icon_name: None,
+            exec: None,
+            cmd: None,
+            pin_id: id.to_owned(),
+            pin_cmd: None,
+            pinned: true,
+            icon: IconSource::Missing,
+        }
+    }
+
+    fn window(app_id: &str) -> crate::wm::Window {
+        crate::wm::Window {
+            id: "1".to_owned(),
+            app_id: app_id.to_owned(),
+            title: "Invented".to_owned(),
+            focused: false,
+            urgent: false,
+            output: None,
+        }
+    }
+
+    #[test]
+    fn the_join_tries_the_id_the_class_and_the_file_stem_case_insensitively() {
+        let entry = entry_with("LocalSend", Some("LOCALSEND_APP"), Some("LocalSend"));
+        assert!(entry.matches(&window("localsend_app")));
+        assert!(entry.matches(&window("LocalSend")));
+        assert!(entry.matches(&window("LocalSend.desktop")));
+        assert!(!entry.matches(&window("org.example.Other")));
     }
 
     #[test]

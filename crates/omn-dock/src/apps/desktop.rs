@@ -94,8 +94,9 @@ pub(crate) fn search_dirs(
 /// Find the `.desktop` entry `id` names.
 ///
 /// The id matches the file stem case-insensitively, with or without the `.desktop` suffix; the
-/// first directory wins. When no file name matches, the entry whose `Name` matches is returned.
-/// Directories, non-UTF-8 files and files that are not `.desktop` entries are skipped.
+/// first directory wins. When no file name matches, the entry whose `Name` matches is returned,
+/// and only then the entry whose `StartupWMClass` matches. Directories, non-UTF-8 files and files
+/// that are not `.desktop` entries are skipped.
 pub(crate) fn find(id: &str, dirs: &[PathBuf]) -> Option<(PathBuf, Desktop)> {
     let lower = id.to_ascii_lowercase();
     let needle = lower.strip_suffix(".desktop").unwrap_or(&lower);
@@ -134,6 +135,28 @@ pub(crate) fn find(id: &str, dirs: &[PathBuf]) -> Option<(PathBuf, Desktop)> {
                 .name
                 .as_deref()
                 .is_some_and(|name| name.eq_ignore_ascii_case(needle))
+            {
+                return Some((path, desktop));
+            }
+        }
+    }
+
+    for dir in dirs {
+        let Ok(entries) = fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if desktop_name(&path).is_none() {
+                continue;
+            }
+            let Some(desktop) = read(&path) else {
+                continue;
+            };
+            if desktop
+                .class
+                .as_deref()
+                .is_some_and(|class| class.eq_ignore_ascii_case(needle))
             {
                 return Some((path, desktop));
             }
@@ -315,6 +338,56 @@ mod tests {
         let (path, desktop) = find("Fixture App", std::slice::from_ref(&dir)).expect("a hit");
         assert_eq!(path, dir.join("fixture_app.desktop"));
         assert_eq!(desktop.name.as_deref(), Some("Fixture App"));
+        drop(fs::remove_dir_all(dir));
+    }
+
+    #[test]
+    fn find_matches_the_stem_then_the_name_then_the_class() {
+        let dir = scratch("passes");
+        write(
+            &dir,
+            "fixture_app.desktop",
+            "[Desktop Entry]\nName=Fixture App\n",
+        );
+        write(&dir, "by-name.desktop", "[Desktop Entry]\nName=Wanted\n");
+        write(
+            &dir,
+            "by-class.desktop",
+            "[Desktop Entry]\nName=Other\nStartupWMClass=Wanted\n",
+        );
+        assert_eq!(
+            find("Fixture_App", std::slice::from_ref(&dir)).unwrap().0,
+            dir.join("fixture_app.desktop"),
+            "the stem"
+        );
+        assert_eq!(
+            find("Fixture App", std::slice::from_ref(&dir)).unwrap().0,
+            dir.join("fixture_app.desktop"),
+            "the name"
+        );
+        assert_eq!(
+            find("Wanted", std::slice::from_ref(&dir)).unwrap().0,
+            dir.join("by-name.desktop"),
+            "the name beats the class"
+        );
+        assert_eq!(find("wanted-class", std::slice::from_ref(&dir)), None);
+        drop(fs::remove_dir_all(dir));
+    }
+
+    #[test]
+    fn find_reaches_a_startup_class_after_both_earlier_passes() {
+        let dir = scratch("class-pass");
+        // Neither the stem (`localsend`) nor the `Name` (`LocalSend`) is `localsend_app`, so only the
+        // third pass can answer.
+        write(
+            &dir,
+            "localsend.desktop",
+            "[Desktop Entry]\nName=LocalSend\nStartupWMClass=localsend_app\n",
+        );
+        let (path, desktop) =
+            find("localsend_app", std::slice::from_ref(&dir)).expect("the class pass");
+        assert_eq!(path, dir.join("localsend.desktop"));
+        assert_eq!(desktop.class.as_deref(), Some("localsend_app"));
         drop(fs::remove_dir_all(dir));
     }
 

@@ -1670,7 +1670,14 @@ fn a_real_icon_draws_in_its_slot_and_a_missing_one_falls_back() {
         id: "gone".into(),
         name: "Gone".into(),
         class: None,
+        desktop: None,
+        stem: None,
+        icon_name: None,
+        exec: None,
         cmd: None,
+        pin_id: "gone".into(),
+        pin_cmd: None,
+        pinned: false,
         icon: apps::IconSource::Missing,
     });
     let mut dock = Dock::new(g, Magnify::Full)
