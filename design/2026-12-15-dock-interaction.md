@@ -343,10 +343,17 @@ computed on the press path but neither the focus nor the spawn happens there: `w
   the hovered slot's current centre and clamps inside the surface; it shows only while the pointer
   is inside and over a slot, and only when `tooltip` is on. Height `20.0`, 11 pt text, the panel
   fill, the entry's name (the `.desktop` `Name`, else the id), truncated at the surface.
-- The dot draws in the indicator strip under the icon: one 3 pt circle at the slot's centre, on the
-  strip's baseline, for an entry with at least one matching window, when `dots` is on. It follows
-  the slot's spread, so a magnified icon keeps its dot beneath it. No count, no urgency mark: the
-  focused app is only marked in the menu.
+- The dot draws in the indicator strip under the icon: one 3 pt circle, for an entry with at least
+  one matching window, when `dots` is on. The strip is 6 pt deep in AGS's running order — 2 pt from
+  the pill's bottom to the dot, the 3 pt dot, 1 pt of air up to the icon's base (`ICON_BOTTOM_PAD`
+  with `DOT_BASE_GAP = 2` and `DOT_ICON_GAP = 1`, `lib/magnifier.ts:71-77`; that file's header
+  comment has the two gaps the other way round, and the code is what draws) — so the dot hugs its
+  icon instead of sitting at the pill's edge. The dot rides the icon's own slide: its x is the
+  same bound offset the slot animates, with the same pixel snap, so no frame can show the two
+  apart. AGS moves both from one state value each tick (`lib/magnifier.ts:695-700`) for the same
+  reason; a dot bound to the settled pose landed at once while the icon was still travelling.
+  The dot neither rises nor scales, and its y is a constant of the strip. No count, no urgency
+  mark: the focused app is only marked in the menu.
 - Both keys are live. `tooltip` changes the geometry, so `reload`'s geometry branch rebuilds the
   row, resizes the surface and rests the row, exactly as an icon-size change does today; `dots`
   only changes the view.

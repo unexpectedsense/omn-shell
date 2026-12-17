@@ -41,8 +41,11 @@ pub(crate) const ITEMS_MAX: usize = 60;
 // painted ink: the perceived gap".
 pub(crate) const GAP_RATIO: f32 = 4.0 / 24.0;
 pub(crate) const PAD_RATIO: f32 = 7.0 / 24.0;
-/// The strip under the icons: 2 points of gap, the 3-point running-app dot and 1 point to the
-/// pill's edge. It is a constant of its own, read by the geometry and by the dot that hangs in it.
+/// The strip under the icons: 2 points to the pill's bottom, the 3-point running-app dot and 1
+/// point up to the icons' base. It is a constant of its own, read by the geometry and by the dot
+/// that hangs in it. AGS's running geometry (`ICON_BOTTOM_PAD = 6`, `DOT_BASE_GAP = 2`,
+/// `DOT_ICON_GAP = 1`) puts the dot near the icon, not at the pill's edge; its header comment has
+/// the two gaps the other way round, and the code is what the dock draws.
 pub(crate) const INDICATOR_STRIP_RATIO: f32 = 6.0 / 24.0;
 /// The pill is a rounded rectangle, not a capsule: AGS's effective radius is 5 at base 24.
 pub(crate) const PILL_RADIUS_RATIO: f32 = 5.0 / 24.0;
@@ -65,9 +68,10 @@ pub(crate) const TOOLTIP_TIP_GAP: f32 = 4.0;
 pub(crate) const TOOLTIP_H: f32 = 20.0;
 /// The running-app dot's diameter, inside the indicator strip under the icon.
 pub(crate) const DOT_SIZE: f32 = 3.0;
-/// The running dot's centre above the surface's bottom edge: the indicator strip is 2 pt of gap,
-/// the 3 pt dot and 1 pt to the pill's edge, so the centre sits `1 + 1.5` from the bottom.
-pub(crate) const DOT_CENTRE_FROM_BOTTOM: f32 = 2.5;
+/// The running dot's centre above the surface's bottom edge. The strip is 6 pt deep, as AGS's
+/// `ICON_BOTTOM_PAD`: 2 pt from the pill's bottom to the dot, the 3 pt dot, 1 pt of air up to the
+/// icon's base, so the centre sits `2 + 1.5` from the bottom and the dot hugs its icon.
+pub(crate) const DOT_CENTRE_FROM_BOTTOM: f32 = 3.5;
 
 /// The hover label's text: 11 pt at a medium weight between the menu's body and title, so the
 /// name reads as the dock's own label rather than a second style.
@@ -267,18 +271,6 @@ impl Geometry {
     pub(crate) fn item_center(&self, i: usize) -> f32 {
         let r = self.item_rects()[i];
         r[0] + r[2] / 2.0
-    }
-
-    /// The running dot's rect for one settled slot: a `DOT_SIZE` circle centred on the slot's x,
-    /// hung in the indicator strip above the surface's bottom edge. The dot never rises, so only
-    /// the slot's x moves it.
-    pub(crate) fn dot_rect(&self, slot: [f32; 2]) -> [f32; 4] {
-        [
-            slot[0] - DOT_SIZE / 2.0,
-            self.window_h() - DOT_CENTRE_FROM_BOTTOM - DOT_SIZE / 2.0,
-            DOT_SIZE,
-            DOT_SIZE,
-        ]
     }
 
     /// The AGS cosine falloff (before expansion), measured from the icon's rest centre:

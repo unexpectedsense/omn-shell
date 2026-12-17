@@ -230,10 +230,10 @@ pub(crate) struct Dock {
     /// The shared 1 -> 1.12 growth of every icon, with its own slower easing.
     pub(crate) expansion: Live<f32>,
     pub(crate) offsets: Vec<Live<[f32; 2]>>,
-    /// The presented rect of each entry's running dot, hung in the indicator strip under its
-    /// settled slot. Bound like the pill: a live-only move repaints the dots with the spread
-    /// without running the view.
-    pub(crate) dot_rects: Vec<Live<[f32; 4]>>,
+    /// Each entry's running dot: the icon's own slide in x with no rise, so a push moves the
+    /// dot and the icon it belongs to through one value and the paint can never show them
+    /// apart. Bound as an offset, not a rect, so the dot takes the icon's pixel snapping too.
+    pub(crate) dot_offsets: Vec<Live<[f32; 2]>>,
     pub(crate) pill: Live<[f32; 4]>,
     pub(crate) band: Live<[f32; 4]>,
     /// The rise of each icon, for the settled preview and the tests.
@@ -279,10 +279,10 @@ impl Dock {
             scales: pose.bell.iter().map(|s| Live::new(*s)).collect(),
             expansion: Live::new(pose.expansion),
             offsets: pose.offsets.iter().map(|o| Live::new(*o)).collect(),
-            dot_rects: pose
-                .slots
+            dot_offsets: pose
+                .offsets
                 .iter()
-                .map(|slot| Live::new(geometry.dot_rect(*slot)))
+                .map(|o| Live::new([o[0], 0.0]))
                 .collect(),
             pill: Live::new(pose.pill),
             band: Live::new(pose.band),
@@ -411,10 +411,10 @@ impl Dock {
         self.scales = pose.bell.iter().map(|s| Live::new(*s)).collect();
         self.expansion = Live::new(pose.expansion);
         self.offsets = pose.offsets.iter().map(|o| Live::new(*o)).collect();
-        self.dot_rects = pose
-            .slots
+        self.dot_offsets = pose
+            .offsets
             .iter()
-            .map(|slot| Live::new(geometry.dot_rect(*slot)))
+            .map(|o| Live::new([o[0], 0.0]))
             .collect();
         self.pill = Live::new(pose.pill);
         self.band = Live::new(pose.band);
@@ -555,10 +555,10 @@ impl Dock {
         }
         write(&self.pill, pose.pill, snap);
         write(&self.band, pose.band, snap);
-        // The dots hang on the settled slots, not on the springs: a live-only move writes their
-        // rects here so the painting follows the spread without a view commit.
-        for (live, slot) in self.dot_rects.iter().zip(&pose.slots) {
-            write(live, self.geometry.dot_rect(*slot), snap);
+        // The dot rides its icon's slide in x and stays in the strip: the same value, the same
+        // push, the same pixel snap. The rise belongs to the icon alone.
+        for (live, offset) in self.dot_offsets.iter().zip(&pose.offsets) {
+            write(live, [offset[0], 0.0], snap);
         }
         self.rises = pose.rises;
         self.slots = pose.slots;

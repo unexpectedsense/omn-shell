@@ -28,6 +28,11 @@ fn close(a: f32, b: f32) -> bool {
     (a - b).abs() < 0.01
 }
 
+/// The running dot's centre, measured up from the surface's bottom edge.
+fn dot_centre_y(g: Geometry) -> f32 {
+    g.window_h() - DOT_CENTRE_FROM_BOTTOM
+}
+
 fn settle_frames(rt: &mut Runtime<Dock>) {
     for _ in 0..24 {
         rt.frame(1.0 / 60.0);
@@ -1847,6 +1852,56 @@ fn the_slot_holds_still_while_the_icon_decodes() {
     assert_eq!(before, after, "the icon draws inside its unchanged slot");
 }
 
+/// The dot belongs to its icon: on every frame of the spread its centre must be the icon's
+/// centre. A dot that reads the settled pose and lands at once leaves its icon behind.
+#[test]
+fn a_dot_stays_welded_to_its_icon_through_the_spread() {
+    let g = Geometry::from_icon_size(24.0, EXPANSION)
+        .with_items(3)
+        .with_tooltip(true);
+    let mut dock = Dock::new(g, Magnify::Full).with_apps(apps::fixtures::apps(3));
+    dock.set_windows(vec![a_window("1", "fixture-b")]);
+    let mut rt = runtime(dock);
+    rt.frame(0.0);
+
+    let y = g.headroom() + g.pill_h() / 2.0;
+    rt.pointer_move(g.item_center(0), y);
+    settle_frames(&mut rt);
+
+    // A jump from the left icon to the right one slides every icon across the row. The dot has
+    // to ride its own icon's centre on each frame, not jump to where the icon will land.
+    rt.pointer_move(g.item_center(2), y);
+    for frame in 0..8 {
+        rt.frame(1.0 / 60.0);
+        let icon = rt.presented("dock-item-1").expect("the icon").0;
+        let dot = rt.presented("dock-dot-1").expect("the dot").0;
+        let icon_x = icon[0] + icon[2] / 2.0;
+        let dot_x = dot[0] + dot[2] / 2.0;
+        assert!(
+            close(dot_x, icon_x),
+            "frame {frame}: the dot centre {dot_x} left its icon centre {icon_x}"
+        );
+    }
+    settle_frames(&mut rt);
+    let icon = rt.presented("dock-item-1").expect("the icon").0;
+    let dot = rt.presented("dock-dot-1").expect("the dot").0;
+    let settled = g.pose(Some(g.item_center(2)), Magnify::Full).slots[1][0];
+    assert!(
+        close(dot[0] + dot[2] / 2.0, icon[0] + icon[2] / 2.0),
+        "the dot lands with its icon"
+    );
+    // The bound offset snaps to a device pixel, exactly like the icon's own slide, so the pair
+    // can sit up to half a point off the raw pose and still be one piece.
+    assert!(
+        (dot[0] + dot[2] / 2.0 - settled).abs() <= 0.5,
+        "the dot lands at the settled slot's centre"
+    );
+    assert!(
+        close(dot[1] + dot[3] / 2.0, dot_centre_y(g)),
+        "the dot stays in its strip and never rises"
+    );
+}
+
 #[test]
 fn a_window_draws_one_dot_under_its_entry_and_none_under_the_others() {
     let g = Geometry::from_icon_size(24.0, EXPANSION).with_items(3);
@@ -1943,7 +1998,7 @@ fn a_dot_follows_the_spread_on_a_live_move() {
 
     let y = g.headroom() + g.pill_h() / 2.0;
     rt.pointer_move(g.item_center(1), y);
-    rt.frame(1.0 / 60.0);
+    settle_frames(&mut rt);
     assert_eq!(rt.state.slot_at(g.item_center(1)), Some(1));
     let before = rt.presented("dock-dot-1").expect("the dot").0;
 
@@ -1957,8 +2012,9 @@ fn a_dot_follows_the_spread_on_a_live_move() {
         Some(1),
         "the move stays in slot 1"
     );
+    settle_frames(&mut rt);
     let after = rt.presented("dock-dot-1").expect("the dot").0;
-    let settled = g.pose(Some(inside), Magnify::Full).slots[1][0];
+    let icon = rt.presented("dock-item-1").expect("the icon").0;
     assert!(
         after[0] < before[0] - 2.0,
         "the dot follows the spread: {} -> {}",
@@ -1966,11 +2022,11 @@ fn a_dot_follows_the_spread_on_a_live_move() {
         after[0]
     );
     assert!(
-        close(after[0] + after[2] / 2.0, settled),
-        "the dot sits on the settled slot's centre"
+        close(after[0] + after[2] / 2.0, icon[0] + icon[2] / 2.0),
+        "the dot sits on its icon's centre"
     );
     assert!(
-        close(after[1], before[1]),
+        close(after[1] + after[3] / 2.0, dot_centre_y(g)),
         "the dot stays in its strip and never rises"
     );
 }
