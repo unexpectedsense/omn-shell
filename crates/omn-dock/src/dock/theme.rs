@@ -73,6 +73,13 @@ pub(crate) fn dot(theme: Theme) -> Color {
     }
 }
 
+/// The hover label's drop shadow: a soft black under the bubble, as AGS's
+/// `--omn-glass-shadow` (`0 4px 28px rgba(0, 0, 0, 0.45)`), so the label reads as a floating
+/// card over the icons rather than a hole in the row.
+pub(crate) fn shadow() -> Color {
+    oklcha(0.0, 0.0, 0.0, 0.45)
+}
+
 /// The menu's focused row: a soft accent that stays legible on both panels, so the mark reads
 /// without moving the row.
 pub(crate) fn accent() -> Color {

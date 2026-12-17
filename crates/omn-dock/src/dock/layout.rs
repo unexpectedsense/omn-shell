@@ -66,6 +66,27 @@ pub(crate) const TOOLTIP_HEADROOM: f32 = 34.0;
 pub(crate) const TOOLTIP_TIP_GAP: f32 = 4.0;
 /// The label's box height: one line of 11 pt text centred in it.
 pub(crate) const TOOLTIP_H: f32 = 20.0;
+
+/// The bubble's corner radius: AGS's `--omn-tooltip-radius` of 3 px, much tighter than the
+/// pill's 5/24, so the label reads as a bubble and not as a second panel.
+pub(crate) const TOOLTIP_RADIUS: f32 = 3.0;
+
+/// The bubble's horizontal padding, hugging the name: AGS's 8 px.
+pub(crate) const TOOLTIP_PAD_X: f32 = 8.0;
+
+/// The tail's width and height. AGS draws a 50x27 SVG at 12 px, which is 12 wide and about 6.5
+/// tall; this keeps the same proportions at a size that still reads at 24 pt icons.
+pub(crate) const TOOLTIP_ARROW_W: f32 = 12.0;
+pub(crate) const TOOLTIP_ARROW_H: f32 = 7.0;
+
+/// How deep the tail tucks into the bubble's bottom edge, so no seam shows where the two meet
+/// (AGS's `margin-top: -3px`). The tail is painted after the bubble and covers that much of its
+/// edge, border included.
+pub(crate) const TOOLTIP_ARROW_TUCK: f32 = 3.0;
+
+/// The label's whole box: the bubble plus the tail's exposed part, which is what the headroom
+/// has to hold.
+pub(crate) const TOOLTIP_BOX_H: f32 = TOOLTIP_H + TOOLTIP_ARROW_H - TOOLTIP_ARROW_TUCK;
 /// The running-app dot's diameter, inside the indicator strip under the icon.
 pub(crate) const DOT_SIZE: f32 = 3.0;
 /// The running dot's centre above the surface's bottom edge. The strip is 6 pt deep, as AGS's

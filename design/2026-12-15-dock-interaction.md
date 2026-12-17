@@ -338,11 +338,30 @@ computed on the press path but neither the focus nor the spawn happens there: `w
   their absolute distance from the bottom edge, so enabling the label only grows the surface
   upward. A fixed 34 pt is AGS's rule; step 7 tunes it.
 - The label draws above the tallest drawn icon at a fixed y, as AGS does (`tooltipTipFromBottom`,
-  `widget/dock.tsx:149-151`): `pad_bottom + peak + rise_max + TOOLTIP_TIP_GAP` from the surface
-  bottom, with `TOOLTIP_TIP_GAP = 4.0`. It does not follow a single icon's rise. Its x centres on
-  the hovered slot's current centre and clamps inside the surface; it shows only while the pointer
-  is inside and over a slot, and only when `tooltip` is on. Height `20.0`, 11 pt text, the panel
-  fill, the entry's name (the `.desktop` `Name`, else the id), truncated at the surface.
+  `widget/dock.tsx:149-151`, read in source): the tip of its tail sits at `pad_bottom + peak +
+  rise_max + TOOLTIP_TIP_GAP` from the surface bottom, with `TOOLTIP_TIP_GAP = 4.0`. The box is
+  the 20 pt bubble plus the tail's 7 pt less the 3 it tucks into the bubble (`TOOLTIP_BOX_H =
+  24.0`), and it does not follow a single icon's rise. The bubble centres on the icon's rest
+  centre and is not clamped as a whole row: sliding the row back inside the surface would put the
+  tail off the icon it names. Its width is capped at `min(0.6 * surface, 2 * min(centre, surface
+  - centre))` instead, so a name near either end truncates before the box reaches the edge and the
+  tail keeps its centre. AGS clamps nothing because its window spans the monitor
+  (`lib/tooltip-layout.ts`, `tooltipLeft = round(centerX - width / 2)`, read in source); ours is
+  only the row.
+- The bubble is a child of one ink-free anchor per entry, and that anchor rides the icon's own
+  `slides` value with the same spring and the same pixel snap as the icon. A label that carried a
+  binding of its own started from the previous entry's position and sprang across the row when the
+  hover crossed icons; AGS keeps one label and moves it to the tick's `states[focus].x`
+  (`lib/magnifier.ts:705-714`, read in source), so it lands on the new icon and then tracks it.
+  Style: radius 3 pt (AGS `--omn-tooltip-radius: 3px`), 8 pt horizontal padding, a 1 pt
+  `theme::border` outline, the panel fill, 11 pt text and a `theme::shadow()` drop shadow of `0
+  4px 28px rgba(0, 0, 0, 0.45)` (AGS `--omn-glass-shadow`; the scss was read in source). The tail
+  is a 12 x 7 pt downward triangle centred under the bubble, tucked 3 pt into its edge and drawn
+  after it so the border shows no seam (AGS's `assets/tooltip-arrow.svg` at 12 px and
+  `margin-top: -3px`, read in source); this Rune rev has no negative margins, so the tail is an
+  absolutely positioned `canvas` inside the row. The label shows only while the pointer is inside
+  and over a slot, and only when `tooltip` is on; the entry's name is the `.desktop` `Name`, else
+  the id.
 - The dot draws in the indicator strip under the icon: one 3 pt circle, for an entry with at least
   one matching window, when `dots` is on. The strip is 6 pt deep in AGS's running order — 2 pt from
   the pill's bottom to the dot, the 3 pt dot, 1 pt of air up to the icon's base (`ICON_BOTTOM_PAD`
@@ -350,7 +369,7 @@ computed on the press path but neither the focus nor the spawn happens there: `w
   comment has the two gaps the other way round, and the code is what draws) — so the dot hugs its
   icon instead of sitting at the pill's edge. The dot rides the icon's own slide: its x is the
   same bound offset the slot animates, with the same pixel snap, so no frame can show the two
-  apart. AGS moves both from one state value each tick (`lib/magnifier.ts:695-700`) for the same
+  apart; the hover label's anchor rides that same `slides` value. AGS moves both from one state value each tick (`lib/magnifier.ts:695-700`) for the same
   reason; a dot bound to the settled pose landed at once while the icon was still travelling.
   The dot neither rises nor scales, and its y is a constant of the strip. No count, no urgency
   mark: the focused app is only marked in the menu.
@@ -411,6 +430,9 @@ the list. The `app` key stays out: AGS has no such key and the launch comes from
     `dots.show = false` removes them;
   - the hovered icon shows its label with `tooltip.enabled = true`, the label sits above the peak
     icon, and `false` removes it;
+  - the hover label stays welded to its icon through a spread, frame by frame: the bubble's
+    centre and tail's centre stay on the icon's presented centre while the focus crosses to a
+    neighbour, and the tail hangs under the bubble;
   - the existing names and ordering of the dock's tree are unchanged when both are off;
   - the menu's view renders in its own `Runtime`: the title, one row per window, the focused row
     bold, `No windows`, the two actions, `Close` only with windows, and the tail; pressing a row
@@ -446,8 +468,8 @@ the list. The `app` key stays out: AGS has no such key and the launch comes from
 
 ## What's left to the builder
 
-- The exact popup row heights, fonts and truncation, and the tail's drawing; step 7 re-measures
-  them. The card's radius follows the pill's ratio or a fixed 5.
+- The exact popup row heights, fonts and truncation; step 7 re-measures them. The card's radius
+  follows the pill's ratio or a fixed 5.
 - The catalog's eviction policy and its cap (64 app ids is the design's order of magnitude).
 - Whether `Dock::set_row` re-aims at the pointer or rests; the design snaps to the pointer because a
   row change under a still pointer would otherwise leave the row flat.

@@ -230,10 +230,11 @@ pub(crate) struct Dock {
     /// The shared 1 -> 1.12 growth of every icon, with its own slower easing.
     pub(crate) expansion: Live<f32>,
     pub(crate) offsets: Vec<Live<[f32; 2]>>,
-    /// Each entry's running dot: the icon's own slide in x with no rise, so a push moves the
-    /// dot and the icon it belongs to through one value and the paint can never show them
-    /// apart. Bound as an offset, not a rect, so the dot takes the icon's pixel snapping too.
-    pub(crate) dot_offsets: Vec<Live<[f32; 2]>>,
+    /// Each entry's own slide in x, with no rise. The icon rides it, and the running dot and the
+    /// hover label ride the very same value, so a push moves a marker and its icon through one
+    /// value and the paint can never show them apart. Bound as offsets, not rects, so they take
+    /// the icon's pixel snapping too.
+    pub(crate) slides: Vec<Live<[f32; 2]>>,
     pub(crate) pill: Live<[f32; 4]>,
     pub(crate) band: Live<[f32; 4]>,
     /// The rise of each icon, for the settled preview and the tests.
@@ -279,7 +280,7 @@ impl Dock {
             scales: pose.bell.iter().map(|s| Live::new(*s)).collect(),
             expansion: Live::new(pose.expansion),
             offsets: pose.offsets.iter().map(|o| Live::new(*o)).collect(),
-            dot_offsets: pose
+            slides: pose
                 .offsets
                 .iter()
                 .map(|o| Live::new([o[0], 0.0]))
@@ -411,7 +412,7 @@ impl Dock {
         self.scales = pose.bell.iter().map(|s| Live::new(*s)).collect();
         self.expansion = Live::new(pose.expansion);
         self.offsets = pose.offsets.iter().map(|o| Live::new(*o)).collect();
-        self.dot_offsets = pose
+        self.slides = pose
             .offsets
             .iter()
             .map(|o| Live::new([o[0], 0.0]))
@@ -555,9 +556,9 @@ impl Dock {
         }
         write(&self.pill, pose.pill, snap);
         write(&self.band, pose.band, snap);
-        // The dot rides its icon's slide in x and stays in the strip: the same value, the same
-        // push, the same pixel snap. The rise belongs to the icon alone.
-        for (live, offset) in self.dot_offsets.iter().zip(&pose.offsets) {
+        // A marker rides its icon's slide in x: the same value, the same push, the same pixel
+        // snap. The rise belongs to the icon alone.
+        for (live, offset) in self.slides.iter().zip(&pose.offsets) {
             write(live, [offset[0], 0.0], snap);
         }
         self.rises = pose.rises;

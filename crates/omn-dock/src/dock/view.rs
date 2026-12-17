@@ -1,11 +1,17 @@
 //! The dock's drawing: one pill, a live row of pinned apps and an input band.
 
-use rune::{Cx, El, Family, PointerEvent, PointerPress, SurfaceFit, TextStyle, Tx, el, text};
+use rune::{
+    Cx, El, Family, PointerEvent, PointerPress, Shape, SurfaceFit, TextStyle, Tx, canvas, col, el,
+    text,
+};
 
 use crate::apps::Entry;
 
 use super::Dock;
-use super::layout::{DOT_CENTRE_FROM_BOTTOM, DOT_SIZE, TOOLTIP, TOOLTIP_H, TOOLTIP_TIP_GAP};
+use super::layout::{
+    DOT_CENTRE_FROM_BOTTOM, DOT_SIZE, TOOLTIP, TOOLTIP_ARROW_H, TOOLTIP_ARROW_TUCK,
+    TOOLTIP_ARROW_W, TOOLTIP_BOX_H, TOOLTIP_H, TOOLTIP_PAD_X, TOOLTIP_RADIUS, TOOLTIP_TIP_GAP,
+};
 use super::theme;
 use super::{Anchor, anim_band, anim_expansion, anim_in};
 
@@ -147,24 +153,18 @@ pub(crate) fn view(s: &Dock, _cx: &mut Cx<Dock>) -> El {
     }
 
     // The running dot: one per entry that has a window, hanging in the indicator strip under the
-    // pill's edge. It rides the very offset its icon rides — the same bound value in x, the same
-    // pixel snap — so a frame can never draw them apart; the rise is the icon's alone and the dot
-    // neither rises nor scales. Its y is a constant of the strip, and a capture paints the frozen
-    // slide. It is a child of the root, not of the slot, because the slot's rect is already in
-    // surface points and nesting it there would apply the offset twice.
-    for (i, live) in s.dot_offsets.iter().enumerate() {
+    // pill's edge. Like the hover label, it rides the very offset its icon rides, so a frame can
+    // never draw them apart; the rise is the icon's alone and the dot neither rises nor scales.
+    // Its y is a constant of the strip. It is a child of the root, not of the slot, because the
+    // slot's rect is already in surface points and nesting it there would apply the offset twice.
+    for i in 0..s.slides.len() {
         if !s.dots || s.window_count(i) == 0 {
             continue;
         }
-        let slide = match capture {
-            Some(c) => c.offsets.get(i).map_or(0.0, |offset| offset[0]),
-            None if settled => live.get()[0],
-            None => 0.0,
-        };
         let mut dot = el()
             .key(format!("dock-dot-{i}"))
             .absolute(
-                g.item_center(i) + slide - DOT_SIZE / 2.0,
+                g.item_center(i) + frozen_slide(s, i) - DOT_SIZE / 2.0,
                 g.window_h() - DOT_CENTRE_FROM_BOTTOM - DOT_SIZE / 2.0,
             )
             .w(DOT_SIZE)
@@ -173,20 +173,39 @@ pub(crate) fn view(s: &Dock, _cx: &mut Cx<Dock>) -> El {
             .fill(theme::dot(s.theme))
             .pixel_snap(s.anchor != Anchor::Pointer);
         if !frozen {
-            // Exactly the icon's own slide binding: a raw value would land the dot at once while
-            // the icon is still travelling, which is the defect this shares the value to avoid.
-            dot = if s.anchor == Anchor::Pointer {
-                dot.live_offset(live)
-            } else {
-                dot.live_offset(live.smooth_with(anim_in()).rest_with(s.timing.anim_out()))
-            };
+            dot = slide_el(s, i, dot);
         }
         root = root.child(dot);
     }
 
-    // The hover label rides above the peak, so a drawn icon can never overlap it.
-    if let Some(label) = hover_label(s) {
-        root = root.child(label);
+    // The hover label rides an ink-free anchor per entry, not a binding of its own. Each anchor
+    // carries the very slide its icon rides (the same live value, the same spring), with the same
+    // key on every commit, so the bubble can be a child of it and sit exactly on the icon's
+    // presented centre even when the hover crosses items mid-flight. A label that bound the slide
+    // itself would start from the previous item's position and spring across the row, out of time
+    // with the icon it names; AGS keeps one label and moves it to the tick's own
+    // `states[focus].x`, so it lands on the new icon and then tracks it.
+    if s.tooltip {
+        let hovered = s.pointer.and_then(|x| s.slot_at(x));
+        for i in 0..s.slides.len() {
+            let mut anchor = el()
+                .key(format!("dock-tooltip-anchor-{i}"))
+                .absolute(0.0, 0.0)
+                .w_full()
+                .h_full()
+                .pixel_snap(s.anchor != Anchor::Pointer);
+            if frozen {
+                anchor = anchor.offset(frozen_slide(s, i), 0.0);
+            } else {
+                anchor = slide_el(s, i, anchor);
+            }
+            if hovered == Some(i)
+                && let Some(label) = hover_label(s, i)
+            {
+                anchor = anchor.child(label);
+            }
+            root = root.child(anchor);
+        }
     }
 
     // The input band sits above the glass and the row but paints nothing. It is the union of the
@@ -226,36 +245,71 @@ pub(crate) fn view(s: &Dock, _cx: &mut Cx<Dock>) -> El {
     root.child(band)
 }
 
-/// The hover label's row: the name of the entry under the pointer, one line above the peak.
-///
-/// The box hugs its text and truncates at 60 % of the surface, because this Rune rev exposes no
-/// text measurement: the row reserves that room, the panel takes what it needs up to it, and the
-/// row centres the panel on the slot, clamped so the ends never leave the surface. It draws only
-/// when the label is on and the pointer is over a slot; a stale slot has no entry and no label.
-fn hover_label(s: &Dock) -> Option<El> {
-    if !s.tooltip {
-        return None;
+/// The x a marker rides when the frame is frozen: a capture's own offset, or the settled target.
+/// A live frame leaves it at zero and lets the binding carry the motion.
+fn frozen_slide(s: &Dock, i: usize) -> f32 {
+    match &s.capture {
+        Some(c) => c.offsets.get(i).map_or(0.0, |offset| offset[0]),
+        None if s.backdrop => s.slides.get(i).map_or(0.0, |live| live.get()[0]),
+        None => 0.0,
     }
+}
+
+/// The one slide the dot and the hover label ride: the icon's own animated offset in x, so a
+/// frame can never draw a marker ahead of or behind its icon. The pointer row carries its gain in
+/// the published value; the centred row springs it exactly as the icons do, and the rect and
+/// offset latches ignore the leave curve anyway, so only the entry animation matters.
+fn slide_el(s: &Dock, i: usize, el: El) -> El {
+    if s.anchor == Anchor::Pointer {
+        el.live_offset(&s.slides[i])
+    } else {
+        el.live_offset(
+            s.slides[i]
+                .smooth_with(anim_in())
+                .rest_with(s.timing.anim_out()),
+        )
+    }
+}
+
+/// The hover label's bubble: the name of entry `i`, a tight rounded bubble with a tail pointing
+/// at its icon, drawn above the peak.
+///
+/// This Rune rev exposes no text measurement, so the box hugs the text inside a row that
+/// reserves the name's maximum width, and the row centres the box on the icon's rest centre. The
+/// anchor that carries the row supplies the slide, so everything here is static geometry. The row
+/// is bounded by the room the icon has on both sides, so a very long name truncates instead of
+/// drawing outside the surface: AGS can clamp nothing because its window spans the monitor, ours
+/// is only the row.
+fn hover_label(s: &Dock, i: usize) -> Option<El> {
     let g = s.geometry;
-    let i = s.slot_at(s.pointer?)?;
     let name = &s.apps.get(i)?.name;
-    let max_w = (g.surface_w() * 0.6).min(g.surface_w());
-    let x = (s.slots.get(i)?[0] - max_w / 2.0).clamp(0.0, g.surface_w() - max_w);
-    let y = g.window_h() - (g.pad_bottom + g.peak() + g.rise_max() + TOOLTIP_TIP_GAP + TOOLTIP_H);
+    let centre = g.item_center(i);
+    let max_w = (g.surface_w() * 0.6).min(2.0 * centre.min(g.surface_w() - centre));
+    let x = centre - max_w / 2.0;
+    let y =
+        g.window_h() - (g.pad_bottom + g.peak() + g.rise_max() + TOOLTIP_TIP_GAP + TOOLTIP_BOX_H);
+    let fill = theme::pill(false, s.theme);
+
+    // The bubble, then its tail: a downward triangle tucked into the bubble's bottom edge so the
+    // border never shows a seam between them, as AGS paints its arrow after the bubble.
     Some(
-        el().absolute(x, y)
+        col()
+            .key("dock-tooltip-row")
+            .absolute(x, y)
             .w(max_w)
-            .h(TOOLTIP_H)
-            .justify_center()
+            .h(TOOLTIP_BOX_H)
+            .items_center()
             .child(
                 el().key("dock-tooltip")
                     .max_w(max_w)
                     .h(TOOLTIP_H)
-                    .radius(6.0)
-                    .fill(theme::pill(false, s.theme))
+                    .radius(TOOLTIP_RADIUS)
+                    .fill(fill)
+                    .border(1.0, theme::border(false, s.theme))
+                    .shadow(4.0, 28.0, theme::shadow())
                     .items_center()
                     .justify_center()
-                    .px(6.0)
+                    .px(TOOLTIP_PAD_X)
                     .child(
                         text(name.clone())
                             .key("dock-tooltip-name")
@@ -263,6 +317,23 @@ fn hover_label(s: &Dock) -> Option<El> {
                             .font(TOOLTIP)
                             .color(theme::text(s.theme)),
                     ),
+            )
+            .child(
+                canvas(Shape::new().fill(
+                    vec![
+                        [0.0, 0.0],
+                        [TOOLTIP_ARROW_W, 0.0],
+                        [TOOLTIP_ARROW_W / 2.0, TOOLTIP_ARROW_H],
+                    ],
+                    fill,
+                ))
+                .key("dock-tooltip-arrow")
+                .absolute(
+                    max_w / 2.0 - TOOLTIP_ARROW_W / 2.0,
+                    TOOLTIP_H - TOOLTIP_ARROW_TUCK,
+                )
+                .w(TOOLTIP_ARROW_W)
+                .h(TOOLTIP_ARROW_H),
             ),
     )
 }

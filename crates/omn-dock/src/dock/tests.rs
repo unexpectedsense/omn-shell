@@ -1945,6 +1945,87 @@ fn the_hovered_icon_shows_its_name_above_the_peak_and_tooltip_off_hides_it() {
     assert!(rt.presented("dock-tooltip").is_none());
 }
 
+/// The label's bubble must sit exactly over the icon it names: its centre is that icon's
+/// presented centre, on every frame of the spread.
+fn assert_label_welded(rt: &Runtime<Dock>, item: usize, frame: usize) {
+    let icon = rt
+        .presented(&format!("dock-item-{item}"))
+        .expect("the icon")
+        .0;
+    let bubble = rt.presented("dock-tooltip").expect("the label").0;
+    let icon_x = icon[0] + icon[2] / 2.0;
+    let label_x = bubble[0] + bubble[2] / 2.0;
+    assert!(
+        close(label_x, icon_x),
+        "frame {frame}: the label centre {label_x} left its icon centre {icon_x}"
+    );
+}
+
+#[test]
+fn the_hover_label_stays_welded_to_its_icon_through_the_spread() {
+    let g = Geometry::from_icon_size(24.0, EXPANSION)
+        .with_items(3)
+        .with_tooltip(true);
+    let mut dock = Dock::new(g, Magnify::Full).with_apps(apps::fixtures::apps(3));
+    dock.settle(Some(g.item_center(1)));
+    let mut rt = runtime(dock);
+    rt.frame(0.0);
+
+    // A move inside slot 1 is live-only: the view never re-runs, so only a bound label can
+    // follow the peak as it slides with the pointer.
+    let y = g.headroom() + g.pill_h() / 2.0;
+    rt.pointer_move(g.item_center(1) + g.icon * 0.25, y);
+    for frame in 0..6 {
+        rt.frame(1.0 / 60.0);
+        assert_label_welded(&rt, 1, frame);
+    }
+    settle_frames(&mut rt);
+    assert_label_welded(&rt, 1, 6);
+
+    // Crossing to the third icon re-runs the view and spreads the row: the label must ride its
+    // own icon instead of landing at once where that icon will end up.
+    rt.pointer_move(g.item_center(2), y);
+    for frame in 7..15 {
+        rt.frame(1.0 / 60.0);
+        assert_label_welded(&rt, 2, frame);
+    }
+    settle_frames(&mut rt);
+    assert_label_welded(&rt, 2, 15);
+}
+
+/// The bubble's tail: a downward triangle centred under it and pointing at its icon, tucked
+/// into the bubble's bottom edge so the two read as one shape.
+#[test]
+fn the_hover_label_has_a_tail_that_points_at_its_icon() {
+    let g = Geometry::from_icon_size(24.0, EXPANSION)
+        .with_items(3)
+        .with_tooltip(true);
+    let mut dock = Dock::new(g, Magnify::Full).with_apps(apps::fixtures::apps(3));
+    dock.settle(Some(g.item_center(1)));
+    let mut rt = runtime(dock);
+    rt.frame(0.0);
+
+    let bubble = rt.presented("dock-tooltip").expect("the label").0;
+    let tail = rt.presented("dock-tooltip-arrow").expect("the tail").0;
+    let icon = rt.presented("dock-item-1").expect("the icon").0;
+    assert!(
+        close(tail[0] + tail[2] / 2.0, icon[0] + icon[2] / 2.0),
+        "the tail points at its icon"
+    );
+    assert!(
+        close(tail[0] + tail[2] / 2.0, bubble[0] + bubble[2] / 2.0),
+        "the tail hangs under the bubble's centre"
+    );
+    assert!(
+        close(tail[1], bubble[1] + bubble[3] - TOOLTIP_ARROW_TUCK),
+        "the tail tucks into the bubble's bottom edge"
+    );
+    assert!(
+        tail[1] + tail[3] <= icon[1] + 0.01,
+        "the tail's tip clears the peak by the tip gap"
+    );
+}
+
 /// The text the hover label draws, read from the tree the last frame presented.
 fn tooltip_name(rt: &Runtime<Dock>) -> Option<String> {
     rt.elements()
