@@ -7,9 +7,10 @@
 //!
 //! Each pin is an app id. Its `.desktop` entry is looked up by `<id>.desktop` (case-insensitively)
 //! in `$XDG_DATA_HOME/applications` and then every `$XDG_DATA_DIRS/*/applications`, falling back
-//! to a matching `Name`; the entry supplies `Name`, `Icon`, `Exec` and `StartupWMClass`. The
-//! `Icon` name travels through the GTK icon theme (`gtk-icon-theme-name` from `gtk-4.0` or
-//! `gtk-3.0` `settings.ini`, default `hicolor`), its `Inherits` chain, then `$XDG_DATA_HOME/icons`,
+//! to a matching `Name` and then a matching `StartupWMClass`; the entry supplies `Name`, `Icon`,
+//! `Exec` and `StartupWMClass`. The `Icon` name travels through the GTK icon theme
+//! (`gtk-icon-theme-name` from `gtk-4.0` or `gtk-3.0` `settings.ini`, default `hicolor`), its
+//! `Inherits` chain, then `$XDG_DATA_HOME/icons`,
 //! `~/.icons`, `<XDG_DATA_DIRS>/icons` and their `pixmaps`, probing `scalable/apps`, the sized
 //! `apps` directories from 512 down to 16, flat `apps` and `pixmaps`. The icon is drawn in its
 //! theme box into the item square, with no per-pixel ink crop, exactly where AGS draws it; a
@@ -68,13 +69,13 @@
 //!
 //! A secondary press opens that entry's window menu, its own overlay per display: a snapshot at
 //! open of the entry's windows, the focused one marked, then `Pin It`/`Unpin It` and, with
-//! windows, `Close`. Escape, a press outside, a window opened or closed, a row change, a reload, a
-//! hide or any action closes it, and a focus change only moves the mark. The row is dynamic — the
-//! pins in `pinnedApps` order, then one entry per unpinned app that has a window — so an opening
-//! window widens the surface and its close narrows it again. `Pin It` is the only file write on a
-//! press path: one read of `dock.jsonc` and one atomic rewrite of the `pinnedApps` array, after
-//! which the watcher reloads it. A scene, a headless run or a session with no window manager starts
-//! none of it.
+//! windows, `Close`. Escape, a press outside, a change in the entry's window count, a row
+//! change, a reload, a hide or any action closes it, and a focus change only moves the mark.
+//! The row is dynamic — the pins in `pinnedApps` order, then one entry per unpinned app that has
+//! a window — so an opening window widens the surface and its close narrows it again. `Pin It` is
+//! the only file write on a press path: one read of `dock.jsonc` and one atomic rewrite of the
+//! `pinnedApps` array, after which the watcher reloads it. A scene, a headless run or a session
+//! with no window manager starts none of it.
 //!
 //! ```sh
 //! cargo run -p omn-dock
