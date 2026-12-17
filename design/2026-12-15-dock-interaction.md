@@ -353,10 +353,10 @@ computed on the press path but neither the focus nor the spawn happens there: `w
   binding of its own started from the previous entry's position and sprang across the row when the
   hover crossed icons; AGS keeps one label and moves it to the tick's `states[focus].x`
   (`lib/magnifier.ts:705-714`, read in source), so it lands on the new icon and then tracks it.
-  Style: radius 3 pt (AGS `--omn-tooltip-radius: 3px`), 10 pt horizontal padding (two more than
-  the reference's 8, which gives the 11 pt name more air), a 1 pt `theme::border` outline, the
-  panel fill, 11 pt text and a `theme::shadow()` drop shadow of `0 4px 28px rgba(0, 0, 0, 0.45)`
-  (AGS `--omn-glass-shadow`; the scss was read in source). The tail is a 12 x 7 pt downward
+  Style: radius 3 pt (AGS `--omn-tooltip-radius: 3px`), 13 pt horizontal padding (well over
+  the reference's 8: the owner wanted more air around the 11 pt name), a 1 pt `theme::border`
+  outline, the panel fill, 11 pt text and a `theme::shadow()` drop shadow of `0 4px 28px rgba(0,
+  0, 0, 0.45)` (AGS `--omn-glass-shadow`; the scss was read in source). The tail is a 12 x 7 pt downward
   triangle centred under the bubble, drawn after it and tucked 2 pt into its edge — one point less
   than AGS's `margin-top: -3px`, which hangs the visible tail a touch lower — with its two lower
   edges stroked 1 pt in the bubble's border and its top edge left borderless so it merges with the
