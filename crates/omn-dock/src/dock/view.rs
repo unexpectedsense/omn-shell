@@ -290,8 +290,9 @@ fn hover_label(s: &Dock, i: usize) -> Option<El> {
         g.window_h() - (g.pad_bottom + g.peak() + g.rise_max() + TOOLTIP_TIP_GAP + TOOLTIP_BOX_H);
     let fill = theme::pill(false, s.theme);
 
-    // The bubble, then its tail: a downward triangle tucked into the bubble's bottom edge so the
-    // border never shows a seam between them, as AGS paints its arrow after the bubble.
+    // The bubble, then its tail: a downward triangle tucked into the bubble's bottom edge and
+    // outlined on its own lower sides, so it reads as the bubble's point with no seam where they
+    // meet (AGS paints its arrow after the bubble).
     Some(
         col()
             .key("dock-tooltip-row")
@@ -319,14 +320,31 @@ fn hover_label(s: &Dock, i: usize) -> Option<El> {
                     ),
             )
             .child(
-                canvas(Shape::new().fill(
-                    vec![
-                        [0.0, 0.0],
-                        [TOOLTIP_ARROW_W, 0.0],
-                        [TOOLTIP_ARROW_W / 2.0, TOOLTIP_ARROW_H],
-                    ],
-                    fill,
-                ))
+                // The tail: a downward triangle filled with the bubble's own colour, then its
+                // two lower edges outlined so it reads as the bubble's point rather than a patch
+                // stuck under it; the top edge stays borderless where it meets the bubble, as in
+                // AGS's arrow SVG. The outline starts exactly at the bubble's bottom edge and is
+                // inset by half its width so the canvas does not clip it.
+                canvas(
+                    Shape::new()
+                        .fill(
+                            vec![
+                                [0.0, 0.0],
+                                [TOOLTIP_ARROW_W, 0.0],
+                                [TOOLTIP_ARROW_W / 2.0, TOOLTIP_ARROW_H],
+                            ],
+                            fill,
+                        )
+                        .stroke(
+                            vec![
+                                [0.5, TOOLTIP_ARROW_TUCK],
+                                [TOOLTIP_ARROW_W / 2.0, TOOLTIP_ARROW_H - 0.5],
+                                [TOOLTIP_ARROW_W - 0.5, TOOLTIP_ARROW_TUCK],
+                            ],
+                            1.0,
+                            theme::border(false, s.theme),
+                        ),
+                )
                 .key("dock-tooltip-arrow")
                 .absolute(
                     max_w / 2.0 - TOOLTIP_ARROW_W / 2.0,

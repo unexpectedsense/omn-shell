@@ -2020,9 +2020,12 @@ fn the_hover_label_has_a_tail_that_points_at_its_icon() {
         close(tail[1], bubble[1] + bubble[3] - TOOLTIP_ARROW_TUCK),
         "the tail tucks into the bubble's bottom edge"
     );
+    let tail_tip = tail[1] + tail[3];
+    let icon_top = icon[1];
+    // The icon rect is snapped to a whole point, so allow a quarter point of slack.
     assert!(
-        tail[1] + tail[3] <= icon[1] + 0.01,
-        "the tail's tip clears the peak by the tip gap"
+        (tail_tip - (icon_top - TOOLTIP_TIP_GAP)).abs() < 0.25,
+        "the tail's tip {tail_tip} must land one tip gap above the peak {icon_top}"
     );
 }
 

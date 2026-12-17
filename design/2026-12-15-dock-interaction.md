@@ -353,13 +353,16 @@ computed on the press path but neither the focus nor the spawn happens there: `w
   binding of its own started from the previous entry's position and sprang across the row when the
   hover crossed icons; AGS keeps one label and moves it to the tick's `states[focus].x`
   (`lib/magnifier.ts:705-714`, read in source), so it lands on the new icon and then tracks it.
-  Style: radius 3 pt (AGS `--omn-tooltip-radius: 3px`), 8 pt horizontal padding, a 1 pt
-  `theme::border` outline, the panel fill, 11 pt text and a `theme::shadow()` drop shadow of `0
-  4px 28px rgba(0, 0, 0, 0.45)` (AGS `--omn-glass-shadow`; the scss was read in source). The tail
-  is a 12 x 7 pt downward triangle centred under the bubble, tucked 3 pt into its edge and drawn
-  after it so the border shows no seam (AGS's `assets/tooltip-arrow.svg` at 12 px and
-  `margin-top: -3px`, read in source); this Rune rev has no negative margins, so the tail is an
-  absolutely positioned `canvas` inside the row. The label shows only while the pointer is inside
+  Style: radius 3 pt (AGS `--omn-tooltip-radius: 3px`), 10 pt horizontal padding (two more than
+  the reference's 8, which gives the 11 pt name more air), a 1 pt `theme::border` outline, the
+  panel fill, 11 pt text and a `theme::shadow()` drop shadow of `0 4px 28px rgba(0, 0, 0, 0.45)`
+  (AGS `--omn-glass-shadow`; the scss was read in source). The tail is a 12 x 7 pt downward
+  triangle centred under the bubble, drawn after it and tucked 2 pt into its edge — one point less
+  than AGS's `margin-top: -3px`, which hangs the visible tail a touch lower — with its two lower
+  edges stroked 1 pt in the bubble's border and its top edge left borderless so it merges with the
+  bubble (AGS's `assets/tooltip-arrow.svg` strokes only those diagonals, read in source). This
+  Rune rev has no negative margins, so the tail is an absolutely positioned `canvas` inside the
+  row, and the stroke is inset half a point so the canvas does not clip it. The label shows only while the pointer is inside
   and over a slot, and only when `tooltip` is on; the entry's name is the `.desktop` `Name`, else
   the id.
 - The dot draws in the indicator strip under the icon: one 3 pt circle, for an entry with at least
