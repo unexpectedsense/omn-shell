@@ -340,8 +340,8 @@ computed on the press path but neither the focus nor the spawn happens there: `w
 - The label draws above the tallest drawn icon at a fixed y, as AGS does (`tooltipTipFromBottom`,
   `widget/dock.tsx:149-151`, read in source): the tip of its tail sits at `pad_bottom + peak +
   rise_max + TOOLTIP_TIP_GAP` from the surface bottom, with `TOOLTIP_TIP_GAP = 4.0`. The box is
-  the 20 pt bubble plus the tail's 7 pt less the 3 it tucks into the bubble (`TOOLTIP_BOX_H =
-  24.0`), and it does not follow a single icon's rise. The bubble centres on the icon's rest
+  the 24 pt bubble plus the tail's 7 pt less the 2 it tucks into the bubble (`TOOLTIP_BOX_H =
+  29.0`), and it does not follow a single icon's rise. The bubble centres on the icon's rest
   centre and is not clamped as a whole row: sliding the row back inside the surface would put the
   tail off the icon it names. Its width is capped at `min(0.6 * surface, 2 * min(centre, surface
   - centre))` instead, so a name near either end truncates before the box reaches the edge and the
@@ -353,18 +353,19 @@ computed on the press path but neither the focus nor the spawn happens there: `w
   binding of its own started from the previous entry's position and sprang across the row when the
   hover crossed icons; AGS keeps one label and moves it to the tick's `states[focus].x`
   (`lib/magnifier.ts:705-714`, read in source), so it lands on the new icon and then tracks it.
-  Style: radius 3 pt (AGS `--omn-tooltip-radius: 3px`), 13 pt horizontal padding (well over
-  the reference's 8: the owner wanted more air around the 11 pt name), a 1 pt `theme::border`
-  outline, the panel fill, 11 pt text and a `theme::shadow()` drop shadow of `0 4px 28px rgba(0,
-  0, 0, 0.45)` (AGS `--omn-glass-shadow`; the scss was read in source). The tail is a 12 x 7 pt downward
+  Style: radius 3 pt (AGS `--omn-tooltip-radius: 3px`), an 11 pt horizontal padding and a 24 pt
+  bubble (about five points above and below the 13.75 pt line: the owner read the reference's
+  tight 8 px hug as cramped, then 13 pt a side as excessive), a 1 pt `theme::border` outline, the
+  panel fill, 11 pt text and a `theme::shadow()` drop shadow of `0 4px 28px rgba(0, 0, 0, 0.45)`
+  (AGS `--omn-glass-shadow`; the scss was read in source). The tail is a 12 x 7 pt downward
   triangle centred under the bubble, drawn after it and tucked 2 pt into its edge — one point less
   than AGS's `margin-top: -3px`, which hangs the visible tail a touch lower — with its two lower
   edges stroked 1 pt in the bubble's border and its top edge left borderless so it merges with the
   bubble (AGS's `assets/tooltip-arrow.svg` strokes only those diagonals, read in source). This
   Rune rev has no negative margins, so the tail is an absolutely positioned `canvas` inside the
-  row, and the stroke is inset half a point so the canvas does not clip it. The label shows only while the pointer is inside
-  and over a slot, and only when `tooltip` is on; the entry's name is the `.desktop` `Name`, else
-  the id.
+  row, and the stroke is inset half a point so the canvas does not clip it. The label shows only
+  while the pointer is inside and over a slot, and only when `tooltip` is on; the entry's name is
+  the `.desktop` `Name`, else the id.
 - The dot draws in the indicator strip under the icon: one 3 pt circle, for an entry with at least
   one matching window, when `dots` is on. The strip is 6 pt deep in AGS's running order — 2 pt from
   the pill's bottom to the dot, the 3 pt dot, 1 pt of air up to the icon's base (`ICON_BOTTOM_PAD`

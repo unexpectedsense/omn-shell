@@ -64,16 +64,17 @@ pub(crate) const ITEM_RADIUS_RATIO: f32 = 0.28;
 pub(crate) const TOOLTIP_HEADROOM: f32 = 34.0;
 /// The air between the tallest drawn icon and the label's bottom edge.
 pub(crate) const TOOLTIP_TIP_GAP: f32 = 4.0;
-/// The label's box height: one line of 11 pt text centred in it.
-pub(crate) const TOOLTIP_H: f32 = 20.0;
+/// The label's box height: one 13.75 pt line of text centred with about five points above and
+/// below, which is the air the owner asked for after reading 20 pt as cramped.
+pub(crate) const TOOLTIP_H: f32 = 24.0;
 
 /// The bubble's corner radius: AGS's `--omn-tooltip-radius` of 3 px, much tighter than the
 /// pill's 5/24, so the label reads as a bubble and not as a second panel.
 pub(crate) const TOOLTIP_RADIUS: f32 = 3.0;
 
-/// The bubble's horizontal padding, hugging the name: 13 pt, roomier than AGS's 8 px for the
-/// 11 pt face. The owner read the reference's tight hug as cramped at this size.
-pub(crate) const TOOLTIP_PAD_X: f32 = 13.0;
+/// The bubble's horizontal padding, hugging the name: 11 pt, between AGS's tight 8 px and the
+/// 13 the owner read as excessive at this size.
+pub(crate) const TOOLTIP_PAD_X: f32 = 11.0;
 
 /// The tail's width and height. AGS draws a 50x27 SVG at 12 px, which is 12 wide and about 6.5
 /// tall; this keeps the same proportions at a size that still reads at 24 pt icons.
