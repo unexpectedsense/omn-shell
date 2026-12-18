@@ -185,7 +185,9 @@ pub(crate) fn view(s: &Dock, _cx: &mut Cx<Dock>) -> El {
     // itself would start from the previous item's position and spring across the row, out of time
     // with the icon it names; AGS keeps one label and moves it to the tick's own
     // `states[focus].x`, so it lands on the new icon and then tracks it.
-    if s.tooltip {
+    // The open card owns the air above the icon: the label would sit in the card's place, so it
+    // waits for the close to come back.
+    if s.tooltip && !s.menu_open {
         let hovered = s.pointer.and_then(|x| s.slot_at(x));
         for i in 0..s.slides.len() {
             let mut anchor = el()
@@ -410,5 +412,9 @@ fn pressed(s: &mut Dock, tx: &mut Tx) {
 fn secondary(s: &mut Dock, p: PointerPress, tx: &mut Tx) {
     s.move_pointer(p.x); // sets `pointer` and settles the pose at the press point
     s.open_menu();
-    tx.live_only();
+    // Opening freezes the row and hides the label, so the view has to run when a card really
+    // opened; a dock without a menu only moved bound values.
+    if !s.menu_open {
+        tx.live_only();
+    }
 }

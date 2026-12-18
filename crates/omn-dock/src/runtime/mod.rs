@@ -106,7 +106,15 @@ fn overlay(
     // The hub's first push decides whether the dock shows. A dock that starts with pins is
     // prewarmed here and shown by that push; an empty one starts with no surface at all and is
     // hidden before it can reserve its strip, its first show making the surface on demand.
-    app.overlay(spec.setup(Dock::setup), dock)
+    let handle = app.overlay(spec.setup(Dock::setup), dock);
+    // The menu freezes this dock while its card is up and resumes it when the card closes. The
+    // link is completed here, after both surfaces exist, and commits nothing while it is hidden.
+    let installed = handle.clone();
+    menu.update_if(move |m, _| {
+        m.set_dock(installed.clone());
+        false
+    });
+    handle
 }
 
 pub(crate) fn run(start_wm: bool) {

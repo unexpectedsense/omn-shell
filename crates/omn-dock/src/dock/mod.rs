@@ -222,6 +222,13 @@ pub(crate) struct Dock {
     /// This display's window menu: its own overlay, created hidden and shown by a secondary
     /// press. The runtime installs it; the scenes and the tests leave it `None`.
     pub(crate) menu: Option<OverlayHandle<menu::Menu>>,
+    /// The card is up: the row keeps the pose the card was placed over and ignores the pointer,
+    /// so moving up to the card never collapses the magnification under it. The card's close
+    /// resumes it through [`Self::resume`].
+    pub(crate) menu_open: bool,
+    /// The pointer input the open card held back: `Some(None)` for a leave, `Some(Some(x))` for a
+    /// move. Only the last one matters, and the close applies it.
+    deferred: Option<Option<f32>>,
     /// A frozen pose from a real exit sequence, painted verbatim by the view. Only the exit
     /// snapshots set it; the live dock and the settled scenes leave it `None`.
     pub(crate) capture: Option<Capture>,
@@ -276,6 +283,8 @@ impl Dock {
             display_w: 0.0,
             display_h: 0.0,
             menu: None,
+            menu_open: false,
+            deferred: None,
             capture: None,
             scales: pose.bell.iter().map(|s| Live::new(*s)).collect(),
             expansion: Live::new(pose.expansion),
@@ -619,12 +628,56 @@ impl Dock {
 
     /// The pointer moved over the band: retarget the curve.
     pub(crate) fn move_pointer(&mut self, x: f32) {
+        // An open card freezes the reaction to the mouse: the row keeps the pose the card was
+        // placed over while the pointer travels up to it. The close applies the last input.
+        if self.menu_open {
+            self.deferred = Some(Some(x));
+            return;
+        }
         self.aim(Some(x), false);
     }
 
-    /// The pointer left the band: the row eases back to rest.
+    /// The pointer left the band: the row eases back to rest, unless an open card holds it.
     pub(crate) fn rest(&mut self) {
+        if self.menu_open {
+            self.deferred = Some(None);
+            return;
+        }
         self.aim(None, false);
+    }
+
+    /// The card closed: resume the reaction to the pointer from whatever it last did while the
+    /// card was up. A held move re-aims the row there, a held leave rests it, and with no input
+    /// held back the row keeps the pose the card froze (Escape with the pointer still on the
+    /// icon). Returns whether the close changes what the view draws: the label the card hid comes
+    /// back, and a close that leaves nothing to draw asks for no frame.
+    pub(crate) fn resume(&mut self) -> bool {
+        if !self.menu_open {
+            return false;
+        }
+        self.menu_open = false;
+        match self.deferred.take() {
+            Some(None) => {
+                self.aim(None, false);
+                true
+            }
+            Some(Some(x)) => {
+                self.aim(Some(x), false);
+                true
+            }
+            // The card hid the label where it stood; closing shows it again.
+            None => self.tooltip,
+        }
+    }
+
+    /// The menu's close, as its overlay queues it: [`Self::resume`] plus the pointer row's poll
+    /// wake, because the held input lands on the gain ramp, not on a spring of its own.
+    pub(crate) fn menu_closed(&mut self, tx: &mut rune::Tx) -> bool {
+        let resumed = self.resume();
+        if resumed && self.anchor == Anchor::Pointer {
+            tx.request_poll();
+        }
+        resumed
     }
 
     /// The settled state for a pointer, for previews and tests.
@@ -705,11 +758,30 @@ impl Dock {
         self.last_action = Some(action);
     }
 
+    /// The icon's drawn span and top for the menu, at the settled pose a press at `x` measures:
+    /// `(left, width, top)`, the first two in display points from the display's left edge and the
+    /// top measured from its bottom edge. The press measures the settled pose, not the frame
+    /// mid-animation, so the card's edges agree with the icon once the row comes to rest.
+    ///
+    /// The square scales from its bottom centre, so its top rises by `icon * (1 - total)` and the
+    /// slot's own lift is its rise.
+    fn menu_anchor(&self, slot: usize, x: f32) -> (f32, f32, f32) {
+        let pose = self.geometry.pose_with(Some(x), self.mode, self.anchor);
+        let [centre, width] = pose.slots[slot];
+        let rest = self.geometry.item_rects()[slot][1];
+        let icon = self.geometry.icon;
+        let top =
+            self.geometry.window_h() - (rest + icon - icon * pose.total[slot] - pose.rises[slot]);
+        (self.display_centre(centre - width / 2.0), width, top)
+    }
+
     /// The secondary press on the band: open this display's menu over the icon under the pointer.
     ///
     /// Every step reads cached state — the slot, the entry, the windows the join already holds,
     /// the settled pose, the icon's rest rect — and the only calls that leave this function are
-    /// the handle's, each of which queues its work. A press on the pill's padding opens nothing.
+    /// the handle's, each of which queues its work. The card lands on the icon's drawn left edge
+    /// with its tail on the icon's centre, and the row freezes until the card closes. A press on
+    /// the pill's padding opens nothing.
     pub(crate) fn open_menu(&mut self) {
         let Some(x) = self.pointer else {
             return;
@@ -721,25 +793,22 @@ impl Dock {
             return;
         };
         let windows = self.matching(slot);
-        // The settled pose, not a frame mid-animation: the press measures where the row comes to
-        // rest, so the card lands above the icon the pointer will be over.
-        let pose = self.geometry.pose_with(Some(x), self.mode, self.anchor);
-        // The icon's drawn top from the display's bottom edge. The square scales from its bottom
-        // centre, so its top rises by `icon * (1 - total)` and the slot's own lift is its rise.
-        let rest = self.geometry.item_rects()[slot][1];
-        let icon = self.geometry.icon;
-        let top =
-            self.geometry.window_h() - (rest + icon - icon * pose.total[slot] - pose.rises[slot]);
+        let (item_left, item_width, top) = self.menu_anchor(slot, x);
         let card = menu::height(windows.len());
         let (place, arrow) = menu::placement(
+            item_left,
+            item_width,
             top,
-            self.display_centre(pose.slots[slot][0]),
             card,
             (self.display_w, self.display_h),
         );
         let Some(handle) = self.menu.clone() else {
             return;
         };
+        // The card is about to cover the label's place and the pointer is about to leave the
+        // row: freeze both until the card closes.
+        self.menu_open = true;
+        self.deferred = None;
         handle.update(move |m, _| m.open(entry, windows, arrow));
         // Resize before placing and showing, so the surface is already the card's height when it
         // maps; all of them land in one event-loop turn.

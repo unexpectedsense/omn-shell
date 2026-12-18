@@ -300,11 +300,22 @@ computed on the press path but neither the focus nor the spawn happens there: `w
   `MENU_TAIL_H = 10.0`, `MENU_GAP = 6.0`. The card is `pad + title + rows + separator + actions +
   pad`, where `rows` is one `No windows` row or one row per window and `actions` is
   `Pin It`/`Unpin It` plus `Close` only when windows exist.
-- `menu::placement(item_top, item_centre, item_half_width, display) -> (Rect, arrow_x)` is pure.
-  `x` centres the card over the item and clamps it inside `MENU_GAP` from either display edge;
-  `y` puts the tail's tip `MENU_GAP` above the tallest drawn icon, so the menu clears the
-  magnification. `arrow_x` is the item centre inside the card, clamped so the tail never folds flat
-  against a corner.
+- `menu::placement(item_left, item_width, item_top, display) -> (Rect, arrow_x)` is pure. `x` puts
+  the card's left edge on the icon's drawn left edge, as AGS's `popupAlign` does
+  (`lib/popup-layout.ts`, read in source); when that would run past the right display edge the card
+  flips, its right edge on the icon's right edge, and either way it is clamped `MENU_GAP` inside
+  both edges. `y` puts the tail's tip `MENU_GAP` above the tallest drawn icon, so the menu clears
+  the magnification. `arrow_x` is the icon's centre inside the card (AGS computes the same
+  `itemCenter - marginLeft`), clamped so the tail never folds flat against a corner — a clamp that
+  only a display narrower than the card can reach.
+- The card freezes the dock: `Dock::menu_open` makes `move_pointer`/`rest` store the input in
+  `deferred` instead of aiming, so the row keeps the pose the card was placed over while the
+  pointer travels up to it, and the hover label is not drawn under the card. Every close — a row,
+  `Pin It`/`Close`, Escape, an outside press, the hub's own — reaches the dock through the handle
+  the runtime hands `Menu::set_dock`, and `Dock::resume` applies the held input: a move re-aims
+  there, a leave rests the row, and with nothing held (Escape with the pointer still on the icon)
+  the pose stays. AGS does the same with `magnifier.setFrozen(true, false)` and its
+  `pendingMouse` (`lib/magnifier.ts:777-791`, `widget/dock.tsx:823-833`, read in source).
 - The view draws the card in the dock's theme (`theme::pill`/`border`/`label`, radius
   `PILL_RADIUS_RATIO * icon` or a fixed 5, whichever the builder keeps), a tail triangle pointing
   at the item, the title, the rows and the actions. The focused row is bold and accent-tinted, the
@@ -314,7 +325,8 @@ computed on the press path but neither the focus nor the spawn happens there: `w
   `Menu::open(entry, windows, arrow_x, placement)`, then `set_placement`, `update`, `show`,
   `request_keys` and `set_outside` with one hole over the card (plus the tail's width), so the card
   stays clickable and the catcher closes it anywhere else. The press recomputes the placement from
-  the settled pose at the pointer, not from the frame mid-animation.
+  the settled pose at the pointer, not from the frame mid-animation, so the card's edges agree with
+  the icon it names once the row comes to rest.
 - The menu is a snapshot, like AGS's: a focus change updates the mark for ids it already lists; a
   new or closed window does not change its height. A dynamic entry that leaves the row, a row
   change, a config reload, a dock hide or Escape closes it, as do every row action and the outside
@@ -421,8 +433,10 @@ the list. The `app` key stays out: AGS has no such key and the launch comes from
     `Nothing`;
   - `pins::replace_pins`: the array-only replacement, comments before and after, a string that
     contains the key, no key (the render fallback), a broken file (no write);
-  - `menu::placement`: centred, clamped at both edges, above the magnified icon, the arrow inside
-    the card; the card height for zero, one and three windows;
+  - `menu::placement`: the left edge on the icon's, the flip at the right edge, the clamp at both
+    edges, above the magnified icon, the arrow on the icon's centre and inside the card; the card
+    height for zero, one and three windows; the dock's freeze, its held move and leave, and the
+    resume that applies them;
   - `Dock::activate` with a `Fake` wm and a `Fake` launcher records the focus/argv/shell decision;
     a right press outside every slot opens nothing.
 - The row: the pins' count sets the width before their resolution lands; a dynamic row widens the

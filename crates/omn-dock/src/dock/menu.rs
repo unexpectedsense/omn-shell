@@ -20,6 +20,7 @@ use rune::{
     PointerButton, Shape, TextStyle, Tx, canvas, col, el, row, text,
 };
 
+use super::Dock;
 use super::theme::{self, Theme};
 use crate::apps::{Entry, Pin, pins::Pins};
 use crate::wm::{Window, Wm};
@@ -80,6 +81,10 @@ pub(crate) struct Menu {
     /// Where the tail points, inside the card. The placement computes it with the card's x.
     arrow_x: f32,
     handle: Option<OverlayHandle<Menu>>,
+    /// The dock this card belongs to: the overlay it freezes while open and resumes when it
+    /// closes. The runtime links the two once both surfaces exist; a menu without one (the
+    /// state's own tests) only opens and closes itself.
+    dock: Option<OverlayHandle<Dock>>,
     wm: Option<Arc<dyn Wm>>,
     pins: Option<Arc<dyn Pins>>,
     theme: Theme,
@@ -94,6 +99,7 @@ impl Menu {
             windows: Vec::new(),
             arrow_x: 0.0,
             handle: None,
+            dock: None,
             wm,
             pins,
             theme,
@@ -104,6 +110,12 @@ impl Menu {
     /// do. Without one (the tests) the state still opens and closes.
     pub(crate) fn set_handle(&mut self, handle: OverlayHandle<Menu>) {
         self.handle = Some(handle);
+    }
+
+    /// Installs the dock this card freezes: the runtime creates the menu first and hands its own
+    /// handle to it as the dock's overlay is built, so the two link in both directions.
+    pub(crate) fn set_dock(&mut self, dock: OverlayHandle<Dock>) {
+        self.dock = Some(dock);
     }
 
     /// Whether the card is showing.
@@ -169,13 +181,22 @@ impl Menu {
 
     /// Hide the card: give the keys back, drop the catcher's hole and hide the surface. It stays
     /// warm rather than closing its window, because closing drops the host and the stored handle
-    /// could never show the card again.
+    /// could never show the card again. A closed card is a no-op, so the hub can close every menu
+    /// on every push without waking a dock that was already free.
     pub(crate) fn close(&mut self) {
+        if !self.open {
+            return;
+        }
         self.open = false;
         if let Some(handle) = &self.handle {
             handle.release_keys();
             handle.set_outside(None);
             handle.hide();
+        }
+        // The row resumes on every close — a row press, Escape, an outside press or the hub's
+        // own — through the one dock that froze it.
+        if let Some(dock) = &self.dock {
+            dock.update_if(|d, tx| d.menu_closed(tx));
         }
     }
 
@@ -259,22 +280,35 @@ impl Menu {
     }
 }
 
-/// Where the card opens and where its tail points: `item_top` is the icon's drawn top measured
-/// from the display's bottom edge, `item_centre` its centre along the edge, and `display` the
-/// logical size in points. Returned in `OverlayPlacement::Rect`'s top-left space.
+/// Where the card opens and where its tail points: the icon is the span `item_left` and
+/// `item_width` (its drawn left edge and width, in display points from the left edge), `item_top`
+/// its drawn top measured from the display's bottom edge, and `display` the logical size in
+/// points. Returned in `OverlayPlacement::Rect`'s top-left space.
 ///
-/// The card centres over its item and is clamped `MENU_GAP` inside both edges; the tail's tip sits
-/// `MENU_GAP` above the tallest drawn icon, so the card clears the magnification. The arrow stays
-/// `ARROW_HALF + MENU_PAD` inside the card, so its base never folds flat against a corner.
+/// The card's left edge sits on the icon's left edge, as AGS's `popupAlign` does; when that would
+/// run past the right edge, the card flips and its right edge sits on the icon's right edge
+/// instead. Either way it stays `MENU_GAP` inside the display's edges and its tail points at the
+/// icon's centre. The tail is also kept `ARROW_HALF + MENU_PAD` inside the card, which only bites
+/// on a display narrower than the card: an icon as wide as its slot can never get under
+/// `MENU_W - ARROW_HALF - MENU_PAD` from the far edge.
 pub(crate) fn placement(
+    item_left: f32,
+    item_width: f32,
     item_top: f32,
-    item_centre: f32,
     card_height: f32,
     display: (f32, f32),
 ) -> (OverlayPlacement, f32) {
-    // A display narrower than the card keeps `clamp` legal: the card then sits at the gap.
+    let item_centre = item_left + item_width / 2.0;
+    let item_right = item_left + item_width;
+    // A display narrower than the card keeps the clamp legal: the card then sits at the gap.
     let max_x = (display.0 - MENU_W - MENU_GAP).max(MENU_GAP);
-    let x = (item_centre - MENU_W / 2.0).clamp(MENU_GAP, max_x);
+    let left = item_left.max(MENU_GAP);
+    let x = if left + MENU_W <= display.0 - MENU_GAP {
+        left
+    } else {
+        item_right - MENU_W
+    }
+    .clamp(MENU_GAP, max_x);
     let y = (display.1 - item_top - MENU_GAP - card_height).max(MENU_GAP);
     let arrow = (item_centre - x).clamp(ARROW_HALF + MENU_PAD, MENU_W - ARROW_HALF - MENU_PAD);
     (
@@ -516,32 +550,57 @@ mod tests {
     }
 
     #[test]
-    fn the_card_is_centred_clamped_and_above_the_tallest_icon() {
-        let (place, arrow) = placement(100.0, 300.0, height(2), (800.0, 600.0));
+    fn the_card_sits_on_the_icons_left_edge_and_the_tail_points_at_its_centre() {
+        // A 48 pt icon at x 300: the card takes its left edge, not its centre, and the tail
+        // lands on the icon's centre (300 + 24) inside the card (AGS `popupAlign`).
+        let (place, arrow) = placement(300.0, 48.0, 100.0, height(2), (800.0, 600.0));
         let OverlayPlacement::Rect { x, y, width, .. } = place else {
             panic!()
         };
         assert_eq!(width, MENU_W);
-        assert_eq!(x, 200.0);
+        assert_eq!(x, 300.0);
+        assert_eq!(arrow, 24.0);
         assert_eq!(y, 600.0 - 100.0 - MENU_GAP - height(2));
-        assert_eq!(arrow, 100.0);
     }
 
     #[test]
-    fn the_card_clamps_at_both_edges_and_the_arrow_stays_inside() {
-        let (left, arrow) = placement(100.0, 0.0, height(1), (800.0, 600.0));
+    fn a_card_that_would_overflow_flips_to_the_icons_right_edge() {
+        // Icon [700, 748]: its left edge would run the card past 800 - 6, so its right edge does.
+        let (place, arrow) = placement(700.0, 48.0, 100.0, height(1), (800.0, 600.0));
+        let OverlayPlacement::Rect { x, .. } = place else {
+            panic!()
+        };
+        assert_eq!(x, 748.0 - MENU_W);
+        assert_eq!(
+            arrow,
+            724.0 - x,
+            "the tail still points at the icon's centre"
+        );
+        assert!(
+            arrow + ARROW_HALF <= MENU_W - MENU_PAD,
+            "and its base stays inside the card"
+        );
+    }
+
+    #[test]
+    fn the_card_and_its_tail_stay_inside_both_display_edges() {
+        // A 2 pt icon at the very left: the card cannot go past the gap, so the tail gives way
+        // and keeps its base off the corner instead of pointing at the icon.
+        let (left, arrow) = placement(1.0, 2.0, 100.0, height(1), (800.0, 600.0));
         let OverlayPlacement::Rect { x, .. } = left else {
             panic!()
         };
         assert_eq!(x, MENU_GAP);
-        assert!(arrow > 0.0 && arrow < MENU_W);
+        assert_eq!(arrow, ARROW_HALF + MENU_PAD);
 
-        let (right, arrow) = placement(100.0, 800.0, height(1), (800.0, 600.0));
+        // A wide icon at the right edge flips the card and still leaves the tail inside.
+        let (right, arrow) = placement(690.0, 96.0, 100.0, height(1), (800.0, 600.0));
         let OverlayPlacement::Rect { x, .. } = right else {
             panic!()
         };
-        assert_eq!(x, 800.0 - MENU_W - MENU_GAP);
-        assert!(arrow > 0.0 && arrow < MENU_W);
+        assert_eq!(x, 786.0 - MENU_W);
+        assert_eq!(arrow, 738.0 - x);
+        assert!(arrow + ARROW_HALF <= MENU_W - MENU_PAD);
     }
 
     #[test]
@@ -569,7 +628,7 @@ mod tests {
 
     #[test]
     fn the_hole_is_the_whole_card_or_nothing() {
-        let (place, _) = placement(100.0, 300.0, height(2), (800.0, 600.0));
+        let (place, _) = placement(300.0, 48.0, 100.0, height(2), (800.0, 600.0));
         let OverlayPlacement::Rect {
             x,
             y,

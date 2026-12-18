@@ -2029,6 +2029,40 @@ fn the_hover_label_has_a_tail_that_points_at_its_icon() {
     );
 }
 
+/// The card owns the air above its icon: while the row is frozen the label stays hidden, and the
+/// magnified pose survives the pointer leaving for the card.
+#[test]
+fn the_hover_label_hides_and_the_row_holds_while_the_menu_is_open() {
+    let g = Geometry::from_icon_size(24.0, EXPANSION)
+        .with_items(3)
+        .with_tooltip(true);
+    let mut dock = Dock::new(g, Magnify::Full).with_apps(apps::fixtures::apps(3));
+    dock.settle(Some(g.item_center(1)));
+    dock.menu_open = true; // what `open_menu` does once the card's handle shows
+    let mut rt = runtime(dock);
+    rt.frame(0.0);
+    assert!(
+        rt.presented("dock-tooltip").is_none(),
+        "the label would sit in the card's place"
+    );
+    let icon = rt.presented("dock-item-1").expect("the icon").0;
+    assert!(icon[2] > g.icon * 1.1, "the frozen row is still magnified");
+
+    // The pointer leaves for the card. The held leave must not collapse the row under it.
+    let y = g.headroom() + g.pill_h() / 2.0;
+    rt.pointer_move(g.item_center(1), y);
+    rt.pointer_leave();
+    settle_frames(&mut rt);
+    assert_eq!(
+        rt.state.pointer,
+        Some(g.item_center(1)),
+        "the row is frozen"
+    );
+    let icon = rt.presented("dock-item-1").expect("the icon").0;
+    assert!(icon[2] > g.icon * 1.1, "and stays magnified");
+    assert!(rt.presented("dock-tooltip").is_none(), "still no label");
+}
+
 /// The text the hover label draws, read from the tree the last frame presented.
 fn tooltip_name(rt: &Runtime<Dock>) -> Option<String> {
     rt.elements()
@@ -2213,6 +2247,99 @@ fn the_menu_anchor_is_the_item_centre_in_display_points() {
         close(dock.display_centre(g.surface_w() / 2.0), 400.0),
         "the surface's middle is the display's"
     );
+}
+
+/// The card's left edge is the drawn icon's left edge and it sits above the icon's drawn top, read
+/// back from the rendered tree rather than recomputed.
+#[test]
+fn the_menu_uses_the_icons_drawn_edges() {
+    let g = Geometry::from_icon_size(24.0, EXPANSION).with_items(3);
+    let display = (800.0, 600.0);
+    let mut dock = Dock::new(g, Magnify::Full)
+        .with_apps(apps::fixtures::apps(3))
+        .with_display(display);
+    let x = g.item_center(1);
+    dock.settle(Some(x));
+    let (left, width, top) = dock.menu_anchor(1, x);
+
+    let mut rt = runtime(dock);
+    rt.frame(0.0);
+    let icon = rt.presented("dock-item-1").expect("the icon").0;
+    let display_left = (display.0 - g.surface_w()) / 2.0;
+    // The centred row snaps its offsets to whole points, so allow half a point.
+    assert!(
+        (left - (icon[0] + display_left)).abs() <= 0.5,
+        "the card's left edge {left} is the icon's drawn left edge"
+    );
+    assert!(
+        (width - icon[2]).abs() <= 0.5,
+        "the anchor's width is the icon's drawn width"
+    );
+    assert!(
+        (top - (g.window_h() - icon[1])).abs() <= 0.5,
+        "the top is the icon's drawn top, measured from the bottom edge"
+    );
+}
+
+/// The card freezes the row where it opened: the pointer travels up to the card and the row keeps
+/// the pose the card was placed over, then the close applies the last input it held back.
+#[test]
+fn an_open_menu_freezes_the_row_until_it_closes() {
+    let g = Geometry::from_icon_size(24.0, EXPANSION).with_items(5);
+    let mut dock = Dock::new(g, Magnify::Full).with_apps(apps::fixtures::apps(5));
+    dock.settle(Some(g.item_center(2)));
+    let peak = dock.total_scale(2);
+    // What `open_menu` does once the card's handle shows.
+    dock.menu_open = true;
+
+    // The pointer goes up to the card and nothing moves; a move after that is held as well.
+    dock.rest();
+    dock.move_pointer(g.item_center(4));
+    assert_eq!(
+        dock.pointer,
+        Some(g.item_center(2)),
+        "the row holds its pose"
+    );
+    assert!(close(dock.total_scale(2), peak), "and stays magnified");
+
+    // The card closes with the pointer over icon 4: the row resumes there.
+    assert!(dock.resume());
+    assert!(!dock.menu_open, "the close frees the row");
+    assert_eq!(dock.pointer, Some(g.item_center(4)));
+}
+
+/// A held leave lands on the close; Escape with the pointer still on the icon keeps the frozen
+/// pose, and only the label the card hid asks for a frame.
+#[test]
+fn a_menu_that_closes_without_new_input_keeps_the_pose() {
+    let g = Geometry::from_icon_size(24.0, EXPANSION).with_items(3);
+    let mut dock = Dock::new(g, Magnify::Full).with_apps(apps::fixtures::apps(3));
+    dock.settle(Some(g.item_center(1)));
+    dock.menu_open = true;
+    dock.rest();
+    assert_eq!(dock.pointer, Some(g.item_center(1)), "the leave is held");
+
+    let mut plain = Dock::new(g, Magnify::Full);
+    plain.settle(Some(g.item_center(1)));
+    plain.menu_open = true;
+    assert!(
+        !plain.resume(),
+        "nothing moved and no label was hidden, so the close draws nothing"
+    );
+    assert_eq!(plain.pointer, Some(g.item_center(1)));
+    assert!(!plain.resume(), "a closed menu resumes nothing");
+
+    let mut labelled = Dock::new(g.with_tooltip(true), Magnify::Full);
+    labelled.settle(Some(g.item_center(1)));
+    labelled.menu_open = true;
+    assert!(labelled.resume(), "the hidden label comes back");
+
+    let mut left = Dock::new(g, Magnify::Full);
+    left.settle(Some(g.item_center(1)));
+    left.menu_open = true;
+    left.rest();
+    assert!(left.resume());
+    assert_eq!(left.pointer, None, "the held leave rests the row");
 }
 
 #[test]

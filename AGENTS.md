@@ -117,6 +117,9 @@ and the binaries `omn-bar` and `omn-dock`. The bar's layer rule and its allowlis
 - The window menu is a snapshot taken at open: it never reads a file, and a focus mark updates in
   place while any other change closes it. The row hub (`runtime/row.rs`) owns the one push: a pin
   change and a window event each land there, and every dock and menu is fed from that push.
+- A right press freezes the row's magnification and hides the hover label for as long as the card
+  is up; every close reaches the dock through its handle and applies the pointer input it held
+  back. The card's left edge sits on the icon's, flipping to its right edge at the screen's edge.
 - The AGS dock is the reference for behaviour, not code to copy: its geometry, curve and
   interaction are recorded in `design/2026-12-11-dock-spike.md` and the roadmap.
 - `scripts/verify-dock-snapshots.sh` covers the dock's captures only; the bar's verifier and its

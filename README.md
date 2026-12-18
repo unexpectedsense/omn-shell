@@ -62,7 +62,9 @@ A left click focuses the app's first window, or launches it when none is open: t
 when it has one, then the `.desktop` `Exec`, then the id. A right click opens a card above that
 item listing the app's windows, the focused one in bold, then `Pin It`/`Unpin It` and, when there
 are windows, `Close`; pressing a window focuses it, and Escape, a press outside, a change in the
-entry's window count or a row change closes the card. Each entry with a window carries one dot in
+entry's window count or a row change closes the card. The card's left edge sits on the item's,
+flipping to the item's right edge near the screen's edge, its tail points at the item's centre, and
+the row holds its magnification while the card is up. Each entry with a window carries one dot in
 the strip under the icons, and the entry under the pointer shows its name above the peak.
 `Pin It` rewrites the `pinnedApps` array in `dock.jsonc` in place, so comments and every other key
 survive; a file with no such key is re-rendered from the parsed settings instead. The running dock
