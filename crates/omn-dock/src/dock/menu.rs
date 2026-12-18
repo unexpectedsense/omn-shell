@@ -16,8 +16,8 @@
 use std::sync::Arc;
 
 use rune::{
-    Cursor, Cx, El, Family, Key, KeyEvent, OutsideArea, OverlayHandle, OverlayPlacement,
-    PointerButton, Shape, TextStyle, Tx, canvas, col, el, row, text,
+    Cursor, Cx, El, Family, Key, KeyEvent, LineCap, OutsideArea, OverlayHandle, OverlayPlacement,
+    Path, PointerButton, Shape, TextStyle, Tx, canvas, col, el, row, text,
 };
 
 use super::Dock;
@@ -346,23 +346,82 @@ pub(crate) fn hole(place: OverlayPlacement) -> Option<OutsideArea> {
     }
 }
 
+/// The bubble's outline as one closed ring in the surface's points: the card's rounded rectangle
+/// with the tail folded into its bottom edge, so a single fill and a single stroke paint the card
+/// and its point as one figure. There is no line where they meet because there is no edge there:
+/// the ring runs along the bottom edge, detours down into the point, and comes back up.
+///
+/// The ring sits half a point inside the surface, so the 1 pt stroke (round caps and joints, which
+/// round the corners and the tip) lands on the box's edge instead of being cut by it.
+fn bubble_path(arrow: f32, card_h: f32) -> Path {
+    /// The cubic handle of a quarter circle, as a fraction of its radius.
+    const KAPPA: f32 = 0.552_284_8;
+
+    let inset = 0.5;
+    let left = inset;
+    let top = inset;
+    let right = MENU_W - inset;
+    let bottom = card_h - inset;
+    let r = MENU_RADIUS - inset;
+    let k = r * KAPPA;
+    // The tip's point; its round join reaches `MENU_TAIL_H` below the card's edge, which is the
+    // surface's bottom edge.
+    let tip = bottom + MENU_TAIL_H;
+
+    Path::new()
+        .move_to([left + r, top])
+        .line_to([right - r, top])
+        .cubic_to([right - r + k, top], [right, top + r - k], [right, top + r])
+        .line_to([right, bottom - r])
+        .cubic_to(
+            [right, bottom - r + k],
+            [right - r + k, bottom],
+            [right - r, bottom],
+        )
+        .line_to([arrow + ARROW_HALF, bottom])
+        .line_to([arrow, tip])
+        .line_to([arrow - ARROW_HALF, bottom])
+        .line_to([left + r, bottom])
+        .cubic_to(
+            [left + r - k, bottom],
+            [left, bottom - r + k],
+            [left, bottom - r],
+        )
+        .line_to([left, top + r])
+        .cubic_to([left, top + r - k], [left + r - k, top], [left + r, top])
+        .close()
+}
+
 /// The overlay's whole surface: the card and the tail under it. The rows are built from the
 /// snapshot every frame, so a focus mark lands without reopening anything.
 pub(crate) fn view(s: &Menu, _cx: &mut Cx<Menu>) -> El {
     let n = s.windows.len();
-    // The card is the overlay minus the tail's strip; the tail is the last `MENU_TAIL_H` points.
+    // The surface is the card plus the tail's strip under it; the bubble's ring folds the point
+    // into the card's own outline, so the strip is geometry, not a second figure.
     let card_h = height(n) - MENU_TAIL_H;
     let arrow = s.arrow_x;
     let title = s.entry.as_ref().map_or("", |entry| entry.name.as_str());
 
-    let mut card = col()
+    // The bubble is one shape: the fill and the stroke share the same closed ring, so the card
+    // and its point have no seam, no line across the tail's base and no mismatched outline.
+    let bubble = bubble_path(arrow, card_h);
+    let bubble = canvas(
+        Shape::new()
+            .fill_path(&bubble, theme::pill(false, s.theme))
+            .stroke_path(&bubble, 1.0, LineCap::Round, theme::border(false, s.theme)),
+    )
+    .key("menu-bubble")
+    .absolute(0.0, 0.0)
+    .w(MENU_W)
+    .h(height(n));
+
+    // The content sits over the bubble and stops at the card's edge: the tail's strip is not part
+    // of its padding, so no row is pushed into the point.
+    let mut content = col()
         .key("menu-card")
         .w(MENU_W)
         .h(card_h)
         .padding(MENU_PAD)
-        .fill(theme::pill(false, s.theme))
-        .border(1.0, theme::border(false, s.theme))
-        .radius(MENU_RADIUS)
         .child(
             row().w_full().h(MENU_TITLE_H).items_center().child(
                 text(title)
@@ -382,30 +441,19 @@ pub(crate) fn view(s: &Menu, _cx: &mut Cx<Menu>) -> El {
         .unwrap_or(lines.len());
     let (above, actions) = lines.split_at(split);
     for line in above {
-        card = card.child(card_row(s, line));
+        content = content.child(card_row(s, line));
     }
-    card = card.child(
+    content = content.child(
         el().key("menu-sep")
             .w_full()
             .h(MENU_SEPARATOR_H)
             .fill(theme::border(false, s.theme)),
     );
     for line in actions {
-        card = card.child(card_row(s, line));
+        content = content.child(card_row(s, line));
     }
 
-    col().w(MENU_W).h(height(n)).child(card).child(
-        canvas(Shape::new().fill(
-            vec![
-                [arrow - ARROW_HALF, 0.0],
-                [arrow + ARROW_HALF, 0.0],
-                [arrow, MENU_TAIL_H],
-            ],
-            theme::pill(false, s.theme),
-        ))
-        .key("menu-tail")
-        .size(MENU_W, MENU_TAIL_H),
-    )
+    col().w(MENU_W).h(height(n)).child(bubble).child(content)
 }
 
 /// One row: a control the accessibility tree names, running its own action on the press. The
@@ -488,6 +536,11 @@ mod tests {
             urgent: false,
             output: None,
         }
+    }
+
+    /// Two lengths within a sub-pixel of each other, which is all the flattened curves need.
+    fn close(a: f32, b: f32) -> bool {
+        (a - b).abs() < 0.01
     }
 
     /// A pinned fixture entry: `apps::fixtures::apps(1)`'s only element, `pinned: true`.
@@ -583,6 +636,75 @@ mod tests {
         };
         assert_eq!(h, card);
         assert_eq!(y + h, 1080.0 - 72.232 - MENU_TIP_GAP);
+    }
+
+    #[test]
+    fn the_bubble_is_one_ring_with_the_tail_folded_into_it() {
+        // One path painted with one fill and one stroke: no second widget, no line across the
+        // tail's base. The ring stays half a point inside the surface, rounds its corners and
+        // turns down into the tip under the icon.
+        let arrow = 100.0;
+        let card_h = height(2) - MENU_TAIL_H;
+        let surface_h = height(2);
+        let path = bubble_path(arrow, card_h);
+        let shape = Shape::new()
+            .fill_path(&path, theme::pill(false, Theme::Dark))
+            .stroke_path(
+                &path,
+                1.0,
+                LineCap::Round,
+                theme::border(false, Theme::Dark),
+            );
+        assert_eq!(shape.ops.len(), 2, "one fill and one stroke");
+        let [
+            rune::shape::Op::FillCompound { contours, .. },
+            rune::shape::Op::Stroke {
+                points: ring,
+                closed,
+                ..
+            },
+        ] = &shape.ops[..]
+        else {
+            panic!("the bubble is one fill and one stroke")
+        };
+        assert_eq!(contours.len(), 1, "a single contour, no separate tail");
+        assert_eq!(&contours[0], ring, "both paint the very same contour");
+        assert!(closed, "the ring closes back into itself");
+
+        let span = |f: fn(&[f32; 2]) -> f32| {
+            ring.iter()
+                .map(f)
+                .fold([f32::INFINITY, f32::NEG_INFINITY], |[lo, hi], v| {
+                    [lo.min(v), hi.max(v)]
+                })
+        };
+        let [min_x, max_x] = span(|p| p[0]);
+        let [min_y, max_y] = span(|p| p[1]);
+        assert!(
+            close(min_x, 0.5) && close(max_x, MENU_W - 0.5),
+            "half a point in"
+        );
+        assert!(close(min_y, 0.5), "the top edge is inset too");
+        assert!(
+            close(max_y, surface_h - 0.5),
+            "the tip's point ends at the surface's bottom edge"
+        );
+        assert!(
+            !ring.iter().any(|p| close(p[0], 0.5) && close(p[1], 0.5)),
+            "the corners are rounded, not square"
+        );
+        let bottom = card_h - 0.5;
+        assert!(
+            ring.iter()
+                .any(|p| close(p[0], arrow) && close(p[1], bottom + MENU_TAIL_H)),
+            "the ring turns down into the tip under the icon"
+        );
+        assert!(
+            !ring.iter().any(|p| close(p[1], bottom)
+                && p[0] > arrow - ARROW_HALF + 0.01
+                && p[0] < arrow + ARROW_HALF - 0.01),
+            "no point crosses the tail's base, so no line can close it off"
+        );
     }
 
     #[test]
@@ -794,17 +916,21 @@ mod tests {
     }
 
     #[test]
-    fn the_card_is_the_overlay_minus_its_tail_under_it() {
+    fn the_bubble_draws_the_whole_surface_and_the_content_stops_at_the_card() {
         let (menu, size) = opened_render(pinned(), vec![window("1", true)]);
         let mut rt = Runtime::new(menu, view, size, Env::new(true, 1.0));
         rt.frame(0.0);
-        let card = rt.presented("menu-card").expect("the card renders").0;
-        assert_eq!(card, [0.0, 0.0, MENU_W, height(1) - MENU_TAIL_H]);
-        let tail = rt.presented("menu-tail").expect("the tail renders").0;
+        let bubble = rt.presented("menu-bubble").expect("the bubble renders").0;
         assert_eq!(
-            tail,
-            [0.0, height(1) - MENU_TAIL_H, MENU_W, MENU_TAIL_H],
-            "the tail draws in the last strip"
+            bubble,
+            [0.0, 0.0, MENU_W, height(1)],
+            "one shape draws the card and its point"
+        );
+        let card = rt.presented("menu-card").expect("the content renders").0;
+        assert_eq!(
+            card,
+            [0.0, 0.0, MENU_W, height(1) - MENU_TAIL_H],
+            "the rows keep the bubble's padding and never enter the tail's strip"
         );
         // The padding, the title and the one window row push the pin action under the separator.
         let pin = rt.presented("menu-pin").expect("the pin row renders").0;

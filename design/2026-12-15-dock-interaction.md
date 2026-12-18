@@ -320,10 +320,19 @@ computed on the press path but neither the focus nor the spawn happens there: `w
   the pose stays. AGS does the same with `magnifier.setFrozen(true, false)` and its
   `pendingMouse` (`lib/magnifier.ts:777-791`, `widget/dock.tsx:823-833`, read in source).
 - The view draws the card in the dock's theme (`theme::pill`/`border`/`label`, radius
-  `PILL_RADIUS_RATIO * icon` or a fixed 5, whichever the builder keeps), a tail triangle pointing
-  at the item, the title, the rows and the actions. The focused row is bold and accent-tinted, the
-  others plain; long names and titles are truncated with `…` at the measured width. Every row is a
-  control with a label, so the accessibility tree names it.
+  `PILL_RADIUS_RATIO * icon` or a fixed 5, whichever the builder keeps), the title, the rows and
+  the actions. The focused row is bold and accent-tinted, the others plain; long names and titles
+  are truncated with `…` at the measured width. Every row is a control with a label, so the
+  accessibility tree names it.
+- The bubble is one shape, not a card plus a tail widget: `bubble_path` builds a single closed ring
+  in the surface's points — the rounded rectangle with the point folded into its bottom edge,
+  inset half a point so the 1 pt stroke lands on the box's edge instead of being cut by it — and
+  the view paints that one ring with one `fill_path` and one `stroke_path` (1 pt, `LineCap::Round`,
+  so the corners and the tip read round). One fill means the card and the point share a colour with
+  no seam; one stroke means there is no line across the tail's base, because the ring simply
+  detours around the point instead of meeting an edge there. AGS hangs an SVG arrow under the card
+  with a negative margin for the same look; a single path is what this dock draws. The content is
+  a separate box the size of the card, padded `MENU_PAD`, so no row enters the tail's strip.
 - Opening: the right press finds the slot, clones the entry and the windows that match it, calls
   `Menu::open(entry, windows, arrow_x, placement)`, then `set_placement`, `update`, `show`,
   `request_keys` and `set_outside` with one hole over the card (plus the tail's width), so the card
@@ -438,8 +447,10 @@ the list. The `app` key stays out: AGS has no such key and the launch comes from
     contains the key, no key (the render fallback), a broken file (no write);
   - `menu::placement`: the left edge on the icon's, the flip at the right edge, the clamp at both
     edges, the tail's tip `MENU_TIP_GAP` over the magnified icon, the arrow on the icon's centre
-    and inside the card; the card height for zero, one and three windows; the dock's freeze, its
-    held move and leave, and the resume that applies them;
+    and inside the card; the card height for zero, one and three windows; the bubble as one ring
+    (one fill and one stroke over the same contour, inset half a point, rounded corners, the tip
+    on the surface's bottom edge and no point across its base); the dock's freeze, its held move
+    and leave, and the resume that applies them;
   - `Dock::activate` with a `Fake` wm and a `Fake` launcher records the focus/argv/shell decision;
     a right press outside every slot opens nothing.
 - The row: the pins' count sets the width before their resolution lands; a dynamic row widens the
