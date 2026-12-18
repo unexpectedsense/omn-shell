@@ -297,15 +297,18 @@ computed on the press path but neither the focus nor the spawn happens there: `w
   same unique-per-display shape the bar uses). Created hidden at the one-row height; an open
   resizes it to the card it is about to show before placing and showing it.
 - `MENU_W = 200.0` (AGS), `MENU_PAD = 8.0`, `MENU_ROW_H = 24.0`, `MENU_TITLE_H = 22.0`,
-  `MENU_TAIL_H = 10.0`, `MENU_GAP = 6.0`. The card is `pad + title + rows + separator + actions +
-  pad`, where `rows` is one `No windows` row or one row per window and `actions` is
-  `Pin It`/`Unpin It` plus `Close` only when windows exist.
+  `MENU_TAIL_H = 10.0`, `MENU_GAP = 6.0`, `MENU_TIP_GAP = 10.0`. The card is `pad + title + rows +
+  separator + actions + pad`, where `rows` is one `No windows` row or one row per window and
+  `actions` is `Pin It`/`Unpin It` plus `Close` only when windows exist.
 - `menu::placement(item_left, item_width, item_top, display) -> (Rect, arrow_x)` is pure. `x` puts
   the card's left edge on the icon's drawn left edge, as AGS's `popupAlign` does
   (`lib/popup-layout.ts`, read in source); when that would run past the right display edge the card
   flips, its right edge on the icon's right edge, and either way it is clamped `MENU_GAP` inside
-  both edges. `y` puts the tail's tip `MENU_GAP` above the tallest drawn icon, so the menu clears
-  the magnification. `arrow_x` is the icon's centre inside the card (AGS computes the same
+  both edges. `item_top` is the drawn top of the icon at its magnified peak — `Dock::menu_anchor`
+  reads it from the settled pose — and `y` puts the tail's tip `MENU_TIP_GAP` above it, so the card
+  clears the zoomed square rather than hugging a rest-height one. AGS's own tip sits about 1.3 px
+  over the item (`widget/popup-menu.tsx:142-143`, read in source); this dock reads 6 as sitting on
+  the icon and uses 10. `arrow_x` is the icon's centre inside the card (AGS computes the same
   `itemCenter - marginLeft`), clamped so the tail never folds flat against a corner — a clamp that
   only a display narrower than the card can reach.
 - The card freezes the dock: `Dock::menu_open` makes `move_pointer`/`rest` store the input in
@@ -434,9 +437,9 @@ the list. The `app` key stays out: AGS has no such key and the launch comes from
   - `pins::replace_pins`: the array-only replacement, comments before and after, a string that
     contains the key, no key (the render fallback), a broken file (no write);
   - `menu::placement`: the left edge on the icon's, the flip at the right edge, the clamp at both
-    edges, above the magnified icon, the arrow on the icon's centre and inside the card; the card
-    height for zero, one and three windows; the dock's freeze, its held move and leave, and the
-    resume that applies them;
+    edges, the tail's tip `MENU_TIP_GAP` over the magnified icon, the arrow on the icon's centre
+    and inside the card; the card height for zero, one and three windows; the dock's freeze, its
+    held move and leave, and the resume that applies them;
   - `Dock::activate` with a `Fake` wm and a `Fake` launcher records the focus/argv/shell decision;
     a right press outside every slot opens nothing.
 - The row: the pins' count sets the width before their resolution lands; a dynamic row widens the

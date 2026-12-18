@@ -35,8 +35,14 @@ pub(crate) const MENU_ROW_H: f32 = 24.0;
 pub(crate) const MENU_SEPARATOR_H: f32 = 1.0;
 /// The tail under the card: the last strip of the overlay's surface, drawn as the arrow.
 pub(crate) const MENU_TAIL_H: f32 = 10.0;
-/// The air between the card and the display's edge, and between the tail and the icon.
+/// The air between the card and the display's edge.
 pub(crate) const MENU_GAP: f32 = 6.0;
+/// The air between the tail's tip and the icon's drawn top. The icon under the pointer draws at
+/// its magnified peak, so this is measured from the tall square, not from the rest slot; the
+/// owner read 6 as sitting on the icon and asked for more air above it. AGS puts the tip about
+/// 1.3 px over the item (`widget/popup-menu.tsx:142-143` and `lib/popup-layout.ts`, read in
+/// source), which is tighter than this dock wants.
+pub(crate) const MENU_TIP_GAP: f32 = 10.0;
 /// Half the tail's base, and the corner radius of the card.
 pub(crate) const ARROW_HALF: f32 = 7.0;
 pub(crate) const MENU_RADIUS: f32 = 5.0;
@@ -287,10 +293,12 @@ impl Menu {
 ///
 /// The card's left edge sits on the icon's left edge, as AGS's `popupAlign` does; when that would
 /// run past the right edge, the card flips and its right edge sits on the icon's right edge
-/// instead. Either way it stays `MENU_GAP` inside the display's edges and its tail points at the
-/// icon's centre. The tail is also kept `ARROW_HALF + MENU_PAD` inside the card, which only bites
-/// on a display narrower than the card: an icon as wide as its slot can never get under
-/// `MENU_W - ARROW_HALF - MENU_PAD` from the far edge.
+/// instead. Either way it stays `MENU_GAP` inside the display's horizontal edges and its tail
+/// points at the icon's centre. Vertically, `item_top` is the drawn top of the icon at its
+/// magnified peak, and the tail's tip sits `MENU_TIP_GAP` above it, so the card clears the zoomed
+/// square instead of hugging a rest-height one. The tail is also kept `ARROW_HALF + MENU_PAD`
+/// inside the card, which only bites on a display narrower than the card: an icon as wide as its
+/// slot can never get under `MENU_W - ARROW_HALF - MENU_PAD` from the far edge.
 pub(crate) fn placement(
     item_left: f32,
     item_width: f32,
@@ -309,7 +317,7 @@ pub(crate) fn placement(
         item_right - MENU_W
     }
     .clamp(MENU_GAP, max_x);
-    let y = (display.1 - item_top - MENU_GAP - card_height).max(MENU_GAP);
+    let y = (display.1 - item_top - MENU_TIP_GAP - card_height).max(MENU_GAP);
     let arrow = (item_centre - x).clamp(ARROW_HALF + MENU_PAD, MENU_W - ARROW_HALF - MENU_PAD);
     (
         OverlayPlacement::Rect {
@@ -560,7 +568,21 @@ mod tests {
         assert_eq!(width, MENU_W);
         assert_eq!(x, 300.0);
         assert_eq!(arrow, 24.0);
-        assert_eq!(y, 600.0 - 100.0 - MENU_GAP - height(2));
+        assert_eq!(y, 600.0 - 100.0 - MENU_TIP_GAP - height(2));
+    }
+
+    #[test]
+    fn the_tail_tip_clears_the_magnified_icon() {
+        // `item_top` is the drawn top of the tallest icon, not a rest-height slot: at 24 pt the
+        // square grows to 24 * 2.2 * 1.12 = 59.1 and its top rises to 72.2 above the display's
+        // bottom edge. The card's surface ends at the tail's tip, `MENU_TIP_GAP` over it.
+        let card = height(3);
+        let (place, _) = placement(300.0, 59.136, 72.232, card, (1920.0, 1080.0));
+        let OverlayPlacement::Rect { y, height: h, .. } = place else {
+            panic!()
+        };
+        assert_eq!(h, card);
+        assert_eq!(y + h, 1080.0 - 72.232 - MENU_TIP_GAP);
     }
 
     #[test]

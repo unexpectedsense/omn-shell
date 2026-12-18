@@ -2279,6 +2279,19 @@ fn the_menu_uses_the_icons_drawn_edges() {
         (top - (g.window_h() - icon[1])).abs() <= 0.5,
         "the top is the icon's drawn top, measured from the bottom edge"
     );
+
+    // And the card that placement builds ends its tail that same gap above the drawn icon, not
+    // above a rest-height slot: the icon has zoomed to its peak by the time the card opens.
+    let (place, _) =
+        crate::dock::menu::placement(left, width, top, crate::dock::menu::height(0), display);
+    let rune::OverlayPlacement::Rect { y, height, .. } = place else {
+        panic!("the menu always places by rect")
+    };
+    let tip = display.1 - (y + height) - (g.window_h() - icon[1]);
+    assert!(
+        (tip - crate::dock::menu::MENU_TIP_GAP).abs() <= 0.5,
+        "the tail's tip clears the magnified icon by {tip} pt"
+    );
 }
 
 /// The card freezes the row where it opened: the pointer travels up to the card and the row keeps

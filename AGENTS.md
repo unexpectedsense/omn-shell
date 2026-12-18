@@ -119,7 +119,8 @@ and the binaries `omn-bar` and `omn-dock`. The bar's layer rule and its allowlis
   change and a window event each land there, and every dock and menu is fed from that push.
 - A right press freezes the row's magnification and hides the hover label for as long as the card
   is up; every close reaches the dock through its handle and applies the pointer input it held
-  back. The card's left edge sits on the icon's, flipping to its right edge at the screen's edge.
+  back. The card's left edge sits on the icon's, flipping to its right edge at the screen's edge,
+  and its tail floats above the icon's magnified top, not a rest-height one.
 - The AGS dock is the reference for behaviour, not code to copy: its geometry, curve and
   interaction are recorded in `design/2026-12-11-dock-spike.md` and the roadmap.
 - `scripts/verify-dock-snapshots.sh` covers the dock's captures only; the bar's verifier and its
