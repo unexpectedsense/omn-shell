@@ -38,7 +38,7 @@ pub(crate) const MENU_PAD: f32 = 8.0;
 /// The title's line and one window or action row.
 pub(crate) const MENU_TITLE_H: f32 = 22.0;
 pub(crate) const MENU_ROW_H: f32 = 24.0;
-/// The hairline between the windows and the actions.
+/// The hairlines under the title and between the windows and the actions.
 pub(crate) const MENU_SEPARATOR_H: f32 = 1.0;
 /// The tail under the card: the last strip of the overlay's surface, drawn as the arrow.
 pub(crate) const MENU_TAIL_H: f32 = 10.0;
@@ -361,7 +361,10 @@ pub(crate) fn view(s: &Menu, _cx: &mut Cx<Menu>) -> El {
     // into the card's own outline, so the strip is geometry, not a second figure.
     let card_h = height(n) - MENU_TAIL_H;
     let arrow = s.arrow_x;
-    let title = s.entry.as_ref().map_or("", |entry| entry.name.as_str());
+    let title = s
+        .entry
+        .as_ref()
+        .map_or_else(String::new, |entry| entry.name.to_uppercase());
 
     // The bubble is one shape: the fill and the stroke share the same closed ring, so the card
     // and its point have no seam, no line across the tail's base and no mismatched outline.
@@ -395,7 +398,8 @@ pub(crate) fn view(s: &Menu, _cx: &mut Cx<Menu>) -> El {
                     .grow(1.0)
                     .truncate(),
             ),
-        );
+        )
+        .child(card_separator("menu-title-sep", s.theme));
 
     // The windows (or `No windows`) sit above the separator; the pin action and `Close` below it.
     let lines = s.lines();
@@ -407,17 +411,20 @@ pub(crate) fn view(s: &Menu, _cx: &mut Cx<Menu>) -> El {
     for line in above {
         content = content.child(card_row(s, line));
     }
-    content = content.child(
-        el().key("menu-sep")
-            .w_full()
-            .h(MENU_SEPARATOR_H)
-            .fill(theme::border(false, s.theme)),
-    );
+    content = content.child(card_separator("menu-sep", s.theme));
     for line in actions {
         content = content.child(card_row(s, line));
     }
 
     col().w(MENU_W).h(height(n)).child(bubble).child(content)
+}
+
+/// The hairline that groups the card's sections.
+fn card_separator(key: &'static str, theme: Theme) -> El {
+    el().key(key)
+        .w_full()
+        .h(MENU_SEPARATOR_H)
+        .fill(theme::divider(theme))
 }
 
 /// One row: a control the accessibility tree names, running its own action on the press. The
@@ -449,12 +456,13 @@ fn card_row(s: &Menu, line: &Line) -> El {
         .child(text(words).font(style).color(color).grow(1.0).truncate())
 }
 
-/// The overlay's surface height: the card plus the tail under it — the padding, the title, one
-/// `No windows` row or one row per window, the separator, the pin action and — only with
-/// windows — `Close`.
+/// The overlay's surface height: the card plus the tail under it — the padding, the title and its
+/// separator, one `No windows` row or one row per window, the separator, the pin action and —
+/// only with windows — `Close`.
 pub(crate) fn height(windows: usize) -> f32 {
     2.0 * MENU_PAD
         + MENU_TITLE_H
+        + MENU_SEPARATOR_H
         + windows.max(1) as f32 * MENU_ROW_H
         + MENU_SEPARATOR_H
         + MENU_ROW_H
@@ -720,6 +728,7 @@ mod tests {
             height(0),
             2.0 * MENU_PAD
                 + MENU_TITLE_H
+                + MENU_SEPARATOR_H
                 + MENU_ROW_H
                 + MENU_SEPARATOR_H
                 + MENU_ROW_H
@@ -899,17 +908,32 @@ mod tests {
             [0.0, 0.0, MENU_W, height(1) - MENU_TAIL_H],
             "the rows keep the bubble's padding and never enter the tail's strip"
         );
-        // The padding, the title and the one window row push the pin action under the separator.
+        // The padding, the title and its separator and the one window row push the pin action
+        // under the second separator.
         let pin = rt.presented("menu-pin").expect("the pin row renders").0;
         assert_eq!(
             pin,
             [
                 MENU_PAD,
-                MENU_PAD + MENU_TITLE_H + MENU_ROW_H + MENU_SEPARATOR_H,
+                MENU_PAD + MENU_TITLE_H + MENU_SEPARATOR_H + MENU_ROW_H + MENU_SEPARATOR_H,
                 MENU_W - 2.0 * MENU_PAD,
                 MENU_ROW_H
             ],
             "the rows fill the card's padded width, in order from the title down"
+        );
+        let title_sep = rt
+            .presented("menu-title-sep")
+            .expect("the title separator renders")
+            .0;
+        assert_eq!(
+            title_sep,
+            [
+                MENU_PAD,
+                MENU_PAD + MENU_TITLE_H,
+                MENU_W - 2.0 * MENU_PAD,
+                MENU_SEPARATOR_H
+            ],
+            "the title separator spans the content under the title"
         );
     }
 
@@ -925,9 +949,13 @@ mod tests {
     fn the_menu_draws_its_title_rows_and_actions() {
         let (menu, size) = opened_render(pinned(), vec![window("1", true), window("2", false)]);
         let tree = tree_of(menu, size);
-        for name in ["Fixture A", "Window 1", "Window 2", "Unpin It", "Close"] {
+        for name in ["FIXTURE A", "Window 1", "Window 2", "Unpin It", "Close"] {
             assert!(named(&tree, name).is_some(), "missing {name}");
         }
+        assert!(
+            named(&tree, "Fixture A").is_none(),
+            "the title is upper-cased like the AGS card"
+        );
     }
 
     #[test]

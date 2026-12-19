@@ -300,9 +300,11 @@ computed on the press path but neither the focus nor the spawn happens there: `w
   the card's 12 px padding and 1 px border a side, so its rows get 174 px, and the owner measured
   the AGS bubble's body at 180..=190 px; this card is 190 pt with 8 pt of padding, so its rows get
   the same 174 pt), `MENU_PAD = 8.0`, `MENU_ROW_H = 24.0`, `MENU_TITLE_H = 22.0`,
-  `MENU_TAIL_H = 10.0`, `MENU_GAP = 6.0`, `MENU_TIP_GAP = 10.0`. The card is `pad + title + rows +
-  separator + actions + pad`, where `rows` is one `No windows` row or one row per window and
-  `actions` is `Pin It`/`Unpin It` plus `Close` only when windows exist.
+  `MENU_TAIL_H = 10.0`, `MENU_GAP = 6.0`, `MENU_TIP_GAP = 10.0`. The card is `pad + title +
+  separator + rows + separator + actions + pad`, where `rows` is one `No windows` row or one row
+  per window and `actions` is `Pin It`/`Unpin It` plus `Close` only when windows exist; the two
+  hairlines are the same `theme::divider` line — the theme's text colour at 34 % alpha — one
+  under the title and one above the actions.
 - `menu::placement(item_left, item_width, item_top, display) -> (Rect, arrow_x)` is pure. `x` puts
   the card's left edge on the icon's drawn left edge, as AGS's `popupAlign` does
   (`lib/popup-layout.ts`, read in source); when that would run past the right display edge the card
@@ -323,10 +325,10 @@ computed on the press path but neither the focus nor the spawn happens there: `w
   the pose stays. AGS does the same with `magnifier.setFrozen(true, false)` and its
   `pendingMouse` (`lib/magnifier.ts:777-791`, `widget/dock.tsx:823-833`, read in source).
 - The view draws the card in the dock's theme (`theme::pill`/`border`/`label`, radius
-  `PILL_RADIUS_RATIO * icon` or a fixed 5, whichever the builder keeps), the title, the rows and
-  the actions. The focused row is bold and accent-tinted, the others plain; long names and titles
-  are truncated with `…` at the measured width. Every row is a control with a label, so the
-  accessibility tree names it.
+  `PILL_RADIUS_RATIO * icon` or a fixed 5, whichever the builder keeps), the title upper-cased
+  like the AGS card, the rows and the actions. The focused row is bold and accent-tinted, the
+  others plain; long names and titles are truncated with `…` at the measured width. Every row
+  is a control with a label, so the accessibility tree names it.
 - The bubble is one shape, not a card plus a tail widget: `Bubble` (`dock/bubble.rs`, shared with
   the hover label) builds a single closed ring in the surface's points — the rounded rectangle with
   the point folded into its bottom edge,

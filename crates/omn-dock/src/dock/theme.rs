@@ -64,6 +64,12 @@ pub(crate) fn text(theme: Theme) -> Color {
     }
 }
 
+/// The menu's section divider: the theme's text colour at a lower alpha, so it reads crisper and
+/// more noticeable than the pill's hairline without becoming a second border.
+pub(crate) fn divider(theme: Theme) -> Color {
+    text(theme).alpha(0.34)
+}
+
 /// The running-app dot: [`text`] at 60 %, so it marks the entry under the icon without competing
 /// with the icon or the label.
 pub(crate) fn dot(theme: Theme) -> Color {
@@ -106,5 +112,20 @@ mod tests {
     fn glass_paints_the_same_white_in_both_themes() {
         assert_eq!(pill(true, Theme::Dark), pill(true, Theme::Light));
         assert_eq!(border(true, Theme::Dark), border(true, Theme::Light));
+    }
+
+    #[test]
+    fn the_menu_divider_is_the_theme_text_at_a_lower_alpha() {
+        for theme in [Theme::Dark, Theme::Light] {
+            let line = divider(theme);
+            let words = text(theme);
+            assert_eq!(line.a, 0.34);
+            assert_eq!(
+                (line.r, line.g, line.b),
+                (words.r, words.g, words.b),
+                "the divider stays on the theme's text colour"
+            );
+            assert!(line.a < border(false, theme).a);
+        }
     }
 }
