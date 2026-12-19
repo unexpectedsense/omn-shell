@@ -35,9 +35,12 @@ pub(crate) const MENU_PAD_X: f32 = 16.0;
 pub(crate) const MENU_PAD_Y: f32 = 10.0;
 /// The title and rows' own horizontal padding: AGS's 4 px, opened to 6 pt.
 pub(crate) const MENU_INSET_X: f32 = 6.0;
-/// The title's 17.5 pt line (14 pt at weight 900, AGS's `14px`/`900`) with 7 pt above and below,
-/// and the gap below its hairline.
-pub(crate) const MENU_TITLE_H: f32 = 31.5;
+/// The title's 16.875 pt line (13.5 pt at weight 900, just under AGS's `14px`/`900`) with its
+/// vertical padding — 7 pt above and 6 pt below, a point tighter to the first divider — and the
+/// gap below its hairline.
+pub(crate) const MENU_TITLE_PAD_TOP: f32 = 7.0;
+pub(crate) const MENU_TITLE_PAD_BOTTOM: f32 = 6.0;
+pub(crate) const MENU_TITLE_H: f32 = 16.875 + MENU_TITLE_PAD_TOP + MENU_TITLE_PAD_BOTTOM;
 pub(crate) const MENU_TITLE_GAP: f32 = 5.0;
 /// One window or action row, tight enough that the list does not spread out.
 pub(crate) const MENU_ROW_H: f32 = 20.0;
@@ -63,10 +66,10 @@ pub(crate) const ARROW_HALF: f32 = 7.0;
 pub(crate) const MENU_RADIUS: f32 = 5.0;
 /// The row label, the title and the empty row's label, in points.
 pub(crate) const MENU_TEXT: f32 = 11.0;
-pub(crate) const MENU_TITLE: f32 = 14.0;
+pub(crate) const MENU_TITLE: f32 = 13.5;
 pub(crate) const MENU_EMPTY_TEXT: f32 = 10.0;
 
-/// The card's title: Inter black, matching the AGS card's 14 px / 900 title.
+/// The card's title: Inter black, just under the AGS card's 14 px / 900 title.
 const TITLE: TextStyle = TextStyle::new(MENU_TITLE, 900.0).family(Family::Named("Inter"));
 /// A window or action row at body weight.
 const ROW: TextStyle = TextStyle::new(MENU_TEXT, 400.0).family(Family::Named("Inter"));
@@ -406,6 +409,8 @@ pub(crate) fn view(s: &Menu, _cx: &mut Cx<Menu>) -> El {
                 .w_full()
                 .h(MENU_TITLE_H)
                 .items_center()
+                .pt(MENU_TITLE_PAD_TOP)
+                .pb(MENU_TITLE_PAD_BOTTOM)
                 .px(MENU_INSET_X)
                 .child(
                     text(title)
@@ -458,7 +463,9 @@ fn card_gap(height: f32) -> El {
 }
 
 /// One row: a control the accessibility tree names, running its own action on the press. The
-/// focused window is bold and accent-tinted; everything else is plain.
+/// focused window is bold and accent-tinted; every actionable row paints the theme's hover wash
+/// across its full width (the same width as the dividers) under the pointer, while `No windows`
+/// stays unlit.
 fn card_row(s: &Menu, line: &Line) -> El {
     let (style, color) = match line.row {
         Row::Empty => (EMPTY, theme::muted(s.theme)),
@@ -473,7 +480,7 @@ fn card_row(s: &Menu, line: &Line) -> El {
     };
     let action = line.row;
     let words = line.label.clone();
-    row()
+    let row = row()
         .key(key)
         .w_full()
         .h(MENU_ROW_H)
@@ -483,8 +490,13 @@ fn card_row(s: &Menu, line: &Line) -> El {
         .cursor(Cursor::Pointer)
         .role("button")
         .label(words.clone())
-        .on_press(move |menu: &mut Menu| menu.press(action))
-        .child(text(words).font(style).color(color).grow(1.0).truncate())
+        .on_press(move |menu: &mut Menu| menu.press(action));
+    let row = if line.row == Row::Empty {
+        row
+    } else {
+        row.hover(theme::hover(s.theme))
+    };
+    row.child(text(words).font(style).color(color).grow(1.0).truncate())
 }
 
 /// The overlay's surface height: the card plus the tail under it — the AGS paddings and gaps, the
@@ -984,6 +996,46 @@ mod tests {
     }
 
     #[test]
+    fn hovering_a_menu_row_washes_it_across_the_divider_width() {
+        let (menu, size) = opened_render(pinned(), vec![window("1", true), window("2", false)]);
+        let mut rt = Runtime::new(menu, view, size, Env::new(true, 1.0));
+        rt.frame(0.0);
+        let divider = rt
+            .presented("menu-title-sep")
+            .expect("the title divider renders")
+            .0;
+        let row = rt
+            .presented("menu-row-0")
+            .expect("the first window row renders")
+            .0;
+        assert_eq!(
+            row[0], divider[0],
+            "the row starts on the divider's left edge"
+        );
+        assert_eq!(row[2], divider[2], "the row spans the divider's width");
+
+        rt.pointer_move(row[0] + row[2] / 2.0, row[1] + row[3] / 2.0);
+        rt.frame(1.0 / 60.0);
+        let lit = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("menu-row-0"))
+            .expect("the hovered row renders");
+        assert!(lit.hover > 0.0, "the row under the pointer lights up");
+        assert_eq!(lit.rect[0], divider[0]);
+        assert_eq!(
+            lit.rect[2], divider[2],
+            "the hover wash matches the dividers' width"
+        );
+        let other = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("menu-row-1"))
+            .expect("the second window row renders");
+        assert_eq!(other.hover, 0.0, "the other row stays unlit");
+    }
+
+    #[test]
     fn the_card_has_roomy_internal_paddings_on_both_axes() {
         // AGS's inner paddings (card 8x12, title/rows 4 inside, title 6 above and below with a
         // 4 pt gap, actions 4 and 4, empty row 6) opened horizontally and trimmed vertically;
@@ -994,9 +1046,13 @@ mod tests {
         assert_eq!((MENU_ACTION_GAP, MENU_ACTION_PAD), (5.0, 5.0));
         assert_eq!(MENU_EMPTY_GAP, 6.0);
         assert_eq!(MENU_ROW_H, 20.0);
-        assert_eq!(MENU_TITLE_H, 17.5 + 2.0 * 7.0);
-        assert_eq!(MENU_TITLE, 14.0);
-        assert_eq!(TITLE.size, 14.0);
+        assert_eq!((MENU_TITLE_PAD_TOP, MENU_TITLE_PAD_BOTTOM), (7.0, 6.0));
+        assert_eq!(
+            MENU_TITLE_H,
+            16.875 + MENU_TITLE_PAD_TOP + MENU_TITLE_PAD_BOTTOM
+        );
+        assert_eq!(MENU_TITLE, 13.5);
+        assert_eq!(TITLE.size, 13.5);
         assert_eq!(TITLE.weight, 900.0);
     }
 

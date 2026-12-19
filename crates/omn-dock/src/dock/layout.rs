@@ -64,8 +64,8 @@ pub(crate) const ITEM_RADIUS_RATIO: f32 = 0.28;
 pub(crate) const TOOLTIP_HEADROOM: f32 = 34.0;
 /// The air between the tallest drawn icon and the label's bottom edge.
 pub(crate) const TOOLTIP_TIP_GAP: f32 = 4.0;
-/// The label's box height: one 13.75 pt line of text centred with about five points above and
-/// below, which is the air the owner asked for after reading 20 pt as cramped.
+/// The label's box height: one 15 pt line of text centred with about four and a half points above
+/// and below, which is the air the owner asked for after reading 20 pt as cramped.
 pub(crate) const TOOLTIP_H: f32 = 24.0;
 
 /// The bubble's corner radius: AGS's `--omn-tooltip-radius` of 3 px, much tighter than the
@@ -97,9 +97,9 @@ pub(crate) const DOT_SIZE: f32 = 3.0;
 /// icon's base, so the centre sits `2 + 1.5` from the bottom and the dot hugs its icon.
 pub(crate) const DOT_CENTRE_FROM_BOTTOM: f32 = 3.5;
 
-/// The hover label's text: 11 pt at a medium weight between the menu's body and title, so the
+/// The hover label's text: 12 pt at a medium weight between the menu's body and title, so the
 /// name reads as the dock's own label rather than a second style.
-pub(crate) const TOOLTIP: TextStyle = TextStyle::new(11.0, 500.0).family(Family::Named("Inter"));
+pub(crate) const TOOLTIP: TextStyle = TextStyle::new(12.0, 500.0).family(Family::Named("Inter"));
 
 /// The curve's peak in slots: the icon under the pointer reaches `MAX_SCALE` before expansion.
 pub(crate) const MAX_SCALE: f32 = 2.2;

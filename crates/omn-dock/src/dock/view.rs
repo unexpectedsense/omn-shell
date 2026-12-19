@@ -1,6 +1,9 @@
 //! The dock's drawing: one pill, a live row of pinned apps and an input band.
 
-use rune::{Cx, El, Family, PointerEvent, PointerPress, SurfaceFit, TextStyle, Tx, col, el, text};
+use rune::{
+    Cx, El, Family, MotionIntent, PointerEvent, PointerPress, SurfaceFit, TextStyle, Transition,
+    Tx, col, el, text,
+};
 
 use crate::apps::Entry;
 
@@ -302,14 +305,20 @@ fn hover_label(s: &Dock, i: usize) -> Option<El> {
     // the width layout only knows at paint time. One fill means the label's translucency is even
     // across the join; the outline runs down into the point instead of across its base.
     Some(
+        // AGS toggles `.dock-tooltip`'s `visible` with no CSS transition, so it appears and
+        // vanishes on the tick. Rune's default presence fade would ease the bubble in and out;
+        // every node in the label cuts instead, which is deliberate (`MotionIntent::CUT`).
         col()
             .key("dock-tooltip-row")
+            .transition(Transition::none())
+            .motion_intent(MotionIntent::CUT)
             .absolute(x, y)
             .w(max_w)
             .h(TOOLTIP_BOX_H)
             .items_center()
             .child(
                 el().key("dock-tooltip")
+                    .transition(Transition::none())
                     .max_w(max_w)
                     .h(TOOLTIP_H)
                     .radius(TOOLTIP_RADIUS)
@@ -326,6 +335,7 @@ fn hover_label(s: &Dock, i: usize) -> Option<El> {
                     .child(
                         text(name.clone())
                             .key("dock-tooltip-name")
+                            .transition(Transition::none())
                             .truncate()
                             .font(TOOLTIP)
                             .color(theme::text(s.theme)),

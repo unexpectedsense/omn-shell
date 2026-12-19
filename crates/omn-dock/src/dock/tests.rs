@@ -2083,6 +2083,25 @@ fn the_hover_label_hides_and_the_row_holds_while_the_menu_is_open() {
     assert!(rt.presented("dock-tooltip").is_none(), "still no label");
 }
 
+#[test]
+fn the_hover_label_text_is_slightly_larger_than_the_menu_body() {
+    let g = Geometry::from_icon_size(24.0, EXPANSION)
+        .with_items(3)
+        .with_tooltip(true);
+    let mut dock = Dock::new(g, Magnify::Full).with_apps(apps::fixtures::apps(3));
+    dock.settle(Some(g.item_center(1)));
+    let mut rt = runtime(dock);
+    rt.frame(0.0);
+    let label = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("dock-tooltip-name"))
+        .expect("the hover label draws its name");
+    let style = label.text_style.expect("the label has a resolved style");
+    assert_eq!(style.size, 12.0);
+    assert_eq!(style.weight, 500.0);
+}
+
 /// The text the hover label draws, read from the tree the last frame presented.
 fn tooltip_name(rt: &Runtime<Dock>) -> Option<String> {
     rt.elements()
@@ -2122,6 +2141,49 @@ fn the_hover_label_follows_the_pointer_and_leaves_with_it() {
     settle_frames(&mut rt);
     rt.frame(1.0 / 60.0);
     assert_eq!(tooltip_name(&rt), None, "leaving removes the panel");
+}
+
+#[test]
+fn the_hover_label_cuts_in_and_out_like_the_ags_tooltip() {
+    let g = Geometry::from_icon_size(24.0, EXPANSION)
+        .with_items(3)
+        .with_tooltip(true);
+    let dock = Dock::new(g, Magnify::Full).with_apps(apps::fixtures::apps(3));
+    let mut rt = runtime(dock);
+    rt.frame(0.0);
+    let y = g.headroom() + g.pill_h() / 2.0;
+
+    rt.pointer_move(g.item_center(0), y);
+    rt.frame(1.0 / 60.0);
+    let (_, opacity) = rt.presented("dock-tooltip").expect("the label mounts");
+    assert_eq!(opacity, 1.0, "the bubble is whole on its first frame");
+    let name = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("dock-tooltip-name") && !e.exiting && e.opacity > 0.0)
+        .expect("the name renders with the bubble");
+    assert_eq!(name.opacity, 1.0, "the name cuts in with its bubble");
+
+    rt.pointer_leave();
+    let mut left = false;
+    for _ in 0..30 {
+        rt.frame(1.0 / 60.0);
+        if rt.state.pointer.is_none() {
+            left = true;
+            assert!(
+                rt.presented("dock-tooltip")
+                    .is_none_or(|(_, opacity)| opacity == 0.0),
+                "the bubble is gone on the frame the hover leaves"
+            );
+            break;
+        }
+    }
+    assert!(left, "the leave lands after the band's exit grace");
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.presented("dock-tooltip").is_none(),
+        "and unmounted by the next frame"
+    );
 }
 
 #[test]

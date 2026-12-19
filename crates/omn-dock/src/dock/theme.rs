@@ -70,6 +70,12 @@ pub(crate) fn divider(theme: Theme) -> Color {
     text(theme).alpha(0.34)
 }
 
+/// The wash a menu row paints under the pointer: the dividers' theme colour, faded well below
+/// their alpha so it reads as a background without becoming a second divider.
+pub(crate) fn hover(theme: Theme) -> Color {
+    divider(theme).alpha(0.16)
+}
+
 /// The muted ink for secondary labels such as the menu's `No windows` row: [`text`] at 60 %.
 pub(crate) fn muted(theme: Theme) -> Color {
     text(theme).alpha(0.60)
@@ -128,6 +134,21 @@ mod tests {
                 "the divider stays on the theme's text colour"
             );
             assert!(line.a < border(false, theme).a);
+        }
+    }
+
+    #[test]
+    fn the_menu_hover_wash_is_the_divider_colour_more_faded() {
+        for theme in [Theme::Dark, Theme::Light] {
+            let wash = hover(theme);
+            let line = divider(theme);
+            assert_eq!(
+                (wash.r, wash.g, wash.b),
+                (line.r, line.g, line.b),
+                "the hover wash keeps the dividers' theme-derived colour"
+            );
+            assert_eq!(wash.a, 0.16);
+            assert!(wash.a < line.a, "and reads more muted than the divider");
         }
     }
 }

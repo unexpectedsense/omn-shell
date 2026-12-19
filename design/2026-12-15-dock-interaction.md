@@ -300,7 +300,7 @@ computed on the press path but neither the focus nor the spawn happens there: `w
   that includes 12 px padding and a 1 px border a side, so its rows get 174 px; the owner measured
   the AGS bubble's body at 180..=190 px, so this card stays at the top of that range),
   `MENU_PAD_X = 16.0`, `MENU_PAD_Y = 10.0`, `MENU_INSET_X = 6.0`, `MENU_ROW_H = 20.0`,
-  `MENU_TITLE_H = 31.5`, `MENU_TITLE_GAP = 5.0`, `MENU_ACTION_GAP = 5.0`,
+  `MENU_TITLE_H = 29.875`, `MENU_TITLE_GAP = 5.0`, `MENU_ACTION_GAP = 5.0`,
   `MENU_ACTION_PAD = 5.0`, `MENU_EMPTY_GAP = 6.0`, `MENU_TAIL_H = 10.0`, `MENU_GAP = 6.0`,
   `MENU_TIP_GAP = 10.0`. The card is `pad_y + title + separator + title gap + rows [+ empty gap]
   + action gap + separator + action pad + actions + pad_y`, where `rows` is one `No windows` row
@@ -310,8 +310,9 @@ computed on the press path but neither the focus nor the spawn happens there: `w
   card `padding: 8px 12px`, 4 px inside the title and rows, title `padding: 6px 0` with a 4 px
   margin below, actions `margin-top` 4 px and `padding-top` 4 px, and the `No windows` row 6 px
   above the actions, then open horizontally to 16/6 and tighten vertically to 10, title padding
-  7, gaps 5 and the 20 pt rows after the owner asked for more horizontal air but a tighter
-  vertical rhythm; on the 190 pt card the rows get 158 pt and their labels 146 pt.
+  7 above / 6 below (a point tighter to the first divider), gaps 5 and the 20 pt rows after the
+  owner asked for more horizontal air but a tighter vertical rhythm; on the 190 pt card the rows
+  get 158 pt and their labels 146 pt.
 - `menu::placement(item_left, item_width, item_top, display) -> (Rect, arrow_x)` is pure. `x` puts
   the card's left edge on the icon's drawn left edge, as AGS's `popupAlign` does
   (`lib/popup-layout.ts`, read in source); when that would run past the right display edge the card
@@ -333,10 +334,14 @@ computed on the press path but neither the focus nor the spawn happens there: `w
   `pendingMouse` (`lib/magnifier.ts:777-791`, `widget/dock.tsx:823-833`, read in source).
 - The view draws the card in the dock's theme (`theme::pill`/`border`/`label`, radius
   `PILL_RADIUS_RATIO * icon` or a fixed 5, whichever the builder keeps), the title upper-cased
-  and set in Inter 14 pt / 900 like the AGS card, the rows and the actions. The focused row is
+  and set in Inter 13.5 pt / 900 just under the AGS card, the rows and the actions. The focused row is
   bold and accent-tinted, the others plain; the `No windows` row is 10 pt in the muted theme ink
   (60 % of the text colour), and long names and titles are truncated with `…` at the measured
-  width. Every row is a control with a label, so the accessibility tree names it.
+  width. Every row is a control with a label, so the accessibility tree names it. Under the
+  pointer, an actionable row (a window, `Pin It`/`Unpin It` or `Close`) paints `theme::hover` —
+  the divider's theme text colour at 16 % alpha, more faded than its 34 % — across the row's
+  full width, so the wash has the same width as the card's two dividers; `No windows` stays
+  unlit.
 - The bubble is one shape, not a card plus a tail widget: `Bubble` (`dock/bubble.rs`, shared with
   the hover label) builds a single closed ring in the surface's points — the rounded rectangle with
   the point folded into its bottom edge,
@@ -392,9 +397,9 @@ computed on the press path but neither the focus nor the spawn happens there: `w
   hover crossed icons; AGS keeps one label and moves it to the tick's `states[focus].x`
   (`lib/magnifier.ts:705-714`, read in source), so it lands on the new icon and then tracks it.
   Style: radius 3 pt (AGS `--omn-tooltip-radius: 3px`), an 11 pt horizontal padding and a 24 pt
-  bubble (about five points above and below the 13.75 pt line: the owner read the reference's
-  tight 8 px hug as cramped, then 13 pt a side as excessive), a 1 pt `theme::border` outline, the
-  panel fill, 11 pt text and a `theme::shadow()` drop shadow of `0 4px 28px rgba(0, 0, 0, 0.45)`
+  bubble (about four and a half points above and below the 15 pt line: the owner read the
+  reference's tight 8 px hug as cramped, then 13 pt a side as excessive), a 1 pt `theme::border`
+  outline, the panel fill, 12 pt text and a `theme::shadow()` drop shadow of `0 4px 28px rgba(0, 0, 0, 0.45)`
   (AGS `--omn-glass-shadow`; the scss was read in source). The tail is a 12 x 7 pt downward
   triangle centred under the bubble, tucked 2 pt into its edge — one point less than AGS's
   `margin-top: -3px`, which hangs the visible tail a touch lower (AGS's `assets/tooltip-arrow.svg`,
@@ -409,7 +414,11 @@ computed on the press path but neither the focus nor the spawn happens there: `w
   (`SHADOW_HOLE_ALPHA`) because Rune punches an outer shadow's interior hole from the box's own
   fill, and the silhouette's fill now arrives as a shape. The label shows only
   while the pointer is inside and over a slot, and only when `tooltip` is on; the entry's name is
-  the `.desktop` `Name`, else the id.
+  the `.desktop` `Name`, else the id. AGS toggles the label's `visible` each tick with no CSS
+  transition on `.dock-tooltip` or its bubble (`scss/dock.scss:95-115`,
+  `lib/magnifier.ts:701-703`, read in source), so the label cuts in and out instead of fading;
+  ours disables Rune's default presence fade (`Transition::none` and `MotionIntent::CUT` on the
+  row, bubble and name) to match, while the anchors still ride the icon slide.
 - The dot draws in the indicator strip under the icon: one 3 pt circle, for an entry with at least
   one matching window, when `dots` is on. The strip is 6 pt deep in AGS's running order — 2 pt from
   the pill's bottom to the dot, the 3 pt dot, 1 pt of air up to the icon's base (`ICON_BOTTOM_PAD`
