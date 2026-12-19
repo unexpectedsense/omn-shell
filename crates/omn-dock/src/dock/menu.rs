@@ -26,18 +26,26 @@ use super::theme::{self, Theme};
 use crate::apps::{Entry, Pin, pins::Pins};
 use crate::wm::{Window, Wm};
 
-/// The card's width in surface points and the padding inside it, on all four sides.
-///
-/// AGS asks its GTK card for 200 px, and GTK's width request includes the CSS border and padding:
-/// with 12 px of padding and a 1 px border a side, AGS's rows get `200 - 2 * 12 - 2 = 174` px (the
-/// card's 4 px CSS margin adds another 8 px to the GTK window, 208). The owner measured the AGS
-/// bubble's body at 180..=190 px. This card is 190 pt wide with 8 pt of padding, so its rows get
-/// the same 174 pt and the visible bubble sits at the top of that range.
+/// The card's width in surface points. AGS asks its GTK card for 200 px, a border-box request
+/// that includes its border and padding, and the owner measured the AGS bubble's body at
+/// 180..=190 px, so this card stays at the top of that range.
 pub(crate) const MENU_W: f32 = 190.0;
-pub(crate) const MENU_PAD: f32 = 8.0;
-/// The title's line and one window or action row.
-pub(crate) const MENU_TITLE_H: f32 = 22.0;
-pub(crate) const MENU_ROW_H: f32 = 24.0;
+/// The card's inner padding: AGS's `8px 12px`, opened up to 10 x 16 for this card.
+pub(crate) const MENU_PAD_X: f32 = 16.0;
+pub(crate) const MENU_PAD_Y: f32 = 10.0;
+/// The title and rows' own horizontal padding: AGS's 4 px, opened to 6 pt.
+pub(crate) const MENU_INSET_X: f32 = 6.0;
+/// The title's 17.5 pt line (14 pt at weight 900, AGS's `14px`/`900`) with 7 pt above and below,
+/// and the gap below its hairline.
+pub(crate) const MENU_TITLE_H: f32 = 31.5;
+pub(crate) const MENU_TITLE_GAP: f32 = 5.0;
+/// One window or action row, tight enough that the list does not spread out.
+pub(crate) const MENU_ROW_H: f32 = 20.0;
+/// The air between the windows and the actions: 5 pt above the hairline and 5 pt below it.
+pub(crate) const MENU_ACTION_GAP: f32 = 5.0;
+pub(crate) const MENU_ACTION_PAD: f32 = 5.0;
+/// The air under the `No windows` row.
+pub(crate) const MENU_EMPTY_GAP: f32 = 6.0;
 /// The hairlines under the title and between the windows and the actions.
 pub(crate) const MENU_SEPARATOR_H: f32 = 1.0;
 /// The tail under the card: the last strip of the overlay's surface, drawn as the arrow.
@@ -55,10 +63,10 @@ pub(crate) const ARROW_HALF: f32 = 7.0;
 pub(crate) const MENU_RADIUS: f32 = 5.0;
 /// The row label and the title, in points.
 pub(crate) const MENU_TEXT: f32 = 11.0;
-pub(crate) const MENU_TITLE: f32 = 12.0;
+pub(crate) const MENU_TITLE: f32 = 14.0;
 
-/// The card's title: Inter bold, one step above the rows.
-const TITLE: TextStyle = TextStyle::new(MENU_TITLE, 700.0).family(Family::Named("Inter"));
+/// The card's title: Inter black, matching the AGS card's 14 px / 900 title.
+const TITLE: TextStyle = TextStyle::new(MENU_TITLE, 900.0).family(Family::Named("Inter"));
 /// A window or action row at body weight.
 const ROW: TextStyle = TextStyle::new(MENU_TEXT, 400.0).family(Family::Named("Inter"));
 /// The focused row: the same size, bolded, so the mark never moves the row.
@@ -303,9 +311,9 @@ impl Menu {
 /// instead. Either way it stays `MENU_GAP` inside the display's horizontal edges and its tail
 /// points at the icon's centre. Vertically, `item_top` is the drawn top of the icon at its
 /// magnified peak, and the tail's tip sits `MENU_TIP_GAP` above it, so the card clears the zoomed
-/// square instead of hugging a rest-height one. The tail is also kept `ARROW_HALF + MENU_PAD`
+/// square instead of hugging a rest-height one. The tail is also kept `ARROW_HALF + MENU_PAD_X`
 /// inside the card, which only bites on a display narrower than the card: an icon as wide as its
-/// slot can never get under `MENU_W - ARROW_HALF - MENU_PAD` from the far edge.
+/// slot can never get under `MENU_W - ARROW_HALF - MENU_PAD_X` from the far edge.
 pub(crate) fn placement(
     item_left: f32,
     item_width: f32,
@@ -325,7 +333,7 @@ pub(crate) fn placement(
     }
     .clamp(MENU_GAP, max_x);
     let y = (display.1 - item_top - MENU_TIP_GAP - card_height).max(MENU_GAP);
-    let arrow = (item_centre - x).clamp(ARROW_HALF + MENU_PAD, MENU_W - ARROW_HALF - MENU_PAD);
+    let arrow = (item_centre - x).clamp(ARROW_HALF + MENU_PAD_X, MENU_W - ARROW_HALF - MENU_PAD_X);
     (
         OverlayPlacement::Rect {
             x,
@@ -388,18 +396,25 @@ pub(crate) fn view(s: &Menu, _cx: &mut Cx<Menu>) -> El {
         .key("menu-card")
         .w(MENU_W)
         .h(card_h)
-        .padding(MENU_PAD)
+        .px(MENU_PAD_X)
+        .py(MENU_PAD_Y)
         .child(
-            row().w_full().h(MENU_TITLE_H).items_center().child(
-                text(title)
-                    .key("menu-title")
-                    .font(TITLE)
-                    .color(theme::text(s.theme))
-                    .grow(1.0)
-                    .truncate(),
-            ),
+            row()
+                .w_full()
+                .h(MENU_TITLE_H)
+                .items_center()
+                .px(MENU_INSET_X)
+                .child(
+                    text(title)
+                        .key("menu-title")
+                        .font(TITLE)
+                        .color(theme::text(s.theme))
+                        .grow(1.0)
+                        .truncate(),
+                ),
         )
-        .child(card_separator("menu-title-sep", s.theme));
+        .child(card_separator("menu-title-sep", s.theme))
+        .child(card_gap(MENU_TITLE_GAP));
 
     // The windows (or `No windows`) sit above the separator; the pin action and `Close` below it.
     let lines = s.lines();
@@ -409,9 +424,16 @@ pub(crate) fn view(s: &Menu, _cx: &mut Cx<Menu>) -> El {
         .unwrap_or(lines.len());
     let (above, actions) = lines.split_at(split);
     for line in above {
+        let empty = line.row == Row::Empty;
         content = content.child(card_row(s, line));
+        if empty {
+            content = content.child(card_gap(MENU_EMPTY_GAP));
+        }
     }
-    content = content.child(card_separator("menu-sep", s.theme));
+    content = content
+        .child(card_gap(MENU_ACTION_GAP))
+        .child(card_separator("menu-sep", s.theme))
+        .child(card_gap(MENU_ACTION_PAD));
     for line in actions {
         content = content.child(card_row(s, line));
     }
@@ -425,6 +447,11 @@ fn card_separator(key: &'static str, theme: Theme) -> El {
         .w_full()
         .h(MENU_SEPARATOR_H)
         .fill(theme::divider(theme))
+}
+
+/// The vertical air AGS's margins and paddings leave between the card's sections.
+fn card_gap(height: f32) -> El {
+    el().w_full().h(height)
 }
 
 /// One row: a control the accessibility tree names, running its own action on the press. The
@@ -448,6 +475,7 @@ fn card_row(s: &Menu, line: &Line) -> El {
         .w_full()
         .h(MENU_ROW_H)
         .items_center()
+        .px(MENU_INSET_X)
         .hit()
         .cursor(Cursor::Pointer)
         .role("button")
@@ -456,15 +484,19 @@ fn card_row(s: &Menu, line: &Line) -> El {
         .child(text(words).font(style).color(color).grow(1.0).truncate())
 }
 
-/// The overlay's surface height: the card plus the tail under it — the padding, the title and its
-/// separator, one `No windows` row or one row per window, the separator, the pin action and —
-/// only with windows — `Close`.
+/// The overlay's surface height: the card plus the tail under it — the AGS paddings and gaps, the
+/// title and its separator, one `No windows` row or one row per window, the actions' separator,
+/// the pin action and — only with windows — `Close`.
 pub(crate) fn height(windows: usize) -> f32 {
-    2.0 * MENU_PAD
+    2.0 * MENU_PAD_Y
         + MENU_TITLE_H
         + MENU_SEPARATOR_H
+        + MENU_TITLE_GAP
         + windows.max(1) as f32 * MENU_ROW_H
+        + if windows == 0 { MENU_EMPTY_GAP } else { 0.0 }
+        + MENU_ACTION_GAP
         + MENU_SEPARATOR_H
+        + MENU_ACTION_PAD
         + MENU_ROW_H
         + if windows > 0 { MENU_ROW_H } else { 0.0 }
         + MENU_TAIL_H
@@ -696,7 +728,7 @@ mod tests {
             "the tail still points at the icon's centre"
         );
         assert!(
-            arrow + ARROW_HALF <= MENU_W - MENU_PAD,
+            arrow + ARROW_HALF <= MENU_W - MENU_PAD_X,
             "and its base stays inside the card"
         );
     }
@@ -710,7 +742,7 @@ mod tests {
             panic!()
         };
         assert_eq!(x, MENU_GAP);
-        assert_eq!(arrow, ARROW_HALF + MENU_PAD);
+        assert_eq!(arrow, ARROW_HALF + MENU_PAD_X);
 
         // A wide icon at the right edge flips the card and still leaves the tail inside.
         let (right, arrow) = placement(690.0, 96.0, 100.0, height(1), (800.0, 600.0));
@@ -719,25 +751,29 @@ mod tests {
         };
         assert_eq!(x, 786.0 - MENU_W);
         assert_eq!(arrow, 738.0 - x);
-        assert!(arrow + ARROW_HALF <= MENU_W - MENU_PAD);
+        assert!(arrow + ARROW_HALF <= MENU_W - MENU_PAD_X);
     }
 
     #[test]
     fn the_height_counts_one_empty_row_or_one_row_per_window_plus_the_actions() {
         assert_eq!(
             height(0),
-            2.0 * MENU_PAD
+            2.0 * MENU_PAD_Y
                 + MENU_TITLE_H
                 + MENU_SEPARATOR_H
+                + MENU_TITLE_GAP
                 + MENU_ROW_H
+                + MENU_EMPTY_GAP
+                + MENU_ACTION_GAP
                 + MENU_SEPARATOR_H
+                + MENU_ACTION_PAD
                 + MENU_ROW_H
                 + MENU_TAIL_H
         );
         assert_eq!(
             height(1) - height(0),
-            MENU_ROW_H,
-            "one window row plus `Close` replaces `No windows`"
+            MENU_ROW_H - MENU_EMPTY_GAP,
+            "one window row plus `Close` replaces the empty row and its gap"
         );
         assert_eq!(
             height(3) - height(1),
@@ -914,9 +950,16 @@ mod tests {
         assert_eq!(
             pin,
             [
-                MENU_PAD,
-                MENU_PAD + MENU_TITLE_H + MENU_SEPARATOR_H + MENU_ROW_H + MENU_SEPARATOR_H,
-                MENU_W - 2.0 * MENU_PAD,
+                MENU_PAD_X,
+                MENU_PAD_Y
+                    + MENU_TITLE_H
+                    + MENU_SEPARATOR_H
+                    + MENU_TITLE_GAP
+                    + MENU_ROW_H
+                    + MENU_ACTION_GAP
+                    + MENU_SEPARATOR_H
+                    + MENU_ACTION_PAD,
+                MENU_W - 2.0 * MENU_PAD_X,
                 MENU_ROW_H
             ],
             "the rows fill the card's padded width, in order from the title down"
@@ -928,9 +971,9 @@ mod tests {
         assert_eq!(
             title_sep,
             [
-                MENU_PAD,
-                MENU_PAD + MENU_TITLE_H,
-                MENU_W - 2.0 * MENU_PAD,
+                MENU_PAD_X,
+                MENU_PAD_Y + MENU_TITLE_H,
+                MENU_W - 2.0 * MENU_PAD_X,
                 MENU_SEPARATOR_H
             ],
             "the title separator spans the content under the title"
@@ -938,11 +981,20 @@ mod tests {
     }
 
     #[test]
-    fn the_rows_get_the_same_width_as_the_ags_card_inside_its_padding() {
-        // AGS: a 200 px card request includes 12 px of padding and a 1 px border a side, so its
-        // rows get 174 px. This card is 190 pt with 8 pt of padding, so its rows get the same.
-        assert_eq!(MENU_W, 190.0);
-        assert_eq!(MENU_W - 2.0 * MENU_PAD, 174.0);
+    fn the_card_has_roomy_internal_paddings_on_both_axes() {
+        // AGS's inner paddings (card 8x12, title/rows 4 inside, title 6 above and below with a
+        // 4 pt gap, actions 4 and 4, empty row 6) opened horizontally and trimmed vertically;
+        // the rows themselves are tighter.
+        assert_eq!((MENU_PAD_X, MENU_PAD_Y), (16.0, 10.0));
+        assert_eq!(MENU_INSET_X, 6.0);
+        assert_eq!(MENU_TITLE_GAP, 5.0);
+        assert_eq!((MENU_ACTION_GAP, MENU_ACTION_PAD), (5.0, 5.0));
+        assert_eq!(MENU_EMPTY_GAP, 6.0);
+        assert_eq!(MENU_ROW_H, 20.0);
+        assert_eq!(MENU_TITLE_H, 17.5 + 2.0 * 7.0);
+        assert_eq!(MENU_TITLE, 14.0);
+        assert_eq!(TITLE.size, 14.0);
+        assert_eq!(TITLE.weight, 900.0);
     }
 
     #[test]

@@ -296,15 +296,22 @@ computed on the press path but neither the focus nor the spawn happens there: `w
   `.outside(namespace, outside_press)` where the namespace is `omn-dock-menu-<display name>` (the
   same unique-per-display shape the bar uses). Created hidden at the one-row height; an open
   resizes it to the card it is about to show before placing and showing it.
-- `MENU_W = 190.0` (surface points; AGS asks its GTK card for 200 px, but that request includes
-  the card's 12 px padding and 1 px border a side, so its rows get 174 px, and the owner measured
-  the AGS bubble's body at 180..=190 px; this card is 190 pt with 8 pt of padding, so its rows get
-  the same 174 pt), `MENU_PAD = 8.0`, `MENU_ROW_H = 24.0`, `MENU_TITLE_H = 22.0`,
-  `MENU_TAIL_H = 10.0`, `MENU_GAP = 6.0`, `MENU_TIP_GAP = 10.0`. The card is `pad + title +
-  separator + rows + separator + actions + pad`, where `rows` is one `No windows` row or one row
-  per window and `actions` is `Pin It`/`Unpin It` plus `Close` only when windows exist; the two
-  hairlines are the same `theme::divider` line — the theme's text colour at 34 % alpha — one
-  under the title and one above the actions.
+- `MENU_W = 190.0` (surface points; AGS asks its GTK card for 200 px, a border-box request
+  that includes 12 px padding and a 1 px border a side, so its rows get 174 px; the owner measured
+  the AGS bubble's body at 180..=190 px, so this card stays at the top of that range),
+  `MENU_PAD_X = 16.0`, `MENU_PAD_Y = 10.0`, `MENU_INSET_X = 6.0`, `MENU_ROW_H = 20.0`,
+  `MENU_TITLE_H = 31.5`, `MENU_TITLE_GAP = 5.0`, `MENU_ACTION_GAP = 5.0`,
+  `MENU_ACTION_PAD = 5.0`, `MENU_EMPTY_GAP = 6.0`, `MENU_TAIL_H = 10.0`, `MENU_GAP = 6.0`,
+  `MENU_TIP_GAP = 10.0`. The card is `pad_y + title + separator + title gap + rows [+ empty gap]
+  + action gap + separator + action pad + actions + pad_y`, where `rows` is one `No windows` row
+  or one row per window and `actions` is `Pin It`/`Unpin It` plus `Close` only when windows
+  exist; the two hairlines are the same `theme::divider` line — the theme's text colour at 34 %
+  alpha — one under the title and one above the actions. The internal paddings start from AGS's
+  card `padding: 8px 12px`, 4 px inside the title and rows, title `padding: 6px 0` with a 4 px
+  margin below, actions `margin-top` 4 px and `padding-top` 4 px, and the `No windows` row 6 px
+  above the actions, then open horizontally to 16/6 and tighten vertically to 10, title padding
+  7, gaps 5 and the 20 pt rows after the owner asked for more horizontal air but a tighter
+  vertical rhythm; on the 190 pt card the rows get 158 pt and their labels 146 pt.
 - `menu::placement(item_left, item_width, item_top, display) -> (Rect, arrow_x)` is pure. `x` puts
   the card's left edge on the icon's drawn left edge, as AGS's `popupAlign` does
   (`lib/popup-layout.ts`, read in source); when that would run past the right display edge the card
@@ -326,9 +333,9 @@ computed on the press path but neither the focus nor the spawn happens there: `w
   `pendingMouse` (`lib/magnifier.ts:777-791`, `widget/dock.tsx:823-833`, read in source).
 - The view draws the card in the dock's theme (`theme::pill`/`border`/`label`, radius
   `PILL_RADIUS_RATIO * icon` or a fixed 5, whichever the builder keeps), the title upper-cased
-  like the AGS card, the rows and the actions. The focused row is bold and accent-tinted, the
-  others plain; long names and titles are truncated with `…` at the measured width. Every row
-  is a control with a label, so the accessibility tree names it.
+  and set in Inter 14 pt / 900 like the AGS card, the rows and the actions. The focused row is
+  bold and accent-tinted, the others plain; long names and titles are truncated with `…` at the
+  measured width. Every row is a control with a label, so the accessibility tree names it.
 - The bubble is one shape, not a card plus a tail widget: `Bubble` (`dock/bubble.rs`, shared with
   the hover label) builds a single closed ring in the surface's points — the rounded rectangle with
   the point folded into its bottom edge,
