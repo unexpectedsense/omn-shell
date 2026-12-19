@@ -1,19 +1,22 @@
 //! The dock's drawing: one pill, a live row of pinned apps and an input band.
 
-use rune::{
-    Cx, El, Family, PointerEvent, PointerPress, Shape, SurfaceFit, TextStyle, Tx, canvas, col, el,
-    text,
-};
+use rune::{Cx, El, Family, PointerEvent, PointerPress, SurfaceFit, TextStyle, Tx, col, el, text};
 
 use crate::apps::Entry;
 
 use super::Dock;
+use super::bubble::Bubble;
 use super::layout::{
     DOT_CENTRE_FROM_BOTTOM, DOT_SIZE, TOOLTIP, TOOLTIP_ARROW_H, TOOLTIP_ARROW_TUCK,
     TOOLTIP_ARROW_W, TOOLTIP_BOX_H, TOOLTIP_H, TOOLTIP_PAD_X, TOOLTIP_RADIUS, TOOLTIP_TIP_GAP,
 };
 use super::theme;
 use super::{Anchor, anim_band, anim_expansion, anim_in};
+
+/// The hairline fill the hover label's box paints only so Rune cuts the interior of its outer
+/// shadow (it punches that hole for a translucent box); the silhouette's own fill covers it, so
+/// it never shows and the shadow keeps the spread it has always had.
+const SHADOW_HOLE_ALPHA: f32 = 0.001;
 
 pub(crate) fn view(s: &Dock, _cx: &mut Cx<Dock>) -> El {
     let g = s.geometry;
@@ -291,10 +294,13 @@ fn hover_label(s: &Dock, i: usize) -> Option<El> {
     let y =
         g.window_h() - (g.pad_bottom + g.peak() + g.rise_max() + TOOLTIP_TIP_GAP + TOOLTIP_BOX_H);
     let fill = theme::pill(false, s.theme);
+    let border = theme::border(false, s.theme);
 
-    // The bubble, then its tail: a downward triangle tucked into the bubble's bottom edge and
-    // outlined on its own lower sides, so it reads as the bubble's point with no seam where they
-    // meet (AGS paints its arrow after the bubble).
+    // One bubble, not a card with a tail stuck under it: the element hugs the name and keeps the
+    // card's own box (so its shadow is cast from the card, not from the point), while
+    // `shape_with` paints the whole silhouette — rounded card and its point as one ring — from
+    // the width layout only knows at paint time. One fill means the label's translucency is even
+    // across the join; the outline runs down into the point instead of across its base.
     Some(
         col()
             .key("dock-tooltip-row")
@@ -307,9 +313,13 @@ fn hover_label(s: &Dock, i: usize) -> Option<El> {
                     .max_w(max_w)
                     .h(TOOLTIP_H)
                     .radius(TOOLTIP_RADIUS)
-                    .fill(fill)
-                    .border(1.0, theme::border(false, s.theme))
+                    // Rune cuts an outer shadow's interior hole only for a box that paints a
+                    // translucent fill (`see_through` in its paint build). This hairline does
+                    // that; the silhouette's fill, painted over it, hides it, so the card keeps
+                    // exactly the shadow it had before the point joined its shape.
+                    .fill(fill.alpha(SHADOW_HOLE_ALPHA))
                     .shadow(4.0, 28.0, theme::shadow())
+                    .shape_with(move |[w, _], _| tooltip_bubble(w).shape(fill, border))
                     .items_center()
                     .justify_center()
                     .px(TOOLTIP_PAD_X)
@@ -320,42 +330,24 @@ fn hover_label(s: &Dock, i: usize) -> Option<El> {
                             .font(TOOLTIP)
                             .color(theme::text(s.theme)),
                     ),
-            )
-            .child(
-                // The tail: a downward triangle filled with the bubble's own colour, then its
-                // two lower edges outlined so it reads as the bubble's point rather than a patch
-                // stuck under it; the top edge stays borderless where it meets the bubble, as in
-                // AGS's arrow SVG. The outline starts exactly at the bubble's bottom edge and is
-                // inset by half its width so the canvas does not clip it.
-                canvas(
-                    Shape::new()
-                        .fill(
-                            vec![
-                                [0.0, 0.0],
-                                [TOOLTIP_ARROW_W, 0.0],
-                                [TOOLTIP_ARROW_W / 2.0, TOOLTIP_ARROW_H],
-                            ],
-                            fill,
-                        )
-                        .stroke(
-                            vec![
-                                [0.5, TOOLTIP_ARROW_TUCK],
-                                [TOOLTIP_ARROW_W / 2.0, TOOLTIP_ARROW_H - 0.5],
-                                [TOOLTIP_ARROW_W - 0.5, TOOLTIP_ARROW_TUCK],
-                            ],
-                            1.0,
-                            theme::border(false, s.theme),
-                        ),
-                )
-                .key("dock-tooltip-arrow")
-                .absolute(
-                    max_w / 2.0 - TOOLTIP_ARROW_W / 2.0,
-                    TOOLTIP_H - TOOLTIP_ARROW_TUCK,
-                )
-                .w(TOOLTIP_ARROW_W)
-                .h(TOOLTIP_ARROW_H),
             ),
     )
+}
+
+/// The label's silhouette for a card `width` wide: the card's box, its radius, the point centred
+/// on the card. Only the exposed part of AGS's 12x7 triangle shows, so the point's base is the
+/// width that triangle already has where the card's bottom edge cuts it — the sides keep their
+/// slope and the tip keeps its depth.
+pub(super) fn tooltip_bubble(width: f32) -> Bubble {
+    let exposed = TOOLTIP_ARROW_H - TOOLTIP_ARROW_TUCK;
+    Bubble {
+        width,
+        card_h: TOOLTIP_H,
+        radius: TOOLTIP_RADIUS,
+        arrow: width / 2.0,
+        half_base: TOOLTIP_ARROW_W / 2.0 * exposed / TOOLTIP_ARROW_H,
+        tail_h: exposed,
+    }
 }
 
 /// The one letter a fallback glyph shows: the app's initial, or `?` for a nameless entry.

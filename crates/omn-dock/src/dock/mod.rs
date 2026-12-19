@@ -13,6 +13,8 @@ pub(crate) mod previews;
 pub(crate) mod theme;
 pub(crate) mod view;
 
+mod bubble;
+
 use self::icons::Icons;
 use self::theme::Theme;
 

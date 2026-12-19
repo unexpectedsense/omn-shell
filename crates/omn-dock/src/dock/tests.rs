@@ -7,7 +7,7 @@ use rune::{Env, Runtime};
 use super::config::Config;
 use super::layout::*;
 use super::previews;
-use super::view::view;
+use super::view::{self, view};
 use super::*;
 use crate::apps;
 use crate::apps::launch::{Action, Job};
@@ -1993,10 +1993,10 @@ fn the_hover_label_stays_welded_to_its_icon_through_the_spread() {
     assert_label_welded(&rt, 2, 15);
 }
 
-/// The bubble's tail: a downward triangle centred under it and pointing at its icon, tucked
-/// into the bubble's bottom edge so the two read as one shape.
+/// The label is one bubble: a card with the point folded into its outline, centred on its icon
+/// and stopping one tip gap above the icon's drawn top.
 #[test]
-fn the_hover_label_has_a_tail_that_points_at_its_icon() {
+fn the_hover_label_is_one_ring_that_points_at_its_icon() {
     let g = Geometry::from_icon_size(24.0, EXPANSION)
         .with_items(3)
         .with_tooltip(true);
@@ -2005,27 +2005,47 @@ fn the_hover_label_has_a_tail_that_points_at_its_icon() {
     let mut rt = runtime(dock);
     rt.frame(0.0);
 
-    let bubble = rt.presented("dock-tooltip").expect("the label").0;
-    let tail = rt.presented("dock-tooltip-arrow").expect("the tail").0;
+    let card = rt.presented("dock-tooltip").expect("the label").0;
     let icon = rt.presented("dock-item-1").expect("the icon").0;
     assert!(
-        close(tail[0] + tail[2] / 2.0, icon[0] + icon[2] / 2.0),
-        "the tail points at its icon"
+        close(card[3], TOOLTIP_H),
+        "the box keeps the card's height; the point is part of its silhouette"
     );
     assert!(
-        close(tail[0] + tail[2] / 2.0, bubble[0] + bubble[2] / 2.0),
-        "the tail hangs under the bubble's centre"
+        rt.presented("dock-tooltip-arrow").is_none(),
+        "no second widget is drawn under the card"
+    );
+
+    // The silhouette is built from the card's laid-out width, so the point sits on the card's
+    // centre — and the card is welded to the icon's centre.
+    let bubble = view::tooltip_bubble(card[2]);
+    assert!(
+        close(card[0] + bubble.arrow, icon[0] + icon[2] / 2.0),
+        "the point hangs under its icon"
     );
     assert!(
-        close(tail[1], bubble[1] + bubble[3] - TOOLTIP_ARROW_TUCK),
-        "the tail tucks into the bubble's bottom edge"
+        close(bubble.card_h + bubble.tail_h, TOOLTIP_BOX_H),
+        "the point fills the strip between the card and the tip"
     );
-    let tail_tip = tail[1] + tail[3];
+    // AGS's 12 x 7 triangle, cut where the card's bottom edge meets it: the exposed part keeps
+    // the triangle's slope, so only its base shrinks with the tuck.
+    assert!(
+        close(bubble.tail_h, TOOLTIP_ARROW_H - TOOLTIP_ARROW_TUCK),
+        "the exposed depth is the triangle's own less the tuck"
+    );
+    assert!(
+        close(
+            bubble.half_base / bubble.tail_h,
+            TOOLTIP_ARROW_W / 2.0 / TOOLTIP_ARROW_H
+        ),
+        "the point keeps the reference triangle's slope"
+    );
+    let tip_bottom = card[1] + TOOLTIP_BOX_H;
     let icon_top = icon[1];
     // The icon rect is snapped to a whole point, so allow a quarter point of slack.
     assert!(
-        (tail_tip - (icon_top - TOOLTIP_TIP_GAP)).abs() < 0.25,
-        "the tail's tip {tail_tip} must land one tip gap above the peak {icon_top}"
+        (tip_bottom - (icon_top - TOOLTIP_TIP_GAP)).abs() < 0.25,
+        "the tip {tip_bottom} must land one tip gap above the peak {icon_top}"
     );
 }
 

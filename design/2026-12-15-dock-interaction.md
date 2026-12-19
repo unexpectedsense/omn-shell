@@ -324,8 +324,9 @@ computed on the press path but neither the focus nor the spawn happens there: `w
   the actions. The focused row is bold and accent-tinted, the others plain; long names and titles
   are truncated with `…` at the measured width. Every row is a control with a label, so the
   accessibility tree names it.
-- The bubble is one shape, not a card plus a tail widget: `bubble_path` builds a single closed ring
-  in the surface's points — the rounded rectangle with the point folded into its bottom edge,
+- The bubble is one shape, not a card plus a tail widget: `Bubble` (`dock/bubble.rs`, shared with
+  the hover label) builds a single closed ring in the surface's points — the rounded rectangle with
+  the point folded into its bottom edge,
   inset half a point so the 1 pt stroke lands on the box's edge instead of being cut by it — and
   the view paints that one ring with one `fill_path` and one `stroke_path` (1 pt, `LineCap::Round`,
   so the corners and the tip read round). One fill means the card and the point share a colour with
@@ -382,12 +383,18 @@ computed on the press path but neither the focus nor the spawn happens there: `w
   tight 8 px hug as cramped, then 13 pt a side as excessive), a 1 pt `theme::border` outline, the
   panel fill, 11 pt text and a `theme::shadow()` drop shadow of `0 4px 28px rgba(0, 0, 0, 0.45)`
   (AGS `--omn-glass-shadow`; the scss was read in source). The tail is a 12 x 7 pt downward
-  triangle centred under the bubble, drawn after it and tucked 2 pt into its edge — one point less
-  than AGS's `margin-top: -3px`, which hangs the visible tail a touch lower — with its two lower
-  edges stroked 1 pt in the bubble's border and its top edge left borderless so it merges with the
-  bubble (AGS's `assets/tooltip-arrow.svg` strokes only those diagonals, read in source). This
-  Rune rev has no negative margins, so the tail is an absolutely positioned `canvas` inside the
-  row, and the stroke is inset half a point so the canvas does not clip it. The label shows only
+  triangle centred under the bubble, tucked 2 pt into its edge — one point less than AGS's
+  `margin-top: -3px`, which hangs the visible tail a touch lower (AGS's `assets/tooltip-arrow.svg`,
+  read in source). The label is one silhouette, the same way the menu's card is: the shared
+  `Bubble` (`dock/bubble.rs`) folds the point into the card's bottom edge as one closed ring, inset
+  half a point so the 1 pt stroke lands on the box's edge, and one `fill_path` plus one
+  `stroke_path` paint it. The visible base is therefore the width the triangle already has where
+  the card's bottom edge cuts it — `12 * 5 / 7 ≈ 8.57` pt — with the triangle's own slope and the
+  same 5 pt of exposed depth, and there is no line across the point's base and no second fill to
+  double the translucency at the join. The card's box stays `TOOLTIP_H` (24 pt) high, so the
+  shadow is still cast from the card and not from the point; the box keeps a hairline fill
+  (`SHADOW_HOLE_ALPHA`) because Rune punches an outer shadow's interior hole from the box's own
+  fill, and the silhouette's fill now arrives as a shape. The label shows only
   while the pointer is inside and over a slot, and only when `tooltip` is on; the entry's name is
   the `.desktop` `Name`, else the id.
 - The dot draws in the indicator strip under the icon: one 3 pt circle, for an entry with at least
