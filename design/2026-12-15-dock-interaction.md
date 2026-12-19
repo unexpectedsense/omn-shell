@@ -296,7 +296,10 @@ computed on the press path but neither the focus nor the spawn happens there: `w
   `.outside(namespace, outside_press)` where the namespace is `omn-dock-menu-<display name>` (the
   same unique-per-display shape the bar uses). Created hidden at the one-row height; an open
   resizes it to the card it is about to show before placing and showing it.
-- `MENU_W = 200.0` (AGS), `MENU_PAD = 8.0`, `MENU_ROW_H = 24.0`, `MENU_TITLE_H = 22.0`,
+- `MENU_W = 190.0` (surface points; AGS asks its GTK card for 200 px, but that request includes
+  the card's 12 px padding and 1 px border a side, so its rows get 174 px, and the owner measured
+  the AGS bubble's body at 180..=190 px; this card is 190 pt with 8 pt of padding, so its rows get
+  the same 174 pt), `MENU_PAD = 8.0`, `MENU_ROW_H = 24.0`, `MENU_TITLE_H = 22.0`,
   `MENU_TAIL_H = 10.0`, `MENU_GAP = 6.0`, `MENU_TIP_GAP = 10.0`. The card is `pad + title + rows +
   separator + actions + pad`, where `rows` is one `No windows` row or one row per window and
   `actions` is `Pin It`/`Unpin It` plus `Close` only when windows exist.

@@ -26,8 +26,14 @@ use super::theme::{self, Theme};
 use crate::apps::{Entry, Pin, pins::Pins};
 use crate::wm::{Window, Wm};
 
-/// The card's width (AGS) and the padding inside it, on all four sides.
-pub(crate) const MENU_W: f32 = 200.0;
+/// The card's width in surface points and the padding inside it, on all four sides.
+///
+/// AGS asks its GTK card for 200 px, and GTK's width request includes the CSS border and padding:
+/// with 12 px of padding and a 1 px border a side, AGS's rows get `200 - 2 * 12 - 2 = 174` px (the
+/// card's 4 px CSS margin adds another 8 px to the GTK window, 208). The owner measured the AGS
+/// bubble's body at 180..=190 px. This card is 190 pt wide with 8 pt of padding, so its rows get
+/// the same 174 pt and the visible bubble sits at the top of that range.
+pub(crate) const MENU_W: f32 = 190.0;
 pub(crate) const MENU_PAD: f32 = 8.0;
 /// The title's line and one window or action row.
 pub(crate) const MENU_TITLE_H: f32 = 22.0;
@@ -905,6 +911,14 @@ mod tests {
             ],
             "the rows fill the card's padded width, in order from the title down"
         );
+    }
+
+    #[test]
+    fn the_rows_get_the_same_width_as_the_ags_card_inside_its_padding() {
+        // AGS: a 200 px card request includes 12 px of padding and a 1 px border a side, so its
+        // rows get 174 px. This card is 190 pt with 8 pt of padding, so its rows get the same.
+        assert_eq!(MENU_W, 190.0);
+        assert_eq!(MENU_W - 2.0 * MENU_PAD, 174.0);
     }
 
     #[test]
