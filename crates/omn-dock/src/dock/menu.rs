@@ -61,9 +61,10 @@ pub(crate) const MENU_TIP_GAP: f32 = 10.0;
 /// Half the tail's base, and the corner radius of the card.
 pub(crate) const ARROW_HALF: f32 = 7.0;
 pub(crate) const MENU_RADIUS: f32 = 5.0;
-/// The row label and the title, in points.
+/// The row label, the title and the empty row's label, in points.
 pub(crate) const MENU_TEXT: f32 = 11.0;
 pub(crate) const MENU_TITLE: f32 = 14.0;
+pub(crate) const MENU_EMPTY_TEXT: f32 = 10.0;
 
 /// The card's title: Inter black, matching the AGS card's 14 px / 900 title.
 const TITLE: TextStyle = TextStyle::new(MENU_TITLE, 900.0).family(Family::Named("Inter"));
@@ -71,6 +72,8 @@ const TITLE: TextStyle = TextStyle::new(MENU_TITLE, 900.0).family(Family::Named(
 const ROW: TextStyle = TextStyle::new(MENU_TEXT, 400.0).family(Family::Named("Inter"));
 /// The focused row: the same size, bolded, so the mark never moves the row.
 const ROW_FOCUSED: TextStyle = TextStyle::new(MENU_TEXT, 700.0).family(Family::Named("Inter"));
+/// The `No windows` row: one step smaller than the rows, like AGS's 10 px empty label.
+const EMPTY: TextStyle = TextStyle::new(MENU_EMPTY_TEXT, 400.0).family(Family::Named("Inter"));
 
 /// What a row asks for. It is `Copy`, so every row's press closure captures its own value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -457,10 +460,10 @@ fn card_gap(height: f32) -> El {
 /// One row: a control the accessibility tree names, running its own action on the press. The
 /// focused window is bold and accent-tinted; everything else is plain.
 fn card_row(s: &Menu, line: &Line) -> El {
-    let (style, color) = if line.focused {
-        (ROW_FOCUSED, theme::accent())
-    } else {
-        (ROW, theme::text(s.theme))
+    let (style, color) = match line.row {
+        Row::Empty => (EMPTY, theme::muted(s.theme)),
+        _ if line.focused => (ROW_FOCUSED, theme::accent()),
+        _ => (ROW, theme::text(s.theme)),
     };
     let key = match line.row {
         Row::Window(i) => format!("menu-row-{i}"),
@@ -1017,5 +1020,21 @@ mod tests {
         assert!(named(&tree, "Pin It").is_some());
         assert!(named(&tree, "No windows").is_some());
         assert!(named(&tree, "Close").is_none());
+    }
+
+    #[test]
+    fn the_empty_row_is_smaller_and_muted() {
+        let (menu, size) = opened_render(dynamic(), vec![]);
+        let mut rt = Runtime::new(menu, view, size, Env::new(true, 1.0));
+        rt.frame(0.0);
+        let empty = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.text.as_deref() == Some("No windows"))
+            .expect("the empty row draws its label");
+        let style = empty.text_style.expect("the label has a resolved style");
+        assert_eq!(style.size, 10.0);
+        assert_eq!(style.weight, 400.0);
+        assert_eq!(empty.text_color, Some(theme::muted(Theme::Dark)));
     }
 }

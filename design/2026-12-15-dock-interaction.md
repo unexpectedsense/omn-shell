@@ -334,8 +334,9 @@ computed on the press path but neither the focus nor the spawn happens there: `w
 - The view draws the card in the dock's theme (`theme::pill`/`border`/`label`, radius
   `PILL_RADIUS_RATIO * icon` or a fixed 5, whichever the builder keeps), the title upper-cased
   and set in Inter 14 pt / 900 like the AGS card, the rows and the actions. The focused row is
-  bold and accent-tinted, the others plain; long names and titles are truncated with `…` at the
-  measured width. Every row is a control with a label, so the accessibility tree names it.
+  bold and accent-tinted, the others plain; the `No windows` row is 10 pt in the muted theme ink
+  (60 % of the text colour), and long names and titles are truncated with `…` at the measured
+  width. Every row is a control with a label, so the accessibility tree names it.
 - The bubble is one shape, not a card plus a tail widget: `Bubble` (`dock/bubble.rs`, shared with
   the hover label) builds a single closed ring in the surface's points — the rounded rectangle with
   the point folded into its bottom edge,

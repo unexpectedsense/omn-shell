@@ -70,13 +70,15 @@ pub(crate) fn divider(theme: Theme) -> Color {
     text(theme).alpha(0.34)
 }
 
-/// The running-app dot: [`text`] at 60 %, so it marks the entry under the icon without competing
-/// with the icon or the label.
+/// The muted ink for secondary labels such as the menu's `No windows` row: [`text`] at 60 %.
+pub(crate) fn muted(theme: Theme) -> Color {
+    text(theme).alpha(0.60)
+}
+
+/// The running-app dot: [`muted`], so it marks the entry under the icon without competing with
+/// the icon or the label.
 pub(crate) fn dot(theme: Theme) -> Color {
-    match theme {
-        Theme::Dark => oklcha(0.94, 0.004, 265.0, 0.60),
-        Theme::Light => oklcha(0.24, 0.012, 265.0, 0.60),
-    }
+    muted(theme)
 }
 
 /// The hover label's drop shadow: a soft black under the bubble, as AGS's
