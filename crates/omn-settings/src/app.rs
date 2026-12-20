@@ -1,0 +1,638 @@
+//! The settings window's state: which page is open, the monitor checklist, the bar preferences
+//! and the values last successfully saved.
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+
+use omn_config::lang::{CatalogMeta, catalogs, lang_dir};
+use omn_config::{Monitors, Mode};
+use omn_theme::jsonc;
+use rune::{Key, KeyEvent, Tx};
+use serde_json::Value;
+
+/// The window's logical size.
+pub(crate) const WIDTH: f32 = 720.0;
+pub(crate) const HEIGHT: f32 = 480.0;
+/// The sidebar's width.
+pub(crate) const SIDEBAR_W: f32 = 190.0;
+
+/// The two pages, in sidebar order: Bar first, then Dock; the window opens on Dock.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Page {
+    Bar,
+    #[default]
+    Dock,
+}
+
+/// One connected display as captured from Rune's start-up display list.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct DisplayInfo {
+    pub(crate) name: Option<String>,
+    pub(crate) primary: bool,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) scale: f32,
+}
+
+impl DisplayInfo {
+    pub(crate) fn from_display(display: &rune::Display) -> Self {
+        let scale = if display.scale > 0.0 {
+            display.scale as f32
+        } else {
+            1.0
+        };
+        Self {
+            name: display.name.clone(),
+            primary: display.primary,
+            width: (display.size.0 as f32 / scale).round() as u32,
+            height: (display.size.1 as f32 / scale).round() as u32,
+            scale,
+        }
+    }
+}
+
+/// One checklist row: a connected display or a stored name that is not currently attached.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct MonitorRow {
+    pub(crate) name: Option<String>,
+    pub(crate) label: String,
+    pub(crate) detail: String,
+    pub(crate) primary: bool,
+    pub(crate) connected: bool,
+    pub(crate) unnamed: bool,
+    pub(crate) checked: bool,
+}
+
+/// One row of the language selector.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LangChoice {
+    pub(crate) code: String,
+    pub(crate) label: String,
+    pub(crate) available: bool,
+    pub(crate) checked: bool,
+}
+
+/// Everything the settings window draws and edits.
+pub(crate) struct App {
+    pub(crate) page: Page,
+    /// The start-up display list, in Rune's order; never refreshed while the window is open.
+    pub(crate) displays: Vec<DisplayInfo>,
+    /// The displayed monitor selection.
+    pub(crate) monitors: Monitors,
+    /// The displayed bar preferences.
+    pub(crate) thick_borders: bool,
+    pub(crate) language: String,
+    /// Discovered catalog metadata (code and display name), in the bar's order.
+    pub(crate) catalogs: Vec<CatalogMeta>,
+    /// The last successfully saved values, restored when a save fails.
+    #[allow(dead_code)] // read by the save worker next
+    pub(crate) saved_monitors: Monitors,
+    #[allow(dead_code)] // read by the save worker next
+    pub(crate) saved_thick_borders: bool,
+    #[allow(dead_code)] // read by the save worker next
+    pub(crate) saved_language: String,
+    /// Inline save error, naming the failing path when there is one.
+    pub(crate) error: Option<String>,
+    /// Monotonic save generation; stale worker completions are ignored.
+    #[allow(dead_code)] // read by the save worker next
+    pub(crate) generation: u64,
+}
+
+impl App {
+    /// Headless previews and tests construct the state directly.
+    pub(crate) fn from_parts(
+        displays: Vec<DisplayInfo>,
+        monitors: Monitors,
+        thick_borders: bool,
+        language: String,
+        catalogs: Vec<CatalogMeta>,
+    ) -> Self {
+        Self {
+            page: Page::Dock,
+            displays,
+            saved_monitors: monitors.clone(),
+            monitors,
+            saved_thick_borders: thick_borders,
+            thick_borders,
+            saved_language: language.clone(),
+            language,
+            catalogs,
+            error: None,
+            generation: 0,
+        }
+    }
+
+    /// Read the saved files and catalog metadata at start-up. This runs before the window exists,
+    /// on the start-up path; the UI thread never calls it again.
+    pub(crate) fn load(displays: Vec<DisplayInfo>) -> (Self, Vec<String>) {
+        let mut warnings = Vec::new();
+        let dock_monitors = read_monitors_file(dock_config_path().as_deref(), &mut warnings);
+        let bar = read_bar_settings(bar_settings_path().as_deref(), &mut warnings);
+        let monitors = dock_monitors
+            .or(bar.monitors)
+            .unwrap_or_default();
+        let lang = lang_dir(std::env::var_os("OMN_BAR_LANG"));
+        let metas = catalogs(lang.as_deref(), &mut warnings);
+        let app = Self::from_parts(
+            displays,
+            monitors,
+            bar.thick,
+            bar.language,
+            metas,
+        );
+        (app, warnings)
+    }
+
+    /// Switch the visible page.
+    pub(crate) fn set_page(&mut self, page: Page) {
+        self.page = page;
+    }
+
+    /// Choose all or selected monitors. Choosing `all` keeps the remembered list untouched.
+    pub(crate) fn choose_monitor_mode(&mut self, mode: Mode) {
+        if self.monitors.mode != mode {
+            self.monitors.mode = mode;
+        }
+    }
+
+    /// Check or uncheck one connected or stored display name.
+    pub(crate) fn toggle_monitor(&mut self, name: &str) {
+        if name.trim().is_empty() {
+            return;
+        }
+        if let Some(index) = self
+            .monitors
+            .selected
+            .iter()
+            .position(|selected| selected == name)
+        {
+            self.monitors.selected.remove(index);
+        } else {
+            self.monitors.selected.push(name.to_owned());
+        }
+    }
+
+    /// Flip the displayed popup border preference.
+    pub(crate) fn toggle_thick_borders(&mut self) {
+        self.thick_borders = !self.thick_borders;
+    }
+
+    /// Choose one language catalog (or `auto`).
+    pub(crate) fn choose_language(&mut self, code: &str) {
+        if code == "auto" || self.catalogs.iter().any(|meta| meta.code == code) {
+            self.language = code.to_owned();
+        }
+    }
+
+    /// The connected displays plus any stored selected names that are not attached, in display
+    /// order then stored order.
+    pub(crate) fn monitor_rows(&self) -> Vec<MonitorRow> {
+        let mut rows = Vec::new();
+        let mut connected: Vec<&str> = Vec::new();
+        for display in &self.displays {
+            match &display.name {
+                Some(name) => {
+                    connected.push(name.as_str());
+                    rows.push(MonitorRow {
+                        name: Some(name.clone()),
+                        label: name.clone(),
+                        detail: format!(
+                            "{}×{} · {:.1}×",
+                            display.width, display.height, display.scale
+                        ),
+                        primary: display.primary,
+                        connected: true,
+                        unnamed: false,
+                        checked: self.monitors.selected.iter().any(|s| s == name),
+                    });
+                }
+                None => rows.push(MonitorRow {
+                    name: None,
+                    label: "Unnamed display".to_owned(),
+                    detail: format!(
+                        "{}×{} · {:.1}×",
+                        display.width, display.height, display.scale
+                    ),
+                    primary: display.primary,
+                    connected: true,
+                    unnamed: true,
+                    checked: false,
+                }),
+            }
+        }
+        for name in &self.monitors.selected {
+            if name.trim().is_empty() || connected.contains(&name.as_str()) {
+                continue;
+            }
+            if rows.iter().any(|row| row.name.as_deref() == Some(name.as_str())) {
+                continue;
+            }
+            rows.push(MonitorRow {
+                name: Some(name.clone()),
+                label: name.clone(),
+                detail: "Not connected".to_owned(),
+                primary: false,
+                connected: false,
+                unnamed: false,
+                checked: true,
+            });
+        }
+        rows
+    }
+
+    /// Whether the Selected-monitors checklist is empty.
+    pub(crate) fn nothing_selected(&self) -> bool {
+        self.monitors.mode == Mode::Selected && self.monitors.selected.is_empty()
+    }
+
+    /// Whether stored names exist but none of them is currently attached.
+    pub(crate) fn none_connected(&self) -> bool {
+        self.monitors.mode == Mode::Selected
+            && !self.monitors.selected.is_empty()
+            && !self.displays.iter().any(|display| {
+                display
+                    .name
+                    .as_deref()
+                    .is_some_and(|name| self.monitors.selected.iter().any(|s| s == name))
+            })
+    }
+
+    /// The language selector rows: `Automatic` first, then every catalog, and an unavailable row
+    /// when the saved code names no catalog.
+    pub(crate) fn language_choices(&self) -> Vec<LangChoice> {
+        let mut rows = vec![LangChoice {
+            code: "auto".to_owned(),
+            label: "Automatic".to_owned(),
+            available: true,
+            checked: self.language == "auto",
+        }];
+        for meta in &self.catalogs {
+            rows.push(LangChoice {
+                code: meta.code.clone(),
+                label: meta.name.clone(),
+                available: true,
+                checked: self.language == meta.code,
+            });
+        }
+        if self.language != "auto"
+            && !self.catalogs.iter().any(|meta| meta.code == self.language)
+        {
+            rows.push(LangChoice {
+                code: self.language.clone(),
+                label: format!("{} (unavailable)", self.language),
+                available: false,
+                checked: true,
+            });
+        }
+        rows
+    }
+}
+
+/// Escape closes the window; other keys are left to the focused control.
+pub(crate) fn on_key(_state: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if event.key == Key::Escape {
+        tx.close_window();
+        true
+    } else {
+        false
+    }
+}
+
+/// The dock configuration path: `$OMN_DOCK_CONFIG`, else the suite's config folder.
+pub(crate) fn dock_config_path() -> Option<PathBuf> {
+    dock_path_from(std::env::var_os("OMN_DOCK_CONFIG"))
+}
+
+fn dock_path_from(env: Option<OsString>) -> Option<PathBuf> {
+    if let Some(path) = env.filter(|path| !path.is_empty()) {
+        return Some(PathBuf::from(path));
+    }
+    rune::dirs::AppDirs::new("omynix").map(|dirs| {
+        dirs.config()
+            .join("apps")
+            .join("omn-dock")
+            .join("dock.jsonc")
+    })
+}
+
+/// The bar settings path: `$OMN_BAR_SETTINGS`, else the suite's config folder.
+pub(crate) fn bar_settings_path() -> Option<PathBuf> {
+    bar_path_from(std::env::var_os("OMN_BAR_SETTINGS"))
+}
+
+fn bar_path_from(env: Option<OsString>) -> Option<PathBuf> {
+    if let Some(path) = env.filter(|path| !path.is_empty()) {
+        return Some(PathBuf::from(path));
+    }
+    rune::dirs::AppDirs::new("omynix").map(|dirs| {
+        dirs.config()
+            .join("apps")
+            .join("omn-bar")
+            .join("settings.jsonc")
+    })
+}
+
+/// Read the `monitors` value out of one JSONC file, returning `None` when the file is missing,
+/// malformed, or has no key. Malformed JSONC is reported and falls through to the next source.
+fn read_monitors_file(path: Option<&Path>, warnings: &mut Vec<String>) -> Option<Monitors> {
+    let path = path?;
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(err) => {
+            warnings.push(format!("{}: {err}", path.display()));
+            return None;
+        }
+    };
+    match Monitors::parse_file(&text, &path.display().to_string()) {
+        Ok(Some((monitors, parse_warnings))) => {
+            warnings.extend(parse_warnings);
+            Some(monitors)
+        }
+        Ok(None) => None,
+        Err(why) => {
+            warnings.push(why);
+            None
+        }
+    }
+}
+
+#[derive(Default)]
+struct BarSettings {
+    thick: bool,
+    language: String,
+    monitors: Option<Monitors>,
+}
+
+fn read_bar_settings(path: Option<&Path>, warnings: &mut Vec<String>) -> BarSettings {
+    let defaults = || BarSettings {
+        thick: true,
+        language: "auto".to_owned(),
+        monitors: None,
+    };
+    let Some(path) = path else {
+        return defaults();
+    };
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return defaults(),
+        Err(err) => {
+            warnings.push(format!("{}: {err}", path.display()));
+            return defaults();
+        }
+    };
+    let value: Value = match serde_json::from_str(&jsonc::normalize(&text)) {
+        Ok(value) => value,
+        Err(err) => {
+            warnings.push(format!("{}: not valid JSON ({err})", path.display()));
+            return defaults();
+        }
+    };
+    let Some(object) = value.as_object() else {
+        warnings.push(format!("{}: not a JSON object", path.display()));
+        return defaults();
+    };
+    let mut settings = defaults();
+    settings.thick = match object.get("thick_borders") {
+        None => true,
+        Some(Value::Bool(thick)) => *thick,
+        Some(_) => {
+            warnings.push("\"thick_borders\" is not a boolean; keeping the default".to_owned());
+            true
+        }
+    };
+    settings.language = match object.get("language") {
+        None => "auto".to_owned(),
+        Some(Value::String(code)) if !code.trim().is_empty() => code.trim().to_owned(),
+        Some(_) => {
+            warnings.push("\"language\" is not a non-empty string; using \"auto\"".to_owned());
+            "auto".to_owned()
+        }
+    };
+    if let Some(value) = object.get("monitors") {
+        settings.monitors = Some(Monitors::from_value(value, "monitors", warnings));
+    }
+    settings
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use omn_config::Mode;
+    use rune::{Key, KeyEvent, Mods};
+
+    fn catalog(code: &str, name: &str) -> CatalogMeta {
+        CatalogMeta {
+            code: code.to_owned(),
+            name: name.to_owned(),
+        }
+    }
+
+    fn displays() -> Vec<DisplayInfo> {
+        vec![
+            DisplayInfo {
+                name: Some("DP-1".to_owned()),
+                primary: true,
+                width: 2560,
+                height: 1440,
+                scale: 1.0,
+            },
+            DisplayInfo {
+                name: Some("HDMI-A-1".to_owned()),
+                primary: false,
+                width: 1920,
+                height: 1080,
+                scale: 1.5,
+            },
+            DisplayInfo {
+                name: None,
+                primary: false,
+                width: 1280,
+                height: 720,
+                scale: 1.0,
+            },
+        ]
+    }
+
+    fn app() -> App {
+        App::from_parts(
+            displays(),
+            Monitors::default(),
+            true,
+            "auto".to_owned(),
+            vec![catalog("en", "English"), catalog("es", "Español")],
+        )
+    }
+
+    #[test]
+    fn starts_on_the_dock_page_with_dock_first() {
+        let state = app();
+        assert_eq!(state.page, Page::Dock);
+        assert_eq!(Page::default(), Page::Dock);
+    }
+
+    #[test]
+    fn choosing_all_keeps_the_remembered_selected_list() {
+        let mut state = app();
+        state.choose_monitor_mode(Mode::Selected);
+        state.toggle_monitor("DP-1");
+        state.toggle_monitor("DP-9");
+        state.choose_monitor_mode(Mode::All);
+        assert_eq!(state.monitors.mode, Mode::All);
+        assert_eq!(state.monitors.selected, vec!["DP-1", "DP-9"]);
+        state.choose_monitor_mode(Mode::Selected);
+        assert_eq!(state.monitors.selected, vec!["DP-1", "DP-9"]);
+    }
+
+    #[test]
+    fn checklist_rows_keep_disconnected_names_and_order() {
+        let mut state = app();
+        state.choose_monitor_mode(Mode::Selected);
+        state.monitors.selected = vec!["DP-1".to_owned(), "DP-9".to_owned()];
+        let rows = state.monitor_rows();
+        assert_eq!(rows.len(), 4, "{rows:?}");
+        assert_eq!(rows[0].label, "DP-1");
+        assert!(rows[0].primary && rows[0].connected && rows[0].checked);
+        assert_eq!(rows[1].label, "HDMI-A-1");
+        assert!(!rows[1].checked && rows[1].connected);
+        assert_eq!(rows[2].label, "Unnamed display");
+        assert!(rows[2].unnamed && !rows[2].checked);
+        assert_eq!(rows[3].label, "DP-9");
+        assert!(!rows[3].connected && rows[3].checked);
+        assert_eq!(rows[3].detail, "Not connected");
+        // Unchecking the missing name removes it; checking other names adds them.
+        state.toggle_monitor("DP-9");
+        assert_eq!(state.monitors.selected, vec!["DP-1"]);
+        state.toggle_monitor("HDMI-A-1");
+        assert_eq!(state.monitors.selected, vec!["DP-1", "HDMI-A-1"]);
+    }
+
+    #[test]
+    fn empty_and_disconnected_hints_follow_the_selection() {
+        let mut state = app();
+        assert!(!state.nothing_selected());
+        state.choose_monitor_mode(Mode::Selected);
+        assert!(state.nothing_selected());
+        assert!(!state.none_connected());
+        state.toggle_monitor("DP-9");
+        assert!(!state.nothing_selected());
+        assert!(state.none_connected());
+        state.toggle_monitor("DP-1");
+        assert!(!state.none_connected());
+    }
+
+    #[test]
+    fn the_unavailable_saved_language_stays_as_its_own_choice() {
+        let state = App::from_parts(
+            displays(),
+            Monitors::default(),
+            true,
+            "fr".to_owned(),
+            vec![catalog("en", "English"), catalog("es", "Español")],
+        );
+        let choices = state.language_choices();
+        assert_eq!(choices.len(), 4);
+        assert_eq!(choices[0].label, "Automatic");
+        assert!(choices.iter().any(|c| c.code == "en" && c.label == "English"));
+        let unavailable = choices
+            .iter()
+            .find(|choice| choice.code == "fr")
+            .expect("the saved code is shown");
+        assert!(!unavailable.available);
+        assert!(unavailable.checked);
+        assert!(unavailable.label.contains("unavailable"));
+        assert_eq!(state.language, "fr", "opening never silently changes it");
+    }
+
+    #[test]
+    fn choosing_language_only_accepts_known_catalogs_or_auto() {
+        let mut state = app();
+        state.choose_language("es");
+        assert_eq!(state.language, "es");
+        state.choose_language("fr");
+        assert_eq!(state.language, "es");
+        state.choose_language("auto");
+        assert_eq!(state.language, "auto");
+    }
+
+    #[test]
+    fn escape_closes_and_other_keys_pass_through() {
+        let mut state = app();
+        let mut tx = Tx::default();
+        let escape = KeyEvent {
+            key: Key::Escape,
+            mods: Mods::default(),
+        };
+        assert!(on_key(&mut state, &escape, &mut tx));
+        let tab = KeyEvent {
+            key: Key::Tab,
+            mods: Mods::default(),
+        };
+        assert!(!on_key(&mut state, &tab, &mut tx));
+    }
+
+    #[test]
+    fn path_helpers_follow_the_component_overrides() {
+        assert!(dock_path_from(Some(OsString::from("/tmp/dock.jsonc")))
+            .unwrap()
+            .ends_with("dock.jsonc"));
+        let fallback = dock_path_from(Some(OsString::new())).expect("a config folder");
+        assert!(fallback.ends_with("omynix/apps/omn-dock/dock.jsonc"));
+        assert!(bar_path_from(Some(OsString::from("/tmp/settings.jsonc")))
+            .unwrap()
+            .ends_with("settings.jsonc"));
+        let fallback = bar_path_from(Some(OsString::new())).expect("a config folder");
+        assert!(fallback.ends_with("omynix/apps/omn-bar/settings.jsonc"));
+    }
+
+    #[test]
+    fn bar_settings_parse_defaults_thick_language_and_monitors() {
+        let mut warnings = Vec::new();
+        let ok = parse_bar_for_test(
+            r##"{"thick_borders": false, "language": "es", "monitors": {"mode": "selected", "selected": ["DP-1"]}}"##,
+            &mut warnings,
+        );
+        assert!(warnings.is_empty());
+        assert!(!ok.thick);
+        assert_eq!(ok.language, "es");
+        assert_eq!(ok.monitors.unwrap().selected, vec!["DP-1"]);
+
+        let mut warnings = Vec::new();
+        let bad = parse_bar_for_test(r#"{"thick_borders": 1, "language": 3}"#, &mut warnings);
+        assert!(bad.thick);
+        assert_eq!(bad.language, "auto");
+        assert!(bad.monitors.is_none());
+        assert_eq!(warnings.len(), 2);
+    }
+
+    /// Parse a JSON string through the same rules as a bar settings file.
+    fn parse_bar_for_test(text: &str, warnings: &mut Vec<String>) -> BarSettings {
+        let value: Value = serde_json::from_str(&jsonc::normalize(text)).expect("test JSON");
+        let object = value.as_object().expect("test object");
+        let mut settings = BarSettings {
+            thick: true,
+            language: "auto".to_owned(),
+            monitors: None,
+        };
+        settings.thick = match object.get("thick_borders") {
+            None => true,
+            Some(Value::Bool(thick)) => *thick,
+            Some(_) => {
+                warnings.push("\"thick_borders\" is not a boolean; keeping the default".to_owned());
+                true
+            }
+        };
+        settings.language = match object.get("language") {
+            None => "auto".to_owned(),
+            Some(Value::String(code)) if !code.trim().is_empty() => code.trim().to_owned(),
+            Some(_) => {
+                warnings.push("\"language\" is not a non-empty string; using \"auto\"".to_owned());
+                "auto".to_owned()
+            }
+        };
+        if let Some(value) = object.get("monitors") {
+            settings.monitors = Some(Monitors::from_value(value, "monitors", warnings));
+        }
+        settings
+    }
+}

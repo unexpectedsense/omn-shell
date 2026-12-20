@@ -1,0 +1,15 @@
+[package]
+name = "omn-settings"
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+default-run = "omn-settings"
+
+[dependencies]
+omn-config = { path = "../omn-config" }
+omn-theme = { path = "../omn-theme" }
+rune.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
