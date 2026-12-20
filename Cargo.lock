@@ -2143,6 +2143,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "omn-config"
+version = "0.0.1"
+dependencies = [
+ "omn-theme",
+ "rune",
+ "serde_json",
+]
+
+[[package]]
 name = "omn-dock"
 version = "0.0.1"
 dependencies = [
