@@ -22,11 +22,43 @@ use super::theme::Theme;
 use super::{Anchor, Dock, Magnify, Style, Timing};
 use crate::apps::{self, Pin};
 
+/// Dock auto-hide: wait after the pointer leaves before collapsing, in seconds internally.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct AutoHide {
+    pub enabled: bool,
+    pub delay: f32,
+}
+
+impl Default for AutoHide {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            delay: 0.5,
+        }
+    }
+}
+
+/// The separator's message when no unpinned app is running.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Separator {
+    pub label: String,
+}
+
+impl Default for Separator {
+    fn default() -> Self {
+        Self {
+            label: "OMN".to_owned(),
+        }
+    }
+}
+
 /// The dock's settings.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Config {
     /// The icon size in points, 16..=96.
     pub(crate) icon_size: f32,
+    /// Which displays draw the dock.
+    pub(crate) monitors: omn_config::Monitors,
     /// The apps in the dock, left to right. The dock hides only with no pins and no open window.
     pub(crate) pinned: Vec<Pin>,
     /// Per-app icon overrides, matched on the id or the `StartupWMClass`.
@@ -47,6 +79,10 @@ pub(crate) struct Config {
     pub(crate) blur: bool,
     /// The pill and fallback colours.
     pub(crate) theme: Theme,
+    /// Auto-hide after the pointer leaves the dock band.
+    pub(crate) auto_hide: AutoHide,
+    /// The separator between pinned and unpinned apps.
+    pub(crate) separator: Separator,
     /// The internal 60 fps measurement sweep, read at start-up.
     pub(crate) sweep: bool,
 }
@@ -55,6 +91,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             icon_size: layout::ICON_DEFAULT,
+            monitors: omn_config::Monitors::default(),
             pinned: Vec::new(),
             special: BTreeMap::new(),
             dots: true,
@@ -65,6 +102,8 @@ impl Default for Config {
             glass: false,
             blur: false,
             theme: Theme::Dark,
+            auto_hide: AutoHide::default(),
+            separator: Separator::default(),
             sweep: false,
         }
     }
@@ -176,6 +215,35 @@ impl Config {
             }
         }
 
+        if let Some(value) = object.get("monitors") {
+            config.monitors =
+                omn_config::Monitors::from_value(value, "monitors", &mut warnings);
+        }
+        if let Some(section) = section(object, "autoHide", &mut warnings) {
+            if let Some(value) = section.get("enabled") {
+                config.auto_hide.enabled = boolean(
+                    value,
+                    "autoHide.enabled",
+                    config.auto_hide.enabled,
+                    &mut warnings,
+                );
+            }
+            if let Some(value) = section.get("delay") {
+                config.auto_hide.delay = millis(
+                    value,
+                    "autoHide.delay",
+                    config.auto_hide.delay,
+                    0.0,
+                    5000.0,
+                    &mut warnings,
+                );
+            }
+        }
+        if let Some(section) = section(object, "separator", &mut warnings)
+            && let Some(value) = section.get("label")
+        {
+            config.separator.label = separator_label(value, &mut warnings);
+        }
         if let Some(value) = object.get("pinnedApps") {
             config.pinned = pinned_from(value, &mut warnings);
         }
@@ -275,6 +343,14 @@ impl Config {
         };
         let pinned: Vec<String> = self.pinned.iter().map(pin_json).collect();
         let special = special_json(&self.special);
+        let monitor_mode = self.monitors.mode.as_str();
+        let selected: Vec<String> = self
+            .monitors
+            .selected
+            .iter()
+            .map(|name| Value::String(name.clone()).to_string())
+            .collect();
+        let separator_label = Value::String(self.separator.label.clone()).to_string();
 
         format!(
             r#"{{
@@ -293,6 +369,13 @@ impl Config {
     // point under the pointer. Read at start-up: it sizes the surface and decides whether
     // the overlay registers a poll, so a change needs a restart.
     "anchor": "{anchor}"
+  }},
+
+  // Which displays draw the dock. "all" draws every display; "selected" draws only the listed
+  // connector names (Display.name, e.g. "DP-1"). A newly connected display needs a restart.
+  "monitors": {{
+    "mode": "{monitor_mode}",
+    "selected": [{selected}]
   }},
 
   // The apps in the dock, left to right. Each entry is a `.desktop` id, for example
@@ -327,6 +410,13 @@ impl Config {
     "base_out": {base_out}
   }},
 
+  // Hide the dock after the pointer leaves it and reveal it when the pointer enters the bottom
+  // strip. Manual `omn-dock hide` is separate and only `show`/`toggle` undoes it.
+  "autoHide": {{
+    "enabled": {auto_enabled},
+    "delay": {auto_delay}
+  }},
+
   // The pill. "glass" paints the white 18 % fill and its white hairline; "blur" also asks
   // the compositor for a blurred backdrop, which needs a layer rule, and implies "glass".
   "style": {{
@@ -337,6 +427,12 @@ impl Config {
   // The dock's colours: "dark" (the default slate) or "light".
   "theme": "{theme}",
 
+  // The vertical rule between pinned apps and unpinned running apps. When no unpinned app is
+  // running, this text sits on its right. Empty text hides the message but keeps the rule.
+  "separator": {{
+    "label": {separator_label}
+  }},
+
   // The internal 60 fps measurement pass, not a user setting. Read at start-up; leave it
   // false so the resting dock draws nothing.
   "sweep": {sweep}
@@ -345,6 +441,8 @@ impl Config {
             icon = number_text(self.icon_size),
             mode = mode,
             anchor = anchor,
+            monitor_mode = monitor_mode,
+            selected = selected.join(", "),
             pinned = pinned.join(", "),
             special = special,
             dots = self.dots,
@@ -352,9 +450,12 @@ impl Config {
             exit_delay = ms_text(self.timing.exit_delay),
             out = ms_text(self.timing.out),
             base_out = ms_text(self.timing.base_out),
+            auto_enabled = self.auto_hide.enabled,
+            auto_delay = ms_text(self.auto_hide.delay),
             glass = self.glass,
             blur = self.blur,
             theme = theme,
+            separator_label = separator_label,
             sweep = self.sweep,
         )
     }
@@ -588,6 +689,25 @@ fn boolean(value: &Value, key: &str, default: bool, warnings: &mut Vec<String>) 
             warnings.push(format!("`{key}` is not true or false; keeping {default}"));
             default
         }
+    }
+}
+
+/// The separator message: trimmed, capped at 24 Unicode scalar values, empty allowed.
+fn separator_label(value: &Value, warnings: &mut Vec<String>) -> String {
+    let Some(text) = value.as_str() else {
+        warnings.push(
+            "`separator.label` is not a string; keeping \"OMN\"".to_owned(),
+        );
+        return Separator::default().label;
+    };
+    let trimmed = text.trim();
+    if trimmed.chars().count() > 24 {
+        warnings.push(
+            "`separator.label` is longer than 24 characters; truncating".to_owned(),
+        );
+        trimmed.chars().take(24).collect()
+    } else {
+        trimmed.to_owned()
     }
 }
 
@@ -858,6 +978,7 @@ mod tests {
     fn the_rendered_file_round_trips_custom_values() {
         let config = Config {
             icon_size: 32.5,
+            monitors: omn_config::Monitors::default(),
             pinned: vec![Pin {
                 id: "org.example.one".to_owned(),
                 cmd: Some("fixture --new".to_owned()),
@@ -877,6 +998,8 @@ mod tests {
             glass: true,
             blur: false,
             theme: Theme::Light,
+            auto_hide: AutoHide::default(),
+            separator: Separator::default(),
             sweep: false,
         };
         let text = config.render();
@@ -1039,6 +1162,7 @@ mod tests {
     fn the_dock_follows_the_config() {
         let config = Config {
             icon_size: 30.0,
+            monitors: omn_config::Monitors::default(),
             pinned: pins(5),
             special: BTreeMap::new(),
             dots: false,
@@ -1053,6 +1177,8 @@ mod tests {
             glass: true,
             blur: true,
             theme: Theme::Light,
+            auto_hide: AutoHide::default(),
+            separator: Separator::default(),
             sweep: true,
         };
         let dock = config.dock();
@@ -1094,6 +1220,7 @@ mod tests {
         let mut dock = Dock::default();
         let config = Config {
             icon_size: 28.0,
+            monitors: omn_config::Monitors::default(),
             pinned: pins(9),
             special: BTreeMap::new(),
             dots: false,
@@ -1108,6 +1235,8 @@ mod tests {
             glass: true,
             blur: false,
             theme: Theme::Light,
+            auto_hide: AutoHide::default(),
+            separator: Separator::default(),
             sweep: false,
         };
         assert!(dock.set_config(&config));
@@ -1173,5 +1302,78 @@ mod tests {
         drop(std::fs::remove_file(&path));
         assert_eq!(Config::stamp(Some(&path)), None);
         assert_eq!(Config::stamp(None), None);
+    }
+
+    #[test]
+    fn modern_defaults_for_monitors_auto_hide_and_separator() {
+        let config = Config::default();
+        assert_eq!(config.monitors, omn_config::Monitors::default());
+        assert!(!config.auto_hide.enabled);
+        assert!(close(config.auto_hide.delay, 0.5));
+        assert_eq!(config.separator.label, "OMN");
+        assert_eq!(config.render(), omn_config::defaults::DOCK);
+    }
+
+    #[test]
+    fn parses_monitors_auto_hide_and_separator() {
+        let text = r##"{
+            "monitors": { "mode": "selected", "selected": ["DP-1"] },
+            "autoHide": { "enabled": true, "delay": 1200 },
+            "separator": { "label": "  tools  " }
+        }"##;
+        let (config, warnings) = Config::from_jsonc(text).expect("valid JSONC");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(config.monitors.mode, omn_config::Mode::Selected);
+        assert_eq!(config.monitors.selected, vec!["DP-1"]);
+        assert!(config.auto_hide.enabled);
+        assert!(close(config.auto_hide.delay, 1.2));
+        assert_eq!(config.separator.label, "tools");
+    }
+
+    #[test]
+    fn auto_hide_delay_clamps_and_warns() {
+        let (config, warnings) =
+            Config::from_jsonc(r#"{"autoHide":{"delay":-5}}"#).expect("valid JSONC");
+        assert!(close(config.auto_hide.delay, 0.0));
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        let (config, warnings) =
+            Config::from_jsonc(r#"{"autoHide":{"delay":9000}}"#).expect("valid JSONC");
+        assert!(close(config.auto_hide.delay, 5.0));
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        let (config, warnings) =
+            Config::from_jsonc(r#"{"autoHide":{"delay":"fast","enabled":7}}"#)
+                .expect("valid JSONC");
+        assert!(close(config.auto_hide.delay, 0.5));
+        assert!(!config.auto_hide.enabled);
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+    }
+
+    #[test]
+    fn separator_label_trims_caps_and_keeps_empty() {
+        let (config, _) =
+            Config::from_jsonc(r#"{"separator":{"label":"  hello world  "}}"#).expect("valid JSONC");
+        assert_eq!(config.separator.label, "hello world");
+        let (config, warnings) =
+            Config::from_jsonc(r#"{"separator":{"label":"   "}}"#).expect("valid JSONC");
+        assert_eq!(config.separator.label, "");
+        assert!(warnings.is_empty());
+        let long = "é".repeat(30);
+        let text = format!(r#"{{"separator":{{"label":"{long}"}}}}"#);
+        let (config, warnings) = Config::from_jsonc(&text).expect("valid JSONC");
+        assert_eq!(config.separator.label.chars().count(), 24);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        let (config, warnings) =
+            Config::from_jsonc(r#"{"separator":{"label":3}}"#).expect("valid JSONC");
+        assert_eq!(config.separator.label, "OMN");
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+    }
+
+    #[test]
+    fn monitors_warnings_propagate_through_dock_config() {
+        let (config, warnings) =
+            Config::from_jsonc(r#"{"monitors":{"mode":"sometimes"}}"#).expect("valid JSONC");
+        assert_eq!(config.monitors, omn_config::Monitors::default());
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("monitors.mode"), "{warnings:?}");
     }
 }
