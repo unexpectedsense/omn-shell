@@ -96,6 +96,7 @@ fn main() {
             ..AppSpec::new("Settings", (WIDTH, HEIGHT), previews::preview_init, view::view)
         });
         let handle = rune_app.handle();
+        let shared_generation = std::sync::Arc::clone(&state.shared_generation);
         let created_focus = std::sync::Arc::clone(&focus);
         let window = WindowSpec::from_app("omn-settings", rune_app)
             .state(state)
@@ -112,7 +113,7 @@ fn main() {
             .window_backdrop(WindowBackdrop::Blur)
             .app_id("omn-settings")
             .on_created(move |window_handle| created_focus.attach(window_handle));
-        worker::start(&handle);
+        worker::start(&handle, shared_generation);
         let windows: Vec<AnyWindowSpec> = vec![window.into()];
         windows
     });

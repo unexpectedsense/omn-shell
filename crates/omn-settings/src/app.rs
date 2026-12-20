@@ -3,12 +3,17 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::Sender;
 
 use omn_config::lang::{CatalogMeta, catalogs, lang_dir};
 use omn_config::{Monitors, Mode};
 use omn_theme::jsonc;
 use rune::{Key, KeyEvent, Tx};
 use serde_json::Value;
+
+use crate::worker::{Completion, Job, JobKind, Outcome, Saved};
 
 /// The window's logical size.
 pub(crate) const WIDTH: f32 = 720.0;
@@ -85,17 +90,19 @@ pub(crate) struct App {
     /// Discovered catalog metadata (code and display name), in the bar's order.
     pub(crate) catalogs: Vec<CatalogMeta>,
     /// The last successfully saved values, restored when a save fails.
-    #[allow(dead_code)] // read by the save worker next
     pub(crate) saved_monitors: Monitors,
-    #[allow(dead_code)] // read by the save worker next
     pub(crate) saved_thick_borders: bool,
-    #[allow(dead_code)] // read by the save worker next
     pub(crate) saved_language: String,
     /// Inline save error, naming the failing path when there is one.
     pub(crate) error: Option<String>,
     /// Monotonic save generation; stale worker completions are ignored.
-    #[allow(dead_code)] // read by the save worker next
     pub(crate) generation: u64,
+    /// The highest generation whose success was recorded in the saved fields.
+    saved_generation: u64,
+    /// The channel to the save worker, installed when the window starts.
+    jobs: Option<Sender<Job>>,
+    /// The generation counter shared with the watcher, bumped on every queued press.
+    pub(crate) shared_generation: Arc<AtomicU64>,
 }
 
 impl App {
@@ -119,25 +126,40 @@ impl App {
             catalogs,
             error: None,
             generation: 0,
+            saved_generation: 0,
+            jobs: None,
+            shared_generation: Arc::new(AtomicU64::new(0)),
         }
     }
 
     /// Read the saved files and catalog metadata at start-up. This runs before the window exists,
     /// on the start-up path; the UI thread never calls it again.
     pub(crate) fn load(displays: Vec<DisplayInfo>) -> (Self, Vec<String>) {
+        Self::load_from_paths(
+            displays,
+            dock_config_path().as_deref(),
+            bar_settings_path().as_deref(),
+            lang_dir(std::env::var_os("OMN_BAR_LANG")).as_deref(),
+        )
+    }
+
+    /// [`Self::load`] over explicit paths, so tests can prove the dock→bar→default precedence
+    /// without touching the process environment.
+    pub(crate) fn load_from_paths(
+        displays: Vec<DisplayInfo>,
+        dock_path: Option<&Path>,
+        bar_path: Option<&Path>,
+        catalog_dir: Option<&Path>,
+    ) -> (Self, Vec<String>) {
         let mut warnings = Vec::new();
-        let dock_monitors = read_monitors_file(dock_config_path().as_deref(), &mut warnings);
-        let bar = read_bar_settings(bar_settings_path().as_deref(), &mut warnings);
-        let monitors = dock_monitors
-            .or(bar.monitors)
-            .unwrap_or_default();
-        let lang = lang_dir(std::env::var_os("OMN_BAR_LANG"));
-        let metas = catalogs(lang.as_deref(), &mut warnings);
+        let disk = read_disk_from_paths(dock_path, bar_path);
+        warnings.extend(disk.warnings.clone());
+        let metas = catalogs(catalog_dir, &mut warnings);
         let app = Self::from_parts(
             displays,
-            monitors,
-            bar.thick,
-            bar.language,
+            disk.monitors,
+            disk.thick_borders,
+            disk.language,
             metas,
         );
         (app, warnings)
@@ -152,6 +174,7 @@ impl App {
     pub(crate) fn choose_monitor_mode(&mut self, mode: Mode) {
         if self.monitors.mode != mode {
             self.monitors.mode = mode;
+            self.queue_job(JobKind::Monitors);
         }
     }
 
@@ -170,18 +193,122 @@ impl App {
         } else {
             self.monitors.selected.push(name.to_owned());
         }
+        self.queue_job(JobKind::Monitors);
     }
 
     /// Flip the displayed popup border preference.
     pub(crate) fn toggle_thick_borders(&mut self) {
         self.thick_borders = !self.thick_borders;
+        self.queue_job(JobKind::ThickBorders);
     }
 
     /// Choose one language catalog (or `auto`).
     pub(crate) fn choose_language(&mut self, code: &str) {
-        if code == "auto" || self.catalogs.iter().any(|meta| meta.code == code) {
+        if (code == "auto" || self.catalogs.iter().any(|meta| meta.code == code))
+            && self.language != code
+        {
             self.language = code.to_owned();
+            self.queue_job(JobKind::Language);
         }
+    }
+
+    /// Install the save worker channel once the window starts. Press paths only send on it.
+    pub(crate) fn attach_worker(&mut self, sender: Sender<Job>) {
+        self.jobs = Some(sender);
+    }
+
+    /// Update the displayed value, bump the generation and queue one job. No file work here.
+    fn queue_job(&mut self, kind: JobKind) {
+        let generation = self.shared_generation.fetch_add(1, Ordering::SeqCst) + 1;
+        self.generation = generation;
+        let Some(sender) = &self.jobs else {
+            return;
+        };
+        let job = match kind {
+            JobKind::Monitors => Job::Monitors {
+                generation,
+                value: self.monitors.clone(),
+            },
+            JobKind::ThickBorders => Job::ThickBorders {
+                generation,
+                value: self.thick_borders,
+            },
+            JobKind::Language => Job::Language {
+                generation,
+                value: self.language.clone(),
+            },
+        };
+        if sender.send(job).is_err() {
+            eprintln!("omn-settings: the save worker is not running");
+        }
+    }
+
+    /// Record one worker completion. A stale completion never changes the displayed value or the
+    /// inline error; a latest failure restores the last successfully saved value of its kind.
+    pub(crate) fn apply_completion(&mut self, completion: Completion) -> bool {
+        match completion.outcome {
+            Outcome::Saved(saved) => {
+                if completion.generation > self.saved_generation {
+                    match saved {
+                        Saved::Monitors(value) => self.saved_monitors = value,
+                        Saved::ThickBorders(value) => self.saved_thick_borders = value,
+                        Saved::Language(value) => self.saved_language = value,
+                    }
+                    self.saved_generation = completion.generation;
+                }
+                if completion.generation == self.generation {
+                    return self.error.take().is_some();
+                }
+                false
+            }
+            Outcome::Failed { kind, error } => {
+                if completion.generation != self.generation {
+                    return false;
+                }
+                match kind {
+                    JobKind::Monitors => self.monitors = self.saved_monitors.clone(),
+                    JobKind::ThickBorders => {
+                        self.thick_borders = self.saved_thick_borders;
+                    }
+                    JobKind::Language => {
+                        self.language = self.saved_language.clone();
+                    }
+                }
+                self.error = Some(error);
+                true
+            }
+        }
+    }
+
+    /// Apply a watcher read of external file changes, unless a newer local press has happened
+    /// since the read began (`observed_generation` does not match). Valid external edits update
+    /// both the displayed and the last-saved values and clear an old inline error.
+    pub(crate) fn apply_external(&mut self, state: &DiskState, observed_generation: u64) -> bool {
+        if observed_generation != self.generation {
+            return false;
+        }
+        let mut changed = false;
+        if self.monitors != state.monitors || self.saved_monitors != state.monitors {
+            self.monitors = state.monitors.clone();
+            self.saved_monitors = state.monitors.clone();
+            changed = true;
+        }
+        if self.thick_borders != state.thick_borders
+            || self.saved_thick_borders != state.thick_borders
+        {
+            self.thick_borders = state.thick_borders;
+            self.saved_thick_borders = state.thick_borders;
+            changed = true;
+        }
+        if self.language != state.language || self.saved_language != state.language {
+            self.language = state.language.clone();
+            self.saved_language = state.language.clone();
+            changed = true;
+        }
+        if changed && self.error.take().is_some() {
+            changed = true;
+        }
+        changed
     }
 
     /// The connected displays plus any stored selected names that are not attached, in display
@@ -330,6 +457,29 @@ fn bar_path_from(env: Option<OsString>) -> Option<PathBuf> {
             .join("omn-bar")
             .join("settings.jsonc")
     })
+}
+
+/// One consistent read of the watched files, with parse warnings.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct DiskState {
+    pub(crate) monitors: Monitors,
+    pub(crate) thick_borders: bool,
+    pub(crate) language: String,
+    pub(crate) warnings: Vec<String>,
+}
+
+/// Read the shared monitor selection with the precedence dock → bar → default, plus the bar's
+/// thick-borders and language values. Malformed JSONC falls through for display and is warned.
+pub(crate) fn read_disk_from_paths(dock_path: Option<&Path>, bar_path: Option<&Path>) -> DiskState {
+    let mut warnings = Vec::new();
+    let dock_monitors = read_monitors_file(dock_path, &mut warnings);
+    let bar = read_bar_settings(bar_path, &mut warnings);
+    DiskState {
+        monitors: dock_monitors.or(bar.monitors).unwrap_or_default(),
+        thick_borders: bar.thick,
+        language: bar.language,
+        warnings,
+    }
 }
 
 /// Read the `monitors` value out of one JSONC file, returning `None` when the file is missing,
@@ -635,4 +785,66 @@ mod tests {
         }
         settings
     }
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "omn-settings-app-{name}-{}",
+            std::process::id()
+        ));
+        std::fs::remove_dir_all(&dir).unwrap_or(());
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    #[test]
+    fn dock_monitors_win_then_bar_then_default_fallthrough() {
+        let dir = temp_dir("precedence");
+        let dock = dir.join("dock.jsonc");
+        let bar = dir.join("settings.jsonc");
+        let displays_value = displays();
+        std::fs::write(
+            &dock,
+            r#"{"monitors":{"mode":"selected","selected":["DP-1"]}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            &bar,
+            r#"{"thick_borders":false,"language":"es","monitors":{"mode":"selected","selected":["HDMI-A-1"]}}"#,
+        )
+        .unwrap();
+        let (state, warnings) =
+            App::load_from_paths(displays_value.clone(), Some(&dock), Some(&bar), None);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(state.monitors.selected, vec!["DP-1"]);
+        assert!(!state.thick_borders);
+        assert_eq!(state.language, "es");
+
+        // A dock without the key falls through to the bar value.
+        std::fs::write(&dock, r#"{"pinnedApps":[]}"#).unwrap();
+        let (state, warnings) =
+            App::load_from_paths(displays_value.clone(), Some(&dock), Some(&bar), None);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(state.monitors.selected, vec!["HDMI-A-1"]);
+
+        // A malformed dock falls through for display and is reported.
+        std::fs::write(&dock, "{ broken").unwrap();
+        let (state, warnings) =
+            App::load_from_paths(displays_value.clone(), Some(&dock), Some(&bar), None);
+        assert_eq!(state.monitors.selected, vec!["HDMI-A-1"]);
+        assert!(
+            warnings
+                .iter()
+                .any(|warning| warning.contains(&dock.display().to_string())),
+            "{warnings:?}"
+        );
+
+        // Both missing or malformed falls back to the default.
+        std::fs::write(&bar, "{ broken").unwrap();
+        let (state, _warnings) =
+            App::load_from_paths(displays_value, Some(&dock), Some(&bar), None);
+        assert_eq!(state.monitors, Monitors::default());
+        assert!(state.thick_borders);
+        assert_eq!(state.language, "auto");
+        std::fs::remove_dir_all(&dir).unwrap_or(());
+    }
+
 }
