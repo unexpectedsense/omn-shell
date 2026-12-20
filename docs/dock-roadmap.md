@@ -325,7 +325,7 @@ and truncation (step 7).
 
 Depends on: steps 1, 2 and 3.
 
-### [ ] Step 5 — Control socket
+### [x] Step 5 — Control socket
 
 The AGS dock answers a signal from its own CLI, `omn-dock-ags-signal`, with the verbs `toggle`,
 `show`, `hide`, `status`, `quit`, `restart` and `version` (`lib/cli.ts:41`), handled in its

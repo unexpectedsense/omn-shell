@@ -162,7 +162,7 @@ impl Hub {
 
     /// [`Self::new`] over a caller's catalog. The tests pass one that searches no directories, so
     /// no push in them scans the machine's `.desktop` files.
-    fn with_catalog(
+    pub(crate) fn with_catalog(
         docks: Vec<OverlayHandle<Dock>>,
         menus: Vec<OverlayHandle<Menu>>,
         names: Vec<Option<String>>,
@@ -244,7 +244,6 @@ impl Hub {
 
     /// The process-wide manual hide: every display is marked manually hidden, timers stop, menus
     /// close and every surface unmaps. Auto-hide state is preserved for a later show.
-    #[allow(dead_code)] // the process-wide control socket uses this next
     pub(crate) fn hide(&self) {
         let mut inner = lock(&self.inner);
         for display in &mut inner.displays {
@@ -259,7 +258,6 @@ impl Hub {
     /// The process-wide manual show: clear both manual and auto-hide flags on every display and
     /// restore the selected content displays. If auto-hide is enabled and the pointer is outside,
     /// the next poll starts the delay from that moment.
-    #[allow(dead_code)] // the process-wide control socket uses this next
     pub(crate) fn show(&self) {
         let mut inner = lock(&self.inner);
         for display in &mut inner.displays {
@@ -273,7 +271,6 @@ impl Hub {
     /// Toggle aggregate visibility: hide every display if any selected content display is
     /// effectively visible, otherwise clear manual and auto-hide on every display. Returns the
     /// effective aggregate shown state after the command.
-    #[allow(dead_code)] // the process-wide control socket uses this next
     pub(crate) fn toggle(&self) -> bool {
         let mut inner = lock(&self.inner);
         if shown_inner(&inner) {
@@ -296,7 +293,6 @@ impl Hub {
     }
 
     /// Whether at least one selected display with content is effectively visible.
-    #[allow(dead_code)] // the process-wide control socket uses this next
     pub(crate) fn shown(&self) -> bool {
         let inner = lock(&self.inner);
         shown_inner(&inner)

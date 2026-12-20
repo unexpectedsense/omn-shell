@@ -112,5 +112,9 @@ fn main() {
         }
         return;
     }
+    // `omn-dock show|hide|toggle|status` talks to the running dock before any window exists.
+    if let Some(command) = std::env::args().nth(1).filter(|arg| !arg.starts_with('-')) {
+        std::process::exit(runtime::control::client_mode(&command));
+    }
     runtime::run(wm::starts(rune::is_headless(), std::env::args()));
 }

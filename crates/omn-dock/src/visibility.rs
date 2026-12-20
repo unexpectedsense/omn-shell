@@ -9,7 +9,6 @@
 use std::sync::Arc;
 
 /// Effective visibility from the three separate inputs.
-#[allow(dead_code)] // read by the hub's status/toggle once the control socket lands
 pub(crate) fn effective(selected_content: bool, manual_hidden: bool, auto_hidden: bool) -> bool {
     selected_content && !manual_hidden && !auto_hidden
 }
@@ -27,7 +26,6 @@ pub(crate) struct Gate {
 
 impl Gate {
     /// Effective visibility for this display's selected content mask.
-    #[allow(dead_code)] // read by the hub's status/toggle once the control socket lands
     pub(crate) fn visible(&self, selected_content: bool) -> bool {
         effective(selected_content, self.manual_hidden, self.auto_hidden)
     }

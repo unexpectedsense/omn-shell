@@ -1,6 +1,7 @@
 //! The dock's runtime: one bottom overlay and one menu overlay per display, the row hub that
 //! feeds them and the watcher that follows `dock.jsonc`.
 
+pub(crate) mod control;
 mod menu;
 mod pins;
 mod row;
@@ -113,6 +114,7 @@ fn overlay(
 }
 
 pub(crate) fn run(start_wm: bool) {
+    let serve_control = !std::env::args().any(|arg| arg == "--scene" || arg == "--snap");
     rune::run_windows_with(RunOptions { accessory: true }, move |displays| {
         let (config, warnings) = Config::load();
         for warning in warnings {
@@ -175,6 +177,10 @@ pub(crate) fn run(start_wm: bool) {
                 s.attach_visibility(link, index);
                 false
             });
+        }
+        if serve_control {
+            let control: Arc<dyn control::Control> = hub.clone();
+            control::start(control);
         }
         watch_config(hub.clone(), config, rx);
         if let Some(wm) = &backend {
