@@ -43,8 +43,16 @@ pub(crate) fn layout(config: &Config, row_len: usize, windows: &[Window]) -> Lay
         .len()
         .max(row_len)
         .max(crate::dock::layout::ITEMS_MIN);
+    // An empty hidden surface keeps the one-item floor as a pinned phantom, so the hidden size
+    // matches the one-pinned row it grows from; once real content exists the first `pinned`
+    // slots are the pins and the rest are dynamic running apps.
+    let pinned = if config.pinned.is_empty() && row_len == 0 {
+        items
+    } else {
+        config.pinned.len().min(items)
+    };
     Layout {
-        geometry: config.geometry().with_items(items),
+        geometry: config.geometry().with_items(items).with_pinned(pinned),
         shown: !config.pinned.is_empty() || !windows.is_empty(),
     }
 }

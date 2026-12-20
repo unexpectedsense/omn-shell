@@ -10,8 +10,9 @@ use crate::apps::Entry;
 use super::Dock;
 use super::bubble::Bubble;
 use super::layout::{
-    DOT_CENTRE_FROM_BOTTOM, DOT_SIZE, TOOLTIP, TOOLTIP_ARROW_H, TOOLTIP_ARROW_TUCK,
-    TOOLTIP_ARROW_W, TOOLTIP_BOX_H, TOOLTIP_H, TOOLTIP_PAD_X, TOOLTIP_RADIUS, TOOLTIP_TIP_GAP,
+    DOT_CENTRE_FROM_BOTTOM, DOT_SIZE, SEPARATOR_RULE_H_RATIO, SEPARATOR_RULE_W,
+    SEPARATOR_TEXT, TOOLTIP, TOOLTIP_ARROW_H, TOOLTIP_ARROW_TUCK, TOOLTIP_ARROW_W,
+    TOOLTIP_BOX_H, TOOLTIP_H, TOOLTIP_PAD_X, TOOLTIP_RADIUS, TOOLTIP_TIP_GAP,
 };
 use super::theme;
 use super::{Anchor, anim_band, anim_expansion, anim_in};
@@ -177,6 +178,81 @@ pub(crate) fn view(s: &Dock, _cx: &mut Cx<Dock>) -> El {
             );
         }
         root = root.child(slot.child(expander.child(square)));
+    }
+
+    // The separator hairline and, when no dynamic app runs, the configured message to its
+    // right. Neither magnifies, scales, rises, shows a label or carries a dot; they ride the
+    // row's live pose so the pill can widen around the app slots without clipping them.
+    let separator_slot = match capture {
+        Some(c) => c.separator,
+        None if settled => s.separator_rect.get(),
+        None => s.separator_rect.get(),
+    };
+    let rule_h = g.icon * SEPARATOR_RULE_H_RATIO;
+    let mut separator = el()
+        .key("dock-separator-slot")
+        .absolute(separator_slot[0], separator_slot[1])
+        .w(separator_slot[2])
+        .h(separator_slot[3])
+        .transition(Transition::none())
+        .motion_intent(MotionIntent::CUT)
+        .items_center()
+        .justify_center()
+        .child(
+            el()
+                .key("dock-separator")
+                .w(SEPARATOR_RULE_W)
+                .h(rule_h)
+                .fill(theme::divider(s.theme)),
+        );
+    if !frozen {
+        separator = if s.anchor == Anchor::Pointer {
+            separator.live_rect(&s.separator_rect)
+        } else {
+            separator.live_rect(
+                s.separator_rect
+                    .smooth_with(anim_in())
+                    .rest_with(s.timing.anim_out()),
+            )
+        };
+    }
+    root = root.child(separator);
+
+    let message_rect = match capture {
+        Some(c) => c.message,
+        None => {
+            if s.geometry.shows_message() {
+                Some(s.message_rect.get())
+            } else {
+                None
+            }
+        }
+    };
+    if let Some(rect) = message_rect {
+        let label = s.separator_label.clone();
+        let mut slot = text(label.clone())
+            .key("dock-message")
+            .absolute(rect[0], rect[1])
+            .w(rect[2])
+            .h(rect[3])
+            .transition(Transition::none())
+            .motion_intent(MotionIntent::CUT)
+            .font(SEPARATOR_TEXT)
+            .color(theme::text(s.theme))
+            .truncate();
+        if !frozen {
+            slot = slot.absolute(0.0, 0.0);
+            slot = if s.anchor == Anchor::Pointer {
+                slot.live_rect(&s.message_rect)
+            } else {
+                slot.live_rect(
+                    s.message_rect
+                        .smooth_with(anim_in())
+                        .rest_with(s.timing.anim_out()),
+                )
+            };
+        }
+        root = root.child(slot);
     }
 
     // The running dot: one per entry that has a window, hanging in the indicator strip under the
@@ -461,7 +537,8 @@ fn trigger_moved(s: &mut Dock, p: PointerEvent, tx: &mut Tx) {
 }
 
 fn pressed(s: &mut Dock, tx: &mut Tx) {
-    s.activate();
+    let ctrl = tx.mods().ctrl;
+    s.press(ctrl);
     tx.live_only();
 }
 

@@ -57,6 +57,45 @@ fn scene(s: &mut Dock, icon: f32, items: usize, mode: Magnify, focus: Option<usi
     }
 }
 
+/// A fixed row with explicit pinned/dynamic counts, the separator label and no focus, for the
+/// separator/OMN cells.
+fn separator_scene(s: &mut Dock, pinned: usize, dynamic: usize, label: &str) {
+    let items = pinned + dynamic;
+    let g = Geometry::from_icon_size(24.0, Anchor::Center.ambient())
+        .with_row(pinned, dynamic)
+        .with_message(label)
+        .with_tooltip(true);
+    *s = Dock::new(g, Magnify::Full)
+        .with_scale(SCENE_SCALE)
+        .with_separator_label(label)
+        .with_apps(apps::fixtures::apps(items));
+    s.load_icons_blocking();
+    s.backdrop = true;
+    s.sweep = false;
+    s.settle(None);
+}
+
+fn dock_separator(s: &mut Dock) {
+    separator_scene(s, 3, 4, "OMN");
+}
+
+fn dock_separator_pins(s: &mut Dock) {
+    separator_scene(s, 3, 0, "OMN");
+}
+
+fn dock_separator_empty(s: &mut Dock) {
+    separator_scene(s, 3, 0, "");
+}
+
+fn dock_auto_hidden(s: &mut Dock) {
+    scene(s, 24.0, 15, Magnify::Full, None);
+    s.auto_hidden = true;
+}
+
+fn dock_auto_reveal(s: &mut Dock) {
+    scene(s, 24.0, 15, Magnify::Full, Some(7));
+}
+
 fn dock_dark(s: &mut Dock) {
     scene(s, 24.0, 15, Magnify::Full, Some(7));
 }
@@ -208,11 +247,21 @@ fn exit_scene(s: &mut Dock, ms: u32) {
     let Some((band, _)) = rt.presented("dock-band") else {
         panic!("the exit scene did not present the band");
     };
+    let rest_pose = g.pose(None, Magnify::Full);
+    let separator = rt
+        .presented("dock-separator-slot")
+        .map(|(rect, _)| rect)
+        .unwrap_or(rest_pose.separator);
+    let message = rest_pose
+        .message
+        .map(|fallback| rt.presented("dock-message").map(|(rect, _)| rect).unwrap_or(fallback));
     let capture = Capture {
         scales,
         offsets,
         pill,
         band,
+        separator,
+        message,
     };
 
     *s = Dock::new(g, Magnify::Full)
@@ -267,6 +316,11 @@ pub(crate) const SCENES: &[(&str, fn(&mut Dock))] = &[
     ("dock-pointer-15", dock_pointer_15),
     ("dock-pointer-14", dock_pointer_14),
     ("dock-pointer-13", dock_pointer_13),
+    ("dock-separator", dock_separator),
+    ("dock-separator-pins", dock_separator_pins),
+    ("dock-separator-empty", dock_separator_empty),
+    ("dock-auto-hidden", dock_auto_hidden),
+    ("dock-auto-reveal", dock_auto_reveal),
     ("dock-glass", dock_glass),
     ("dock-blur", dock_blur),
     ("dock-exit-0", dock_exit_0),

@@ -146,6 +146,8 @@ pub(crate) struct Capture {
     pub(crate) offsets: Vec<[f32; 2]>,
     pub(crate) pill: [f32; 4],
     pub(crate) band: [f32; 4],
+    pub(crate) separator: [f32; 4],
+    pub(crate) message: Option<[f32; 4]>,
 }
 
 /// An in-flight pointer-row gain ramp. `start` is the frame clock at which `advance` first saw
@@ -188,6 +190,8 @@ pub(crate) struct Dock {
     pub(crate) style: Style,
     /// The dark or light pill colours.
     pub(crate) theme: Theme,
+    /// The separator's message when no unpinned running app is open.
+    pub(crate) separator_label: String,
     /// One dot under each entry that has a window.
     pub(crate) dots: bool,
     /// The hover label is on: the geometry reserves its headroom and the view draws the name.
@@ -247,6 +251,14 @@ pub(crate) struct Dock {
     pub(crate) slides: Vec<Live<[f32; 2]>>,
     pub(crate) pill: Live<[f32; 4]>,
     pub(crate) band: Live<[f32; 4]>,
+    /// The separator slot and its rule's live bounds.
+    pub(crate) separator_rect: Live<[f32; 4]>,
+    /// The message slot's live bounds.
+    pub(crate) message_rect: Live<[f32; 4]>,
+    /// The settled separator slot, for press hit testing.
+    pub(crate) separator_slot: [f32; 4],
+    /// The settled message slot when no dynamic app runs and the label is non-empty.
+    pub(crate) message_slot: Option<[f32; 4]>,
     /// The rise of each icon, for the settled preview and the tests.
     pub(crate) rises: Vec<f32>,
     /// The target slot of each icon, for mapping a press to the icon it lands on.
@@ -277,6 +289,7 @@ impl Dock {
             timing: Timing::DEFAULT,
             style: Style::default(),
             theme: Theme::Dark,
+            separator_label: "OMN".to_owned(),
             dots: true,
             tooltip: geometry.tooltip > 0.0,
             apps: Arc::new(Vec::new()),
@@ -304,6 +317,10 @@ impl Dock {
                 .collect(),
             pill: Live::new(pose.pill),
             band: Live::new(pose.band),
+            separator_rect: Live::new(pose.separator),
+            message_rect: Live::new(pose.message.unwrap_or([0.0; 4])),
+            separator_slot: pose.separator,
+            message_slot: pose.message,
             rises: pose.rises,
             slots: pose.slots,
             auto_hidden: false,
@@ -335,6 +352,12 @@ impl Dock {
     /// The dark or light pill colours from `dock.jsonc`.
     pub(crate) fn with_theme(mut self, theme: Theme) -> Self {
         self.theme = theme;
+        self
+    }
+
+    /// The separator message from `dock.jsonc`.
+    pub(crate) fn with_separator_label(mut self, label: &str) -> Self {
+        self.separator_label = label.to_owned();
         self
     }
 
@@ -483,6 +506,10 @@ impl Dock {
             .collect();
         self.pill = Live::new(pose.pill);
         self.band = Live::new(pose.band);
+        self.separator_rect = Live::new(pose.separator);
+        self.message_rect = Live::new(pose.message.unwrap_or([0.0; 4]));
+        self.separator_slot = pose.separator;
+        self.message_slot = pose.message;
         self.rises = pose.rises;
         self.slots = pose.slots;
         self.settle(self.pointer);
@@ -555,11 +582,13 @@ impl Dock {
         let mut changed = self.timing != config.timing
             || self.style != style
             || self.theme != config.theme
-            || self.dots != config.dots;
+            || self.dots != config.dots
+            || self.separator_label != config.separator.label;
         self.timing = config.timing;
         self.style = style;
         self.theme = config.theme;
         self.dots = config.dots;
+        self.separator_label = config.separator.label.clone();
         // `mode` is live: the curve's shape changes under a still pointer, so the pose is rebuilt
         // at the current geometry and pointer rather than left on the old mode.
         if self.mode != config.mode {
@@ -620,6 +649,14 @@ impl Dock {
         }
         write(&self.pill, pose.pill, snap);
         write(&self.band, pose.band, snap);
+        write(&self.separator_rect, pose.separator, snap);
+        write(
+            &self.message_rect,
+            pose.message.unwrap_or([0.0; 4]),
+            snap,
+        );
+        self.separator_slot = pose.separator;
+        self.message_slot = pose.message;
         // A marker rides its icon's slide in x: the same value, the same push, the same pixel
         // snap. The rise belongs to the icon alone.
         for (live, offset) in self.slides.iter().zip(&pose.offsets) {
@@ -681,12 +718,19 @@ impl Dock {
         true
     }
 
-    /// The pointer moved over the band: retarget the curve.
+    /// The pointer moved over the band: retarget the curve. Over the synthetic separator or
+    /// message slot the row rests, so the click target does not slide out from under the pointer;
+    /// the pointer position is still recorded for the press.
     pub(crate) fn move_pointer(&mut self, x: f32) {
         // An open card freezes the reaction to the mouse: the row keeps the pose the card was
         // placed over while the pointer travels up to it. The close applies the last input.
         if self.menu_open {
             self.deferred = Some(Some(x));
+            return;
+        }
+        if self.geometry.in_separator_zone(x) || self.geometry.in_message_zone(x) {
+            self.aim(None, false);
+            self.pointer = Some(x);
             return;
         }
         self.aim(Some(x), false);
@@ -813,6 +857,61 @@ impl Dock {
                 }
             }
             launch::Action::Nothing => {}
+        }
+        self.last_action = Some(action);
+    }
+
+    /// The separator rule's hit box: its full synthetic slot (hairline plus breathing room),
+    /// excluding the message text after it.
+    #[cfg(test)]
+    pub(crate) fn separator_hit_rect(&self) -> [f32; 4] {
+        self.geometry.rest_separator_rect()
+    }
+
+    /// The message slot's hit box when the message is shown.
+    #[cfg(test)]
+    pub(crate) fn message_hit_rect(&self) -> Option<[f32; 4]> {
+        self.geometry.rest_message_rect()
+    }
+
+    /// Whether `x` lies in the separator rule's stable hit padding.
+    pub(crate) fn on_separator(&self, x: f32) -> bool {
+        self.geometry.in_separator_zone(x)
+    }
+
+    /// Whether `x` lies in the message text's stable slot.
+    pub(crate) fn on_message(&self, x: f32) -> bool {
+        self.geometry.in_message_zone(x)
+    }
+
+    /// Route one primary press at the current pointer. The separator rule always opens settings;
+    /// the message only with Ctrl (plain message is reserved for About OMN); app slots keep their
+    /// existing activation.
+    pub(crate) fn press(&mut self, ctrl: bool) {
+        let Some(x) = self.pointer else {
+            return;
+        };
+        if self.on_separator(x) {
+            self.launch_settings();
+            return;
+        }
+        if self.on_message(x) {
+            if ctrl {
+                self.launch_settings();
+            }
+            return;
+        }
+        self.activate();
+    }
+
+    /// Queue `omn-settings` through the launcher; a failed queue only logs.
+    pub(crate) fn launch_settings(&mut self) {
+        let action = launch::settings_action();
+        if let launch::Action::Shell(command) = &action
+            && let Some(launcher) = &self.launcher
+            && !launcher.submit(launch::Job::Shell(command.clone()))
+        {
+            eprintln!("omn-dock: could not queue `{command}`");
         }
         self.last_action = Some(action);
     }

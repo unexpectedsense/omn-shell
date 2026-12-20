@@ -145,6 +145,14 @@ fn fields(
     Ok(())
 }
 
+/// The command the dock's separator and message launch to reach the settings window.
+pub(crate) const SETTINGS_COMMAND: &str = "omn-settings";
+
+/// The settings launcher action, off the UI thread through the existing launcher.
+pub(crate) fn settings_action() -> Action {
+    Action::Shell(SETTINGS_COMMAND.to_owned())
+}
+
 /// What a press on an entry asks for, in the roadmap's order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Action {

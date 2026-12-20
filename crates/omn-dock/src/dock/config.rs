@@ -463,8 +463,11 @@ impl Config {
     /// The geometry these settings describe, with the ambient growth the anchor asks for and the
     /// hover label's headroom when the label is on.
     pub(crate) fn geometry(&self) -> Geometry {
+        let items = self.items().max(layout::ITEMS_MIN);
         Geometry::from_icon_size(self.icon_size, self.anchor.ambient())
-            .with_items(self.items().max(layout::ITEMS_MIN))
+            .with_items(items)
+            .with_pinned(self.pinned.len().min(items))
+            .with_message(&self.separator.label)
             .with_tooltip(self.tooltip)
     }
 
@@ -474,7 +477,8 @@ impl Config {
             .with_anchor(self.anchor)
             .with_timing(self.timing)
             .with_style(Style { glass: self.glass })
-            .with_theme(self.theme);
+            .with_theme(self.theme)
+            .with_separator_label(&self.separator.label);
         dock.sweep = self.sweep;
         dock.dots = self.dots;
         dock
