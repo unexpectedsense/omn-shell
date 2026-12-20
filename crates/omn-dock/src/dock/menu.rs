@@ -47,8 +47,6 @@ pub(crate) const MENU_ROW_H: f32 = 20.0;
 /// The air between the windows and the actions: 5 pt above the hairline and 5 pt below it.
 pub(crate) const MENU_ACTION_GAP: f32 = 5.0;
 pub(crate) const MENU_ACTION_PAD: f32 = 5.0;
-/// The air under the `No windows` row.
-pub(crate) const MENU_EMPTY_GAP: f32 = 6.0;
 /// The hairlines under the title and between the windows and the actions.
 pub(crate) const MENU_SEPARATOR_H: f32 = 1.0;
 /// The tail under the card: the last strip of the overlay's surface, drawn as the arrow.
@@ -425,6 +423,8 @@ pub(crate) fn view(s: &Menu, _cx: &mut Cx<Menu>) -> El {
         .child(card_gap(MENU_TITLE_GAP));
 
     // The windows (or `No windows`) sit above the separator; the pin action and `Close` below it.
+    // The empty row uses the same `MENU_ACTION_GAP` as a window row: AGS's `.dock-popup-empty`
+    // `margin-bottom: 6px` gives it more air below than above, which the owner read as lopsided.
     let lines = s.lines();
     let split = lines
         .iter()
@@ -432,11 +432,7 @@ pub(crate) fn view(s: &Menu, _cx: &mut Cx<Menu>) -> El {
         .unwrap_or(lines.len());
     let (above, actions) = lines.split_at(split);
     for line in above {
-        let empty = line.row == Row::Empty;
         content = content.child(card_row(s, line));
-        if empty {
-            content = content.child(card_gap(MENU_EMPTY_GAP));
-        }
     }
     content = content
         .child(card_gap(MENU_ACTION_GAP))
@@ -508,7 +504,6 @@ pub(crate) fn height(windows: usize) -> f32 {
         + MENU_SEPARATOR_H
         + MENU_TITLE_GAP
         + windows.max(1) as f32 * MENU_ROW_H
-        + if windows == 0 { MENU_EMPTY_GAP } else { 0.0 }
         + MENU_ACTION_GAP
         + MENU_SEPARATOR_H
         + MENU_ACTION_PAD
@@ -778,7 +773,6 @@ mod tests {
                 + MENU_SEPARATOR_H
                 + MENU_TITLE_GAP
                 + MENU_ROW_H
-                + MENU_EMPTY_GAP
                 + MENU_ACTION_GAP
                 + MENU_SEPARATOR_H
                 + MENU_ACTION_PAD
@@ -787,8 +781,8 @@ mod tests {
         );
         assert_eq!(
             height(1) - height(0),
-            MENU_ROW_H - MENU_EMPTY_GAP,
-            "one window row plus `Close` replaces the empty row and its gap"
+            MENU_ROW_H,
+            "one window row plus `Close` replaces the empty row"
         );
         assert_eq!(
             height(3) - height(1),
@@ -1036,15 +1030,31 @@ mod tests {
     }
 
     #[test]
+    fn the_empty_row_sits_between_the_dividers_like_a_window_row() {
+        let (menu, size) = opened_render(dynamic(), vec![]);
+        let mut rt = Runtime::new(menu, view, size, Env::new(true, 1.0));
+        rt.frame(0.0);
+        let title_sep = rt.presented("menu-title-sep").expect("title divider").0;
+        let empty = rt.presented("menu-empty").expect("empty row").0;
+        let action_sep = rt.presented("menu-sep").expect("action divider").0;
+        let above = empty[1] - (title_sep[1] + title_sep[3]);
+        let below = action_sep[1] - (empty[1] + empty[3]);
+        assert!(close(above, MENU_TITLE_GAP), "the title gap opens the list");
+        assert!(
+            close(below, above),
+            "the empty row has the same air above and below ({above} vs {below})"
+        );
+    }
+
+    #[test]
     fn the_card_has_roomy_internal_paddings_on_both_axes() {
         // AGS's inner paddings (card 8x12, title/rows 4 inside, title 6 above and below with a
-        // 4 pt gap, actions 4 and 4, empty row 6) opened horizontally and trimmed vertically;
-        // the rows themselves are tighter.
+        // 4 pt gap, actions 4 and 4) opened horizontally and trimmed vertically; the rows
+        // themselves are tighter.
         assert_eq!((MENU_PAD_X, MENU_PAD_Y), (16.0, 10.0));
         assert_eq!(MENU_INSET_X, 6.0);
         assert_eq!(MENU_TITLE_GAP, 5.0);
         assert_eq!((MENU_ACTION_GAP, MENU_ACTION_PAD), (5.0, 5.0));
-        assert_eq!(MENU_EMPTY_GAP, 6.0);
         assert_eq!(MENU_ROW_H, 20.0);
         assert_eq!((MENU_TITLE_PAD_TOP, MENU_TITLE_PAD_BOTTOM), (7.0, 6.0));
         assert_eq!(

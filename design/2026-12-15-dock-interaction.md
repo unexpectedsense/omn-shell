@@ -301,15 +301,17 @@ computed on the press path but neither the focus nor the spawn happens there: `w
   the AGS bubble's body at 180..=190 px, so this card stays at the top of that range),
   `MENU_PAD_X = 16.0`, `MENU_PAD_Y = 10.0`, `MENU_INSET_X = 6.0`, `MENU_ROW_H = 20.0`,
   `MENU_TITLE_H = 29.875`, `MENU_TITLE_GAP = 5.0`, `MENU_ACTION_GAP = 5.0`,
-  `MENU_ACTION_PAD = 5.0`, `MENU_EMPTY_GAP = 6.0`, `MENU_TAIL_H = 10.0`, `MENU_GAP = 6.0`,
-  `MENU_TIP_GAP = 10.0`. The card is `pad_y + title + separator + title gap + rows [+ empty gap]
+  `MENU_ACTION_PAD = 5.0`, `MENU_TAIL_H = 10.0`, `MENU_GAP = 6.0`,
+  `MENU_TIP_GAP = 10.0`. The card is `pad_y + title + separator + title gap + rows
   + action gap + separator + action pad + actions + pad_y`, where `rows` is one `No windows` row
   or one row per window and `actions` is `Pin It`/`Unpin It` plus `Close` only when windows
   exist; the two hairlines are the same `theme::divider` line — the theme's text colour at 34 %
   alpha — one under the title and one above the actions. The internal paddings start from AGS's
   card `padding: 8px 12px`, 4 px inside the title and rows, title `padding: 6px 0` with a 4 px
   margin below, actions `margin-top` 4 px and `padding-top` 4 px, and the `No windows` row 6 px
-  above the actions, then open horizontally to 16/6 and tighten vertically to 10, title padding
+  above the actions (AGS's `.dock-popup-empty { margin-bottom: 6px }`; ours drops that extra gap
+  because the owner read the empty row's air as lopsided, so it uses the same 5 pt as a window
+  row), then open horizontally to 16/6 and tighten vertically to 10, title padding
   7 above / 6 below (a point tighter to the first divider), gaps 5 and the 20 pt rows after the
   owner asked for more horizontal air but a tighter vertical rhythm; on the 190 pt card the rows
   get 158 pt and their labels 146 pt.
