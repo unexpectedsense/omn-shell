@@ -8,6 +8,9 @@
 pub mod defaults;
 pub mod edit;
 pub mod files;
+pub mod lang;
+pub mod monitors;
 
 pub use edit::set_path;
 pub use files::{read_or_default, write_atomic};
+pub use monitors::{Mode, Monitors};

@@ -94,19 +94,21 @@ fn violations(root: &Path) -> Vec<String> {
     violations
 }
 
-/// The component a line of the shared theme names, if any. The theme sits below both binaries, so
-/// even a type position or a `cfg` reference is upward.
+/// The component a line of a shared crate names, if any. Shared crates sit below all three
+/// binaries, so even a type position or a `cfg` reference is upward.
 fn component(line: &str) -> Option<&'static str> {
     if line.contains("omn_bar") {
         Some("omn-bar")
     } else if line.contains("omn_dock") {
         Some("omn-dock")
+    } else if line.contains("omn_settings") {
+        Some("omn-settings")
     } else {
         None
     }
 }
 
-fn theme_violations(root: &Path) -> Vec<String> {
+fn component_violations(root: &Path, crate_name: &str) -> Vec<String> {
     let mut files = Vec::new();
     source_files(root, &mut files);
     let mut violations = Vec::new();
@@ -116,13 +118,17 @@ fn theme_violations(root: &Path) -> Vec<String> {
         for (number, line) in without_comments(&source).lines().enumerate() {
             if let Some(name) = component(line) {
                 violations.push(format!(
-                    "src/{rel}:{}: omn-theme may not name {name}",
+                    "src/{rel}:{}: {crate_name} may not name {name}",
                     number + 1
                 ));
             }
         }
     }
     violations
+}
+
+fn theme_violations(root: &Path) -> Vec<String> {
+    component_violations(root, "omn-theme")
 }
 
 #[test]
@@ -137,6 +143,28 @@ fn the_theme_stays_below_the_components() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../omn-theme/src");
     let violations = theme_violations(&root);
     assert!(violations.is_empty(), "{violations:#?}");
+}
+
+#[test]
+fn the_shared_config_crate_stays_below_the_components() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../omn-config/src");
+    let violations = component_violations(&root, "omn-config");
+    assert!(violations.is_empty(), "{violations:#?}");
+}
+
+#[test]
+fn detects_a_component_name_in_a_shared_crate() {
+    let dir = std::env::temp_dir().join(format!("omn-config-layers-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("create the fixture");
+    let file = dir.join("lib.rs");
+    fs::write(&file, "use omn_settings::App;\n").expect("write the fixture");
+    let found = component_violations(&dir, "omn-config");
+    fs::remove_dir_all(&dir).expect("clean the fixture");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].contains("omn-config may not name omn-settings"),
+        "{found:?}"
+    );
 }
 
 #[test]
