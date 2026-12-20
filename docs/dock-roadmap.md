@@ -80,9 +80,12 @@ Verified in this repository today:
 - Snapshots and a verifier: `crates/omn-dock/snapshots/` and `scripts/verify-dock-snapshots.sh`.
 - The measurements of the spike are in `design/2026-12-11-dock-spike.md`: 0.00 % idle, 60 fps
   sweep, 37.5 % of one core for two displays.
+- Since the original steps: the control socket (`omn-dock show|hide|toggle|status`), monitor
+  masking, manual visibility separate from clock-driven auto-hide with the 6 pt trigger strip, the
+  always-present separator with the configurable `OMN` message that launches `omn-settings`, and
+  the Nix packages (`omn-bar`, `omn-dock`, `omn-settings` and the `omn-shell` join) are landed.
 
-Missing, in the order below: a control socket, a Nix package, tuning with a full row, other
-compositors, and the parity gate.
+Missing, in the order below: tuning with a full row, other compositors, and the parity gate.
 
 ## Steps
 
@@ -129,8 +132,8 @@ one key at a time:
 | `theme` | `"light"` / `"dark"` | `dock.jsonc` as the mode; the dark and light colours are built in until a dock palette file lands |
 | `pinnedApps` | array of `{ id, cmd? }` | `dock.jsonc`, step 2 (landed) |
 | `specialIcon` | map of app id (or class) to icon name | `dock.jsonc`, step 2 (landed) |
-| `monitors` | `all`/`selected`, connectors, hot-plug | [Not yet decided](#not-yet-decided) |
-| `autoHide` | `{ enabled, delay }` | [Not yet decided](#not-yet-decided) |
+| `monitors` | `all`/`selected`, connectors, hot-plug | `dock.jsonc` top-level `monitors` (landed; shared with the bar) |
+| `autoHide` | `{ enabled, delay }` | `dock.jsonc` top-level `autoHide` (landed; separate from manual visibility) |
 
 - Replace every `TODO(config)` switch: icon size, item count, magnify mode, anchor, the three
   timings, glass and blur, and the sweep, all of which lived in `crates/omn-dock/src/dock/mod.rs`.
@@ -337,10 +340,12 @@ one command per connection, the frame loop never touching it
 
 - `omn-dock show|hide|toggle|status`, printing `shown`/`hidden`, and `toggle` resolved dock-side.
 - Showing restores the reserved zone, hiding frees it, exactly as the bar does.
-- The command name and the socket path are **not yet decided**
-  ([Not yet decided](#not-yet-decided)). Until then this step designs the protocol, not the name.
-- If auto-hide is adopted later, the two must compose: the AGS `toggle` *is* the auto-hide
-  toggle, so `show`/`hide` cannot be a second, independent visibility flag.
+- Chosen: `$OMN_DOCK_SOCKET`, else `$XDG_RUNTIME_DIR/omn-dock.sock`; the verbs are
+  `show|hide|toggle|status` and the reply is the effective aggregate state after the command.
+- Manual visibility and auto-hide are independent inputs: `hide` sets `manual_hidden` on every
+  display, `show` clears `manual_hidden` and `auto_hidden`, and status/toggle aggregate the
+  effective `selected && content && !manual_hidden && !auto_hidden` state. The landed commit is
+  `1d31de6` (visibility/auto-hide) and `d45cab1` (control socket and client mode).
 
 Done when: the status command prints the state, `toggle` frees and restores the reserved zone, no
 frame, input or animation path touches the socket, and the tests exercise the protocol functions
@@ -348,29 +353,23 @@ with an injected path instead of the environment.
 
 Depends on: step 4.
 
-### [ ] Step 6 — Nix packaging
+### [x] Step 6 — Nix packaging
 
-- Add `packages.omn-dock` and `apps.omn-dock` to `flake.nix`, with `buildAndTestSubdir =
-  "crates/omn-dock"`, the same runtime libraries and the same wrapper as `omn-bar`
-  (`flake.nix:66-97`).
-- Add `packages.omn-shell` as a `symlinkJoin` of the two, so one install brings the bar and the
-  dock together; `packages.default` stays `omn-bar` until step 9.
-- **Source filter.** Today there is one `cleanSourceWith` for the whole repository, dropping only
-  `target` and `result` (`flake.nix:24-30`), and each package selects its crate with
-  `buildAndTestSubdir`. That is enough for a second binary, and it means a dock edit rebuilds the
-  bar's source too. A per-crate filter — two `cleanSourceWith` calls under `crates/<name>` — is
-  what makes them independent; decide at this step whether the filter can be expressed that way
-  without vendoring the workspace twice (**read in source**, `flake.nix:24-30`; **to confirm** for
-  the vendoring cost).
-- **Wrapper PATH.** The bar's wrapper sets only `LD_LIBRARY_PATH` (`flake.nix:88-91`), so it finds
-  `niri` in the session's `PATH`. Whatever the dock needs per backend (`niri`, `mmsg`,
-  `hyprctl`), put on that wrapper's `PATH` only the tools its backends actually use: a wrapper
-  that ships all three turns a missing backend into a working `PATH` entry and hides the warning
-  that should say so.
-
-Done when: `nix build .#omn-dock`, `.#omn-shell` and `.#omn-bar` are green, `nix run .#omn-dock`
-draws the dock on a stock niri session, the packaged binary and `./target/debug/omn-dock` behave
-the same, and the bar's output is unchanged.
+- Added `packages.omn-dock`, `packages.omn-settings` and their `apps` entries through one shared
+  `mkShellPackage` recipe (`buildAndTestSubdir = "crates/<pname>"`, the same runtime libraries,
+  the same `LD_LIBRARY_PATH` wrapper and metadata), alongside `omn-bar`; `packages.default` and
+  the default app stay `omn-bar`.
+- Added `packages.omn-shell` as a `symlinkJoin` of the three binaries, so one install brings the
+  bar, dock and settings window together.
+- **Source filter.** Kept the single whole-repository `cleanSourceWith`; each package selects its
+  crate with `buildAndTestSubdir`. Splitting per crate would vendor the workspace twice for a
+  three-crate workspace and was not worth the duplication.
+- **Wrapper PATH.** The wrapper still sets only `LD_LIBRARY_PATH`; compositor CLIs (`niri`,
+  `mmsg`, `hyprctl`) stay on the session's `PATH` so a missing backend still reports itself.
+- Done when check: `nix build .#omn-dock .#omn-shell .#omn-bar .#omn-settings` is green in this
+  commit; the packaged binary and `./target/debug/omn-dock` share the same source and lock. The
+  live `nix run .#omn-dock` draw on a stock niri session and the parity run remain **to confirm**
+  at step 9, since no live session was started here.
 
 Depends on: steps 1, 4 and 5.
 
@@ -702,30 +701,27 @@ mistaken for finished work.
 
 ## Not yet decided
 
-Decisions the owner takes, not work an agent picks up on its own:
+Decisions the owner takes, not work an agent picks up on its own. The monitor, auto-hide,
+settings and control-socket decisions are now recorded in the steps above; this section keeps only
+the open coexistence note and the earlier option record.
 
-- **Monitors.** The AGS dock has `mode: all | selected`, a `selected` connector list, `hotPlug` and
-  a setup item that edits them (`lib/config-logic.ts:242-292`). The Rune dock currently draws on
-  every display. Options: keep "all" only, or the same model, and either way decide what happens
-  when an output is plugged or unplugged at runtime.
-- **`autoHide`.** The AGS dock has `autoHide.enabled` and `autoHide.delay`
-  (`lib/config-logic.ts:101-123`): the pill hides at rest and comes back on a pointer approach. The
-  Rune dock reserves its height and always shows. Decide whether auto-hide ships, and whether a
-  hidden dock drops its reserved zone — the answer also fixes what `show`/`hide` mean in step 5,
-  because the AGS `toggle` flips auto-hide rather than visibility.
-- **Settings and Cookies entries.** The AGS dock carries two special items: one opens a monitor
-  setup card, one manages plugin racks (`widget/dock.tsx:54-69`, `:247-254`). Decide whether the
-  Rune dock carries equivalents at all, and if it does, what "Cookies" means without the AGS
-  plugin system. Neither is carried over by the pinned-list migration.
-- **The control command's name and socket path.** `omn-dock show|hide|toggle|status`, or a
-  subcommand mirroring the AGS `omn-dock-ags-signal`; `$XDG_RUNTIME_DIR/omn-dock.sock` or a name
-  paired with the bar's. Decide with the key binding that will call it, and with the coexistence
-  question below.
-- **Crossed signals in detection.** Option (a), a fixed order with one warning, or (b), treat more
-  than one valid signal as ambiguous. The code follows (a) until this is decided.
-- **Coexistence with `omn-dock-ags`.** Which dock runs on a desktop, whether `omn-dock` ships
-  opt-in for a while, and when the AGS package is retired. This is the owner's call at step 9;
-  nothing here assumes the AGS dock is removed.
+- **Monitors — decided and landed.** `monitors: { mode: all | selected, selected: [...] }` is shared
+  by `dock.jsonc` and the bar's `settings.jsonc`; names are matched exactly against
+  `Display.name` (case-sensitive), unnamed displays are omitted under `selected` with one warning,
+  and new displays need a restart (no hot-plug of surfaces). `omn-settings` edits both files.
+- **`autoHide` — decided and landed.** `autoHide.enabled` (default `false`) and `autoHide.delay`
+  (ms, 0..=5000, default 500) collapse the dock to a transparent 6 pt trigger strip; manual
+  `omn-dock hide` is a separate persistent flag. The hidden dock drops its reserved zone.
+- **Settings and Cookies — decided.** The shared `omn-settings` window replaces the AGS monitor
+  setup item (and adds the bar's thick-borders and language controls); the dock opens it from the
+  separator or Ctrl+message. No Cookies equivalent is carried over, and the plain message press is
+  reserved inert for a future `About OMN`.
+- **The control command — decided and landed.** `omn-dock show|hide|toggle|status` on
+  `$OMN_DOCK_SOCKET` / `$XDG_RUNTIME_DIR/omn-dock.sock`; see step 5.
+- **Crossed signals in detection — decided (a).** The code follows the fixed order with one
+  warning naming every validated compositor; `OMN_WM` overrides.
+- **Coexistence with `omn-dock-ags`.** The owner will retire `omn-dock-ags` when the Rune dock is
+  ready; it does not block the work here, and the side-by-side comparison belongs to step 9.
 
 ## Keeping this file honest
 

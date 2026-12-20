@@ -1,7 +1,9 @@
 # omn-shell
 
 A desktop shell for [niri](https://github.com/YaLTeR/niri), built with
-[Rune](https://github.com/anomalyco/rune). It holds two components today, `omn-bar` and `omn-dock`.
+[Rune](https://github.com/anomalyco/rune). It holds three components today: `omn-bar`,
+`omn-dock` and the shared `omn-settings` window, with component-neutral code in `omn-theme` and
+`omn-config`.
 
 ## omn-bar
 
@@ -27,13 +29,18 @@ OMN_DOCK_CONFIG=/tmp/dock.jsonc cargo run -p omn-dock
 The dock's settings live in `~/.config/omynix/apps/omn-dock/dock.jsonc` (or `$OMN_DOCK_CONFIG`):
 the pinned apps, the per-app icon overrides, the running dots (`dots.show`), the hover label and
 its 36 pt of headroom (`tooltip.enabled`), the icon size, the magnification mode and anchor, the
-three exit timings, the glass and blur fills, the dark or light theme and the internal sweep. It is
-JSONC, written with documented defaults on the first run and followed while the dock runs; a bad
-value warns and keeps the default, and an out-of-range one clamps. The anchor and the sweep are
-read at start-up because they size the surface and decide the poll, so changing either needs a
-restart; the other keys, including a changed pinned list, apply to a running dock. The geometry
-and the curve are documented in the crate (`crates/omn-dock/src/main.rs`).
-`scripts/verify-dock-snapshots.sh` checks the captures in `crates/omn-dock/snapshots/`.
+three exit timings, the glass and blur fills, the dark or light theme, the display selection
+(`monitors`: `all` or `selected` connector names), auto-hide (`autoHide.enabled` and
+`autoHide.delay`, 0..=5000 ms) and the separator message (`separator.label`, default `"OMN"`,
+trimmed and capped at 24 Unicode scalars, empty hides only the message). It is JSONC, written with
+documented defaults on the first run and followed while the dock runs; a bad value warns and keeps
+the default, and an out-of-range one clamps. The anchor and the sweep are read at start-up because
+they size the surface and decide the poll, and newly connected or disconnected displays are not
+picked up until a restart; the other keys, including a changed pinned list, apply to a running
+dock. The geometry and the curve are documented in the crate
+(`crates/omn-dock/src/main.rs`). `scripts/verify-dock-snapshots.sh` checks the captures in
+`crates/omn-dock/snapshots/`, including the separator/OMN and auto-hide cells; after a visual
+change regenerate them with `UPDATE=1 scripts/verify-dock-snapshots.sh`.
 
 `pinnedApps` is an ordered array of `{ "id": "..." }` or `{ "id": "...", "cmd": "..." }`, 0 to 60
 entries. The dock hides when there is neither a pin nor an open window. Each `id` resolves like
@@ -69,6 +76,21 @@ entry with a window carries one dot in the strip under the icons, and the entry 
 shows its name above the peak. `Pin It` rewrites the `pinnedApps` array in `dock.jsonc` in place,
 so comments and every other key survive; a file with no such key is re-rendered from the parsed
 settings instead. The running dock reloads the new list at once.
+
+A thin separator always divides the pinned apps on the left from the unpinned running apps on
+the right. When no unpinned app is running, its right side shows the configured message (`OMN` by
+default); an empty label keeps the hairline and drops only the text. Pressing the separator, or
+Ctrl+pressing it, launches `omn-settings`; Ctrl+pressing the message does too, while a plain
+press on the message is reserved for a future `About OMN` popup and does nothing today. The
+separator and message do not magnify, carry a dot or open the app menu.
+
+Manual visibility and auto-hide are separate: `omn-dock hide` unmaps the dock manually and only
+`show`/`toggle` undoes that, while `autoHide` collapses the dock to a transparent 6 pt trigger
+strip at the bottom edge after the pointer leaves and reveals it when the pointer enters the
+strip. `monitors` masks the docks created at start-up by connector name (`all` includes an unnamed
+display; `selected` matches exact names and omits unnamed displays with a warning). The bar and
+dock do not hot-plug displays: a new display needs a restart to get a surface, while selecting a
+different existing display applies live.
 
 ### Compositor
 
@@ -113,6 +135,41 @@ their `id` and optional `cmd`, and `specialIcon` maps an app id to an icon-theme
 [`docs/dock-roadmap.md`](docs/dock-roadmap.md) is the step-by-step plan to parity with the AGS
 dock, and the only place that work is tracked.
 
+## omn-settings
+
+The shared settings window for the bar and the dock:
+
+```sh
+cargo run -p omn-settings     # or omn-settings, or ./result/bin/omn-settings
+omn-settings focus            # focus the running window through its activation socket
+```
+
+It opens one centred, floating, borderless glass window (about 720 × 480 pt) following the system
+light/dark mode, with a `Bar` and a `Dock` page; it starts on `Dock`. A second `omn-settings`
+invocation sends `focus` over `$OMN_SETTINGS_SOCKET`, else
+`$XDG_RUNTIME_DIR/omn-settings.sock`; when the running window answers the new process exits `0`
+and the first focuses its window (`omn-settings focus` exits `1` when no window answers and `2` for
+unknown verbs). Without a runtime folder the window still opens and the failure is logged once.
+
+- **Dock page**: the shared `Monitors` selection: `All monitors` (keeps the remembered list) or
+  `Selected monitors` with a checklist of the start-up displays. Unnamed displays are shown
+  disabled under `Selected monitors`; stored names that are not currently attached appear checked
+  as `Not connected` and are preserved until unchecked. Empty and disconnected states explain
+  that the bar and dock will be hidden. Every press updates the window immediately and queues a
+  save; the save worker edits only `monitors.mode` and `monitors.selected` in both `dock.jsonc`
+  and the bar's `settings.jsonc`, preflighting both from the documented defaults when a file is
+  missing. If either file is malformed or an edit fails, neither is written and the inline error
+  names the failing path; a failed second rename restores the first file best-effort.
+- **Bar page**: the `Thick borders` switch writes `thick_borders` and the `Language` selector
+  writes `language` in the bar's `settings.jsonc` with the same targeted edit. The selector lists
+  `Automatic` plus every discovered catalog; a saved code with no catalog stays visible as an
+  unavailable choice until another is selected.
+
+Saving never happens on the UI thread: one worker drains generation-numbered jobs in order, a
+2 s watcher picks up external edits (pausing while a save is in flight), and stale completions
+cannot overwrite a newer choice. Neither the bar nor the dock has to be restarted for a setting
+change; a changed monitor list applies live to the surfaces that already exist.
+
 ## Requirements
 
 - Linux with a Wayland compositor that supports `zwlr_layer_shell_v1`. niri is the tested one;
@@ -126,14 +183,17 @@ dock, and the only place that work is tracked.
 nix develop          # runtime libraries and the pinned toolchain
 cargo build -p omn-bar --release
 cargo build -p omn-dock
+cargo build -p omn-settings
 cargo test --workspace
 
-# or the package directly
-nix build .#omn-bar
-nix run .#omn-bar
+# or the packages directly
+nix build .#omn-bar .#omn-dock .#omn-settings
+nix build .#omn-shell           # one symlinkJoin with all three binaries
+nix run .#omn-bar               # default; also .#omn-dock and .#omn-settings
 ```
 
-Only the bar has a Nix package today; the dock's is step 6 of its roadmap.
+All three binaries have Nix packages built from the same workspace recipe, with the runtime
+libraries wrapped through `LD_LIBRARY_PATH`; `omn-shell` bundles them together.
 
 The Nix package bundles the runtime libraries the windowing, graphics and font backends load:
 Wayland, X11, GL/EGL, the Vulkan loader, fontconfig and FreeType. GPU drivers and Vulkan ICDs come
@@ -283,10 +343,34 @@ compositor give the reserved height back; showing remaps at once and brings the 
 back the same way. One socket moves every display together. Without `XDG_RUNTIME_DIR` and without
 `OMN_BAR_SOCKET` the bar runs without a socket, and clients exit `1`.
 
+The dock mirrors the same interface:
+
+```sh
+omn-dock show
+omn-dock hide
+omn-dock toggle
+omn-dock status
+```
+
+It listens on `$OMN_DOCK_SOCKET`, else `$XDG_RUNTIME_DIR/omn-dock.sock`, with the same line
+protocol and exit codes (`0` answered, `1` no dock/socket, `2` unknown command). The reply is
+always the effective aggregate state after the command (`shown` or `hidden`): `shown` when at
+least one selected content display is visible, `hidden` otherwise. `hide` sets the process-wide
+manual hidden flag, cancels timers and closes menus; `show` clears manual and auto-hide on every
+display; `toggle` hides all when any display is visible and shows all otherwise. A display with
+no pin and no open window is hidden regardless, and a `monitors` mask that selects no content
+display answers `hidden`.
+
+The settings window has its own activation socket (`$OMN_SETTINGS_SOCKET`, else
+`$XDG_RUNTIME_DIR/omn-settings.sock`) and the `omn-settings focus` verb; it focuses the existing
+window rather than opening a second one, and exits `1` when none runs.
+
 A niri binding:
 
 ```kdl
 Mod+Shift+ArrowUp { spawn "omn-bar" "toggle"; }
+Mod+Shift+ArrowDown { spawn "omn-dock" "toggle"; }
+Mod+comma { spawn "omn-settings"; }
 ```
 
 ## Control centre
@@ -575,20 +659,31 @@ on the first run.
 ### Settings
 
 `~/.config/omynix/apps/omn-bar/settings.jsonc`, or `$OMN_BAR_SETTINGS`. It holds the popup border
-weight and the language:
+weight, the language and the shared monitor selection:
 
 ```jsonc
 {
   // Popup cards: a 2 pt border when true, the 1 pt one when false.
   "thick_borders": true,
   // "auto" follows the system locale; any code in lang/ selects that catalog.
-  "language": "auto"
+  "language": "auto",
+  // Which displays draw the bar. "all" draws every display; "selected" draws only the listed
+  // connector names (Display.name, e.g. "DP-1"). A newly connected display needs a restart.
+  "monitors": {
+    "mode": "all",
+    "selected": []
+  }
 }
 ```
 
 A missing key keeps its default, an unknown key is ignored, and a value of the wrong type warns
-and keeps the default. The switch and the selector rewrite the whole file together, so one choice
-never loses the other. Deleting the file brings back both defaults.
+and keeps the default. The switch and the selector edit only their own leaf in the file, keeping
+comments, key order and unknown keys; the settings window edits the monitor block in both this
+file and `dock.jsonc` as one preflighted transaction. External edits are picked up by the
+watchers: `thick_borders` is remembered by the bar's control card, `language` reloads the
+catalogs and `monitors` masks the displays live. Deleting the file brings back the defaults.
+The settings file's display precedence in `omn-settings` is a valid `monitors` in `dock.jsonc`,
+then a valid one here, then `all`.
 
 ### Languages
 
@@ -722,10 +817,13 @@ against a real black `Hello`.
 
 ## Architecture
 
-`omn-shell` is a Cargo workspace with three members: `crates/omn-theme`, the shared theme the
-other two build on, and the two components `crates/omn-bar` and `crates/omn-dock`. The root
-manifest holds the shared dependencies, one `[patch]` table and the shared lints. The bar's code is
-arranged in layers, and a file may import its own layer or anything below it:
+`omn-shell` is a Cargo workspace with five members: the shared crates `crates/omn-theme` and
+`crates/omn-config`, and the binaries `crates/omn-bar`, `crates/omn-dock` and
+`crates/omn-settings`. The root manifest holds the shared dependencies, one `[patch]` table and
+the shared lints. The shared crates never name a component: `omn-theme` holds the colour type,
+JSONC reader and palette; `omn-config` holds the surgical JSONC editor, atomic file helpers,
+canonical default texts, the monitor selection value and language catalog metadata. The bar's
+code is arranged in layers, and a file may import its own layer or anything below it:
 
 ```text
 runtime ──▶ bar ──▶ modules ──▶ ui, desktop ──▶ theme, i18n
@@ -741,8 +839,10 @@ runtime ──▶ bar ──▶ modules ──▶ ui, desktop ──▶ theme, i
 
 The dock is a separate member with its own `dock`/`runtime` split and its own snapshots, and its
 own layer check (`crates/omn-dock/tests/layers.rs`). It must not import from `omn-bar`, which is a
-binary crate: the theme is already a workspace crate, and anything else both need moves the same
-way.
+binary crate: anything both need lives in `omn-theme` or `omn-config`. The settings window is a
+separate binary too, depending only on `omn-config`, `omn-theme` and `rune`; neither component
+imports it, and it edits the two config files for them. The layer checks reject `omn_bar`,
+`omn_dock` and `omn_settings` inside the shared crates.
 
 `crates/omn-bar/tests/architecture.rs` checks every `crate::`/`super::` path under
 `crates/omn-bar/src/`, resolves reexports, and fails on a new upward import. A short allowlist

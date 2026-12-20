@@ -5,15 +5,20 @@ covers how to build, test and change the components safely.
 
 ## What this is
 
-This repository is `omn-shell`, and today it hosts two components. `omn-bar` is a frosted top bar
-for the niri Wayland compositor, drawn with Rune: one `wlr-layer-shell` surface per display,
-anchored to the top edge and reserving its height. It owns the workspace line, window title, clock,
-network, sound, battery and control centre, plus the items `items.jsonc` adds. `omn-dock` is a
-bottom dock for the same compositor: one surface per display, a centred pill that magnifies under
-the pointer and draws the pinned apps' icons with the running apps' after them.
+This repository is `omn-shell`, and today it hosts three components plus two shared crates.
+`omn-bar` is a frosted top bar for the niri Wayland compositor, drawn with Rune: one
+`wlr-layer-shell` surface per display, anchored to the top edge and reserving its height. It owns
+the workspace line, window title, clock, network, sound, battery and control centre, plus the
+items `items.jsonc` adds. `omn-dock` is a bottom dock for the same compositor: one surface per
+display, a centred pill that magnifies under the pointer and draws the pinned apps' icons, the
+synthetic separator and message, and the unpinned running apps after them, with monitor masking,
+manual visibility and clock-driven auto-hide. `omn-settings` is the shared settings window: the
+`Dock` page edits the monitor selection in both files, the `Bar` page edits `thick_borders` and
+`language`, and a single save worker preflights and rewrites the files atomically.
 
 - Rust 2024; `rust-toolchain.toml` pins 1.99.1.
-- Runtime dependencies are only `rune`, `serde_json` and `zbus`.
+- Runtime dependencies are `rune`, `serde_json` and `zbus` (the bar additionally pulls in the
+  shared `omn-theme`/`omn-config`; the dock and settings use Rune's window and overlay APIs).
 - `rune` is pinned in `Cargo.toml`; the nine `[patch.crates-io]` entries must move with it. The
   next upstream commit (`8fd139591`) does not compile (duplicate `Gradient` re-export).
 
@@ -23,30 +28,44 @@ the pointer and draws the pinned apps' icons with the running apps' after them.
 nix develop       # runtime libraries (Wayland, GL/EGL, Vulkan, fontconfig) + toolchain
 cargo build -p omn-bar   # ./target/debug/omn-bar
 cargo build -p omn-dock  # ./target/debug/omn-dock
+cargo build -p omn-settings # ./target/debug/omn-settings
 cargo test --workspace   # fast once built; the whole suite must pass
-nix build .#omn-bar
+nix build .#omn-bar .#omn-dock .#omn-settings
+nix build .#omn-shell    # symlinkJoin with all three binaries
 ```
 
 - A plain `cargo` build needs the `nix develop` environment for its runtime libraries.
 - The bar runs windowless: start it, stop it with `Ctrl+C` or `pkill -x omn-bar`.
 - The dock runs windowless too: start it, stop it with `Ctrl+C` or `pkill -x omn-dock`.
-- Launch the binary you just built (`./target/debug/omn-bar`, `./target/debug/omn-dock`) directly.
-  A packaged copy from the Nix store or the desktop shell may be a different build, and two bars
-  (or two docks) stack.
-- `./target/debug/omn-bar status|show|hide|toggle` talks to the running bar over its socket and
-  prints `shown`/`hidden`; use `status` to confirm a restart. The dock has no socket yet.
+- `omn-settings` opens one ordinary toplevel window; a second invocation focuses the running one
+  through its activation socket (`omn-settings focus` is the explicit client verb).
+- Launch the binary you just built (`./target/debug/omn-bar`, `./target/debug/omn-dock`,
+  `./target/debug/omn-settings`) directly. A packaged copy from the Nix store or the desktop shell
+  may be a different build, and two bars (or two docks) stack.
+- `./target/debug/omn-bar status|show|hide|toggle` and
+  `./target/debug/omn-dock status|show|hide|toggle` talk to the running component over
+  `$OMN_BAR_SOCKET`/`$OMN_DOCK_SOCKET` (else `$XDG_RUNTIME_DIR/omn-<component>.sock`) and print
+  `shown`/`hidden`; use `status` to confirm a restart. The dock's `toggle` and `status` use the
+  effective aggregate across displays. `omn-settings focus` uses `$OMN_SETTINGS_SOCKET` or
+  `$XDG_RUNTIME_DIR/omn-settings.sock`.
 
 ## Layout
 
 The repository is a Cargo workspace: the root manifest holds the shared dependencies and one
-`[patch]` table, and `crates/` holds three members: `omn-theme`, the base both components build on,
-and the binaries `omn-bar` and `omn-dock`. The bar's layer rule and its allowlist live in
-`docs/architecture.md`; `crates/omn-bar/tests/architecture.rs` enforces them. In short:
-`runtime -> bar -> modules -> (ui, desktop) -> (theme, i18n)`.
+`[patch]` table, and `crates/` holds five members: the shared crates `omn-theme` and `omn-config`,
+and the binaries `omn-bar`, `omn-dock` and `omn-settings`. The bar's layer rule and its allowlist
+live in `docs/architecture.md`; `crates/omn-bar/tests/architecture.rs` enforces them. In short:
+`runtime -> bar -> modules -> (ui, desktop) -> (theme, i18n)`. `crates/omn-dock/tests/layers.rs`
+enforces the dock's `dock`/`runtime` split and checks that the shared crates never name a
+component.
 
 - `crates/omn-theme/src/` — `lib.rs`, `jsonc.rs`, `palette.rs`: the JSONC reader and the palette
   file's loader, writer and tokens, plus `Color` and `oklcha` re-exported from `rune`. The bar's
   `theme/jsonc.rs` and `theme/palette.rs` are shims over it, so call sites keep their paths.
+- `crates/omn-config/src/` — `lib.rs`, `edit.rs` (the surgical JSONC leaf editor), `files.rs`
+  (atomic writes and read-or-default), `defaults.rs` (canonical bar/dock default texts, also used
+  by `omn-settings`), `monitors.rs` (`Monitors`/`Mode` parse, match, warnings) and `lang.rs`
+  (catalog folder path, `meta` reading and `auto`-first choices). It never names a component.
 - `crates/omn-bar/src/main.rs` — the entry point: crate docs, the module list, `fn main` and the
   crate-root re-exports (`Bar`, `SURFACE`, `WINDOW_H`, `Clock`, `epoch_ms`).
 - `crates/omn-bar/src/bar/` — the bar itself: `mod.rs` (state, `Setup`, `init`, popups, `poll`),
@@ -77,17 +96,28 @@ and the binaries `omn-bar` and `omn-dock`. The bar's layer rule and its allowlis
   `launch.rs` (the `Exec` parser, `Action` and the launcher), `running.rs` (the catalog and the
   unpinned row), `pins.rs` (the `Pins` trait and the in-place `pinnedApps` edit), `migrate.rs`
   (`--migrate-ags`), `fixtures.rs` (the embedded fixture apps);
-  `crates/omn-dock/src/dock/` — `mod.rs` (geometry, curve, timing, `set_state` and the press
-  actions), `view.rs` (the pill, the row, the dots and the label), `layout.rs`, `menu.rs` (the
-  window menu's state, placement and view), `config.rs` (`dock.jsonc`: path, parse,
-  write-on-first-run, watcher stamp), `icons.rs` (the cached decodes), `theme.rs` (the dock's
-  colour rules on the shared `Color`), `previews.rs`, tests and motion gates;
+  `crates/omn-dock/src/dock/` — `mod.rs` (geometry, curve, timing, `set_state`, the press/separator
+  routing and the auto-hide state), `view.rs` (the pill, the row, the separator/OMN message, the
+  dots, the trigger strip and the label), `layout.rs` (app slots plus the synthetic separator and
+  message slot, magnification and worst-case surface), `menu.rs` (the window menu's state,
+  placement and view), `config.rs` (`dock.jsonc`: path, parse, write-on-first-run, watcher stamp),
+  `icons.rs` (the cached decodes), `theme.rs` (the dock's colour rules on the shared `Color`),
+  `previews.rs`, tests and motion gates;
+  `crates/omn-dock/src/visibility.rs` — the pure per-display visibility gates (`effective`,
+  `Gate`, auto-hide deadline) and the `Link` trait;
   `crates/omn-dock/src/runtime/` — `mod.rs` (one bottom overlay and one menu overlay per display,
-  the watcher), `menu.rs` (one display's menu overlay), `row.rs` (the row hub: the one push, the
-  layout and the menu close rules), `pins.rs` (the `dock.jsonc` pin board);
+  the watcher, control socket wiring), `control.rs` (the dock control socket/protocol/client mode),
+  `menu.rs` (one display's menu overlay), `row.rs` (the row hub: the one push, the layout, the
+  visibility/monitors state and the menu close rules), `pins.rs` (the `dock.jsonc` pin board);
   `crates/omn-dock/src/wm/` — `mod.rs` (the trait, `Window`, `WmEvent`, `Selection` and the
   headless gate), `detect.rs` (environment only), `no_wm.rs`, `fake.rs`, and
   `niri/{mod,parse,stream}.rs` (the cache, the JSON parsers and the `niri msg` stream).
+- `crates/omn-settings/src/` — `main.rs` (client mode, window/focus setup, activation socket),
+  `socket.rs` (single-instance `focus` socket), `app.rs` (page state, monitor rows, language
+  choices, completion/external refresh and the action queue), `view.rs` (the glass Control Center
+  layout and accessibility names), `theme.rs` (light/dark slate palette and the 12/8/6 radii),
+  `worker.rs` (generation-numbered save jobs, two-file preflight transaction with rollback and the
+  2 s watcher), `previews.rs` (headless scenes).
 - `docs/superpowers/plans/` — plans; `design/` — design notes; `docs/architecture.md` — the layer
   rule; `docs/dock-roadmap.md` — the dock's steps (the only tracker for that work);
   `crates/omn-bar/snapshots/` — committed reference captures, never re-rendered by dock work;
@@ -121,6 +151,18 @@ and the binaries `omn-bar` and `omn-dock`. The bar's layer rule and its allowlis
   is up; every close reaches the dock through its handle and applies the pointer input it held
   back. The card's left edge sits on the icon's, flipping to its right edge at the screen's edge,
   and its tail floats above the icon's magnified top, not a rest-height one.
+- The dock's separator is a synthetic slot between the pins and the dynamic running apps; it is
+  always present, never takes an app slot index, and its right side shows `separator.label`
+  (`OMN` by default) when there are no dynamic apps. Plain and Ctrl presses on the rule and
+  Ctrl+press on the message queue `omn-settings` through the launcher; a plain press on the
+  message is inert. A pointer over the synthetic slot keeps that slot still so the click target
+  does not slide away.
+- Dock visibility is `selected && content && !manual_hidden && !auto_hidden`; the hub owns the
+  per-display gates, the deadlines and the aggregate `show`/`hide`/`toggle`/`shown` commands.
+  Auto-hide runs on the Rune runtime clock (`wake_after`/`poll`) and an idle poll returns false.
+- `omn-settings` is a binary crate too and must not be imported by the bar or the dock. Its press
+  handlers only update displayed state, bump the generation and send a job; the save worker does
+  every read, preflight, atomic rewrite and rollback, and the watcher polls the two files every 2 s.
 - The AGS dock is the reference for behaviour, not code to copy: its geometry, curve and
   interaction are recorded in `design/2026-12-11-dock-spike.md` and the roadmap.
 - `scripts/verify-dock-snapshots.sh` covers the dock's captures only; the bar's verifier and its
@@ -136,8 +178,8 @@ and the binaries `omn-bar` and `omn-dock`. The bar's layer rule and its allowlis
 - Never run state-changing commands (`pactl set-card-profile`, `set-default-sink`, `wpctl
   set-volume`, `nmcli` writes) against the real system in tests. Live checks need explicit
   approval.
-- `cargo clippy --all-targets` has pre-existing errors in `crates/omn-bar/src/modules/network/` and
-  `crates/omn-bar/src/theme/settings.rs`. Do not add new ones in the files you touch.
+- `cargo clippy --all-targets` has pre-existing errors in `crates/omn-bar/src/modules/network/`.
+  Do not add new ones in the files you touch.
 
 ## Drawing and snapshots
 
@@ -149,20 +191,27 @@ and the binaries `omn-bar` and `omn-dock`. The bar's layer rule and its allowlis
 ## Configuration
 
 `~/.config/omynix/apps/omn-bar/*.jsonc`, overridable with `OMN_BAR_*`: colours, battery, network,
-sound, apps, items. JSONC; the first run writes defaults; most files reload while the bar runs
-(`sound.jsonc` is read at start-up). Invalid values warn and keep the default.
+sound, apps, items and `settings.jsonc` (`thick_borders`, `language`, `monitors`). JSONC; the first
+run writes defaults; most files reload while the bar runs (`sound.jsonc` is read at start-up).
+Invalid values warn and keep the default. `omn-settings` edits `thick_borders`/`language` and the
+monitor block in `settings.jsonc` and `dock.jsonc` with targeted edits preserving comments and
+unknown keys.
 
 `~/.config/omynix/apps/omn-dock/dock.jsonc`, overridable with `OMN_DOCK_CONFIG`: `pinnedApps`
 (ordered `{ id, cmd? }`, 0..=60; the dock hides only when there is neither a pin nor an open
 window), `specialIcon` (app id or class to icon name; case and `.desktop` ignored), `dots.show`
 and `tooltip.enabled` (both default `true`), the icon size, the magnification mode and anchor, the
-three exit timings, the glass and blur fills, the theme and the internal sweep. Same contract:
-JSONC, a documented default on the first run, out-of-range values clamp, invalid values warn and
-keep the default. The anchor and the sweep are start-up only because they size the surface and
-decide the poll; a change there warns that a restart is needed. Every other key applies live, and
-a changed pinned list re-resolves off the UI thread. The watcher reads the file and the first run
-writes the defaults; the pin toggle is the only other writer — one read plus one atomic rewrite on
-the press that flips it.
+three exit timings, the glass and blur fills, the theme, `monitors` (all/selected plus remembered
+connector names), `autoHide` (`enabled`, `delay` 0..=5000 ms) and `separator.label` (default
+`OMN`, trimmed, capped at 24 scalars, empty hides only the message), plus the internal sweep. Same
+contract: JSONC, a documented default on the first run, out-of-range values clamp, invalid values
+warn and keep the default. The anchor and the sweep are start-up only because they size the
+surface and decide the poll; newly connected displays need a restart, while selecting another
+existing display applies live. Every other key applies live, and a changed pinned list or
+separator label resizes off the UI thread. The watcher reads the file, the first run writes the
+defaults, `omn-settings` writes both config files through its save worker, and the pin toggle is
+the only file write on a dock press path — one read plus one atomic rewrite on the press that
+flips it.
 
 ## Rune rules that apply here
 
@@ -184,8 +233,10 @@ the press that flips it.
   whole suite before it lands.
 - Performance claims come from paired, alternating runs on a `--profile perf` build; say what a
   headless number leaves out.
-- Known exception: the settings file is written on the press that flips it, one small atomic
-  rewrite. Keep it that way; do not add more file work to a press path.
+- Known exception: the bar's own control-card settings save is written on the press that flips
+  it, one small atomic read-modify-rewrite through `omn-config`. The dock's pin toggle is the
+  other accepted press-path write. `omn-settings` keeps its saves off the UI thread in its worker;
+  do not add more file work to a press path.
 
 ## Working style
 

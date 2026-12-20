@@ -1,11 +1,13 @@
 # Architecture
 
-`omn-shell` is a Cargo workspace with three members today: `crates/omn-theme`, the theme the other
-two share, and the components `crates/omn-bar` (the bar) and `crates/omn-dock` (the dock). The root
-manifest holds the shared dependencies, the single `[patch]` table and the shared lints; the members
-hold the code. The layer rule below is the bar's; the dock has its own `dock`/`runtime` split, its
-own snapshots, its own coarse layer check (`crates/omn-dock/tests/layers.rs`), and no import from
-`omn-bar` (a binary crate).
+`omn-shell` is a Cargo workspace with five members today: the shared crates `crates/omn-theme`
+and `crates/omn-config`, and the binaries `crates/omn-bar` (the bar), `crates/omn-dock` (the dock)
+and `crates/omn-settings` (the settings window). The root manifest holds the shared dependencies,
+the single `[patch]` table and the shared lints; the members hold the code. The layer rule below is
+the bar's; the dock has its own `dock`/`runtime` split, its own snapshots, its own coarse layer
+check (`crates/omn-dock/tests/layers.rs`), and no import from `omn-bar` (a binary crate). The
+settings window is its own binary; no component imports it, and it reads the shared config values
+through `omn-config`.
 
 ## On disk
 
@@ -22,12 +24,18 @@ own snapshots, its own coarse layer check (`crates/omn-dock/tests/layers.rs`), a
 │   └── snapshots/
 ├── crates/omn-dock/
 │   ├── Cargo.toml              # the member
-│   ├── src/                    # main.rs, dock/, runtime/
+│   ├── src/                    # main.rs, dock/, runtime/, visibility.rs, wm/
 │   ├── tests/                  # layers.rs
 │   └── snapshots/
+├── crates/omn-settings/
+│   ├── Cargo.toml              # the binary
+│   └── src/                    # main.rs, app.rs, view.rs, theme.rs, socket.rs, worker.rs, previews.rs
 ├── crates/omn-theme/
 │   ├── Cargo.toml              # the shared theme
 │   └── src/                    # lib.rs, jsonc.rs, palette.rs
+├── crates/omn-config/
+│   ├── Cargo.toml              # the shared config core
+│   └── src/                    # lib.rs, edit.rs, files.rs, defaults.rs, monitors.rs, lang.rs
 ├── design/                     # dated design notes
 ├── docs/                       # this file, the dock roadmap and the plans
 ├── scripts/                    # repo-level scripts (snapshot verification)
@@ -51,7 +59,7 @@ may import each other).
 | Bar | `crates/omn-bar/src/bar/` | The bar's state, layout, regions, widgets, tooltip/drawing of the frame |
 | Modules | `crates/omn-bar/src/modules/` | Feature models, parsers, backends, providers, panels, previews |
 | Components | `crates/omn-bar/src/ui/`, `crates/omn-bar/src/desktop/` | Reusable widgets, compositor IPC, app launching/icons |
-| Base | `crates/omn-bar/src/theme/`, `crates/omn-bar/src/i18n.rs` | Palette, JSONC reader, settings, language tables; the reader and palette live in `crates/omn-theme/` |
+| Base | `crates/omn-bar/src/theme/`, `crates/omn-bar/src/i18n.rs` | Palette, JSONC reader, settings, language tables; the reader and palette live in `crates/omn-theme/`, the surgical editor/defaults/monitor value/language metadata in `crates/omn-config/` |
 
 `modules` may import `ui` and `desktop`; the reverse is not allowed. `desktop` may import
 `theme`; `theme` never imports `desktop`.
@@ -157,14 +165,19 @@ they already have (tabs/sections, backend commands, reconnect logic), not by arb
 
 ## Sharing with a second component
 
-The bottom of the stack is deliberately component-neutral, and the first piece has already moved:
-the JSONC reader and the palette loader, writer and tokens live in `crates/omn-theme`, with the
-bar's `theme/jsonc.rs` and `theme/palette.rs` as shims. The rest stays in the bar until the dock
+The bottom of the stack is deliberately component-neutral. The JSONC reader and the palette
+loader, writer and tokens live in `crates/omn-theme`, with the bar's `theme/jsonc.rs` and
+`theme/palette.rs` as shims. The pieces the three binaries share live in `crates/omn-config`: the
+surgical JSONC editor (replace one leaf or insert a missing dotted path while preserving comments,
+order and unknown keys), atomic file helpers, the canonical documented default texts for the bar
+and dock, the `Monitors` value with its parse/match rules, and the language catalog metadata
+discovery (`lang_dir`, `catalogs`, `choices`). The rest stays in the bar until another component
 needs it:
 
-- `theme` — `settings.rs` (the bar's own file) plus, from `omn-theme`, the palette tokens and JSONC
-  normalisation;
-- `i18n` — message keys, catalogs, language switching;
+- `theme` — `settings.rs` (the bar's own file, now saved with `omn-config` targeted edits) plus,
+  from `omn-theme`, the palette tokens and JSONC normalisation;
+- `i18n` — message keys, catalogs, language switching (discovery metadata comes from
+  `omn-config::lang`, the message tables stay in the bar);
 - `ui` — the generic panel, slider and toggle (they already import only `theme`);
 - `desktop` — niri IPC and the app/icon lookups.
 
@@ -173,8 +186,12 @@ What does **not** share as-is: `bar` (its state is the bar's composition and pop
 are already portable, the providers carry the overlay coupling in the allowlist.
 
 The workspace is the seam for that move: a shared crate becomes another member under `crates/`,
-as `omn-theme` did, and the root manifest already owns the dependencies, the Rune pin and the
-patches.
+as `omn-theme` and `omn-config` did, and the root manifest already owns the dependencies, the
+Rune pin and the patches. Shared crates never name a component: `crates/omn-dock/tests/layers.rs`
+scans `crates/omn-theme/src` and `crates/omn-config/src` and rejects `omn_bar`, `omn_dock` and
+`omn_settings`. The settings window connects those shared pieces to Rune: its `app.rs` holds the
+displayed values and generation, its `worker.rs` performs the preflighted two-file transaction and
+2 s watcher, and its `view.rs` draws the Control Center-style sidebar and pages.
 
 ## Where does X go?
 
@@ -188,3 +205,5 @@ patches.
 | A feature's panel or wheel drawing | `modules/<feature>/view/` (or its module root until split) |
 | The bar's state, regions, layout and popups | `bar` |
 | Starting threads, providers, sockets, watching config files | `runtime` |
+| Shared JSONC edits, atomic writes, defaults, monitor value, catalog metadata | `omn-config` |
+| The shared settings window, its save worker and activation socket | `omn-settings` |
