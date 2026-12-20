@@ -92,6 +92,7 @@
 mod apps;
 mod dock;
 mod runtime;
+mod visibility;
 mod wm;
 
 fn main() {

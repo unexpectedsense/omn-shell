@@ -15,9 +15,7 @@ pub fn set_path(text: &str, path: &str, value: &Value) -> Option<String> {
     let normalized = omn_theme::jsonc::normalize(text);
     serde_json::from_str::<Value>(&normalized).ok()?;
     let root = Parser::new(text).parse_root()?;
-    if root.object.is_none() {
-        return None;
-    }
+    root.object.as_ref()?;
     apply_object(&root, text, &segments, value)
 }
 

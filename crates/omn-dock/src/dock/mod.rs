@@ -25,6 +25,7 @@ mod tests;
 
 use crate::apps;
 use crate::apps::launch;
+use crate::visibility::{DockLink, Link};
 use crate::wm;
 use layout::{Geometry, Pose};
 
@@ -250,6 +251,11 @@ pub(crate) struct Dock {
     pub(crate) rises: Vec<f32>,
     /// The target slot of each icon, for mapping a press to the icon it lands on.
     pub(crate) slots: Vec<[f32; 2]>,
+    /// Whether the dock is auto-hidden: draw nothing except the bottom trigger strip and keep
+    /// the surface mapped transparent with no exclusive zone.
+    pub(crate) auto_hidden: bool,
+    /// The hub link and this display's index, installed by the runtime; tests may install one.
+    link: Option<DockLink>,
     /// Whether the internal sweep is driving the curve instead of the pointer.
     pub(crate) sweep: bool,
     sweep_start: Option<f64>,
@@ -300,6 +306,8 @@ impl Dock {
             band: Live::new(pose.band),
             rises: pose.rises,
             slots: pose.slots,
+            auto_hidden: false,
+            link: None,
             sweep: false,
             sweep_start: None,
             sweep_done: false,
@@ -373,6 +381,51 @@ impl Dock {
     pub(crate) fn with_launcher(mut self, launcher: Arc<dyn launch::Launcher>) -> Self {
         self.launcher = Some(launcher);
         self
+    }
+
+    /// Install the hub link for this display's auto-hide and pointer/menu events.
+    pub(crate) fn attach_visibility(&mut self, hub: Arc<dyn Link>, index: usize) {
+        self.link = Some(DockLink { hub, index });
+    }
+
+    /// Set the hub's auto-hide presentation for this display, returning whether it changed.
+    pub(crate) fn set_auto_hidden(&mut self, hidden: bool) -> bool {
+        if self.auto_hidden == hidden {
+            return false;
+        }
+        self.auto_hidden = hidden;
+        true
+    }
+
+    fn notify_pointer(&self, inside: bool) {
+        if let Some(link) = &self.link {
+            link.hub.pointer(link.index, inside);
+        }
+    }
+
+    fn notify_menu(&self, open: bool) {
+        if let Some(link) = &self.link {
+            link.hub.menu(link.index, open);
+        }
+    }
+
+    /// Whether `x` is inside the rest pill's horizontal span, so a trigger reveal can tell whether
+    /// the pointer lands in the dock band once the pill returns.
+    pub(crate) fn pointer_in_band(&self, x: f32) -> bool {
+        let pill = self.geometry.pill_rect();
+        x >= pill[0] && x <= pill[0] + pill[2]
+    }
+
+    /// Reveal from a trigger-strip pointer event. Returns whether the hub revealed the dock.
+    pub(crate) fn reveal_from_trigger(&mut self, inside_band: bool) -> bool {
+        let Some(link) = &self.link else {
+            return false;
+        };
+        let revealed = link.hub.reveal(link.index, inside_band);
+        if revealed {
+            self.auto_hidden = false;
+        }
+        revealed
     }
 
     /// One push for everything the row hub changes: the row's apps, the running windows and the
@@ -658,13 +711,16 @@ impl Dock {
             return false;
         }
         self.menu_open = false;
+        self.notify_menu(false);
         match self.deferred.take() {
             Some(None) => {
                 self.aim(None, false);
+                self.notify_pointer(false);
                 true
             }
             Some(Some(x)) => {
                 self.aim(Some(x), false);
+                self.notify_pointer(true);
                 true
             }
             // The card hid the label where it stood; closing shows it again.
@@ -672,11 +728,12 @@ impl Dock {
         }
     }
 
-    /// The menu's close, as its overlay queues it: [`Self::resume`] plus the pointer row's poll
-    /// wake, because the held input lands on the gain ramp, not on a spring of its own.
+    /// The menu's close, as its overlay queues it: [`Self::resume`] plus the pointer row's and
+    /// auto-hide's poll wake, because the held input lands on the gain ramp and a close with the
+    /// pointer outside restarts the auto-hide delay.
     pub(crate) fn menu_closed(&mut self, tx: &mut rune::Tx) -> bool {
         let resumed = self.resume();
-        if resumed && self.anchor == Anchor::Pointer {
+        if (resumed && self.anchor == Anchor::Pointer) || self.link.is_some() {
             tx.request_poll();
         }
         resumed
@@ -811,6 +868,7 @@ impl Dock {
         // row: freeze both until the card closes.
         self.menu_open = true;
         self.deferred = None;
+        self.notify_menu(true);
         handle.update(move |m, _| m.open(entry, windows, arrow));
         // Resize before placing and showing, so the surface is already the card's height when it
         // maps; all of them land in one event-loop turn.
@@ -864,32 +922,45 @@ pub(crate) fn sweep_x(t: f64, first: f32, last: f32) -> Option<f32> {
 /// then rest. It is the cost measurement's driver and is off unless `dock.jsonc`'s `sweep` key
 /// is true.
 ///
-/// Without the sweep, the pointer row's single gain ramp is the only thing this poll drives: it
-/// wakes at 60 Hz while the entry or exit runs, and then returns `false` without asking for
-/// another frame, so the dock rests at zero frames and zero commits.
+/// The poll also drives the hub's auto-hide deadline for this display: an idle poll with no
+/// sweep, no ramp and no pending deadline returns `false` without asking for a wake. When a
+/// deadline is running, the poll sleeps until it; when the deadline expires the dock's auto-hide
+/// presentation flips and the frame that runs redraws the trigger strip.
 pub(crate) fn poll(s: &mut Dock, now: f64, tx: &mut Tx) -> bool {
+    let mut changed = false;
     if s.sweep && !s.sweep_done {
         let start = *s.sweep_start.get_or_insert(now);
         let first = s.item_center(0);
         let last = s.item_center(s.geometry.items - 1);
-        return match sweep_x(now - start, first, last) {
+        match sweep_x(now - start, first, last) {
             Some(x) => {
                 s.move_pointer(x);
                 tx.wake_after(Duration::from_secs_f64(1.0 / 60.0));
-                true
+                changed = true;
             }
             None => {
                 s.rest();
                 s.sweep_done = true;
-                true
+                changed = true;
             }
-        };
+        }
+    } else if s.anchor == Anchor::Pointer && s.advance(now) {
+        if s.ramp.is_some() {
+            tx.wake_after(Duration::from_secs_f64(1.0 / 60.0));
+        }
+        changed = true;
     }
-    if s.anchor != Anchor::Pointer || !s.advance(now) {
-        return false;
+    if let Some(link) = s.link.clone() {
+        let outcome = link.hub.poll_display(link.index, now);
+        if outcome.changed {
+            s.auto_hidden = outcome.auto_hidden;
+            changed = true;
+        }
+        if let Some(deadline) = outcome.deadline
+            && deadline > now
+        {
+            tx.wake_after(Duration::from_secs_f64(deadline - now));
+        }
     }
-    if s.ramp.is_some() {
-        tx.wake_after(Duration::from_secs_f64(1.0 / 60.0));
-    }
-    true
+    changed
 }

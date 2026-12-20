@@ -117,6 +117,8 @@ pub(crate) const RADIUS_SLOTS: f32 = 3.0;
 /// The transparent distance between the pill and the bottom edge. AGS sits flush; a different
 /// value only grows the surface.
 pub(crate) const BOTTOM_GAP: f32 = 0.0;
+/// The invisible input strip along the bottom edge while the dock is auto-hidden.
+pub(crate) const TRIGGER_H: f32 = 6.0;
 
 /// The centred row's worst-case extra width, in slots: the peak (1.2) and its three neighbours
 /// on each side (0.9 + 0.3 each). The centred surface is sized from this, so no pointer position
@@ -278,6 +280,12 @@ impl Geometry {
             w,
             self.pill_h(),
         ]
+    }
+
+    /// The auto-hide trigger strip: 6 pt high across the full surface width, flush with the
+    /// bottom edge.
+    pub(crate) fn trigger_rect(&self) -> [f32; 4] {
+        [0.0, self.window_h() - TRIGGER_H, self.surface_w(), TRIGGER_H]
     }
 
     /// The rest squares, left to right, in surface points.

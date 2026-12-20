@@ -32,14 +32,23 @@ pub fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
     let serial = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
     let temp = parent.join(format!(".{name}.tmp.{}.{serial}", std::process::id()));
     if let Err(err) = std::fs::write(&temp, text) {
-        let _ = std::fs::remove_file(&temp);
+        remove_file(&temp);
         return Err(err);
     }
     if let Err(err) = std::fs::rename(&temp, path) {
-        let _ = std::fs::remove_file(&temp);
+        remove_file(&temp);
         return Err(err);
     }
     Ok(())
+}
+
+fn remove_file(path: &Path) {
+    if std::fs::remove_file(path).is_err() {}
+}
+
+#[cfg(test)]
+fn remove_dir(path: &Path) {
+    std::fs::remove_dir_all(path).unwrap_or(());
 }
 
 #[cfg(test)]
@@ -51,7 +60,7 @@ mod tests {
             "omn-config-{name}-{}",
             std::process::id()
         ));
-        let _ = std::fs::remove_dir_all(&dir);
+        remove_dir(&dir);
         dir
     }
 

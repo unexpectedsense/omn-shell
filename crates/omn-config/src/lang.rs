@@ -165,7 +165,7 @@ mod tests {
             "omn-config-lang-{name}-{}",
             std::process::id()
         ));
-        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::remove_dir_all(&dir).unwrap_or(());
         dir
     }
 

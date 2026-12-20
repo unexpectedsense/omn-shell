@@ -2469,3 +2469,168 @@ fn set_config_applies_the_live_keys_without_touching_the_row() {
         "a second identical application commits nothing"
     );
 }
+
+// --- auto-hide trigger strip, poll and pointer/menu notifications --------------------------
+
+use std::sync::Mutex;
+
+use crate::visibility::{Link, PollOutcome};
+
+#[derive(Default)]
+struct FakeState {
+    auto_hidden: bool,
+    changed: bool,
+    deadline: Option<f64>,
+    revealed: bool,
+    pointers: Vec<bool>,
+    menus: Vec<bool>,
+}
+
+struct FakeLink {
+    state: Mutex<FakeState>,
+}
+
+impl FakeLink {
+    fn new(auto_hidden: bool) -> Self {
+        Self {
+            state: Mutex::new(FakeState {
+                auto_hidden,
+                ..FakeState::default()
+            }),
+        }
+    }
+
+    fn revealed(&self) -> bool {
+        self.state.lock().unwrap().revealed
+    }
+}
+
+impl Link for FakeLink {
+    fn pointer(&self, _index: usize, inside: bool) {
+        self.state.lock().unwrap().pointers.push(inside);
+    }
+
+    fn menu(&self, _index: usize, open: bool) {
+        self.state.lock().unwrap().menus.push(open);
+    }
+
+    fn reveal(&self, _index: usize, _inside_band: bool) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if !state.auto_hidden {
+            return false;
+        }
+        state.auto_hidden = false;
+        state.revealed = true;
+        true
+    }
+
+    fn poll_display(&self, _index: usize, _now: f64) -> PollOutcome {
+        let mut state = self.state.lock().unwrap();
+        let changed = state.changed;
+        state.changed = false;
+        PollOutcome {
+            changed,
+            auto_hidden: state.auto_hidden,
+            deadline: state.deadline,
+        }
+    }
+}
+
+#[test]
+fn auto_hidden_dock_draws_only_the_bottom_trigger_strip() {
+    let g = Geometry::from_icon_size(24.0, EXPANSION).with_items(15);
+    let mut dock = Dock::new(g, Magnify::Full).with_apps(apps::fixtures::apps(15));
+    dock.auto_hidden = true;
+    let mut rt = runtime(dock);
+    rt.frame(0.0);
+    assert!(rt.presented("dock-pill").is_none(), "the pill is hidden");
+    assert!(rt.presented("dock-band").is_none(), "the band is hidden");
+    assert!(
+        rt.presented("dock-item-0").is_none(),
+        "the row is hidden"
+    );
+    let (rect, _) = rt
+        .presented("dock-trigger")
+        .expect("the trigger strip renders");
+    assert!(close(rect[0], 0.0));
+    assert!(close(rect[1], g.window_h() - TRIGGER_H));
+    assert!(close(rect[2], g.surface_w()), "full surface width");
+    assert!(close(rect[3], TRIGGER_H));
+    let regions = rt.hit_regions();
+    assert_eq!(regions.len(), 1, "only the 6 pt strip takes input");
+    let [x0, y0, x1, y1] = regions[0];
+    assert!(close(x0, 0.0) && close(x1, g.surface_w()));
+    assert!(close(y0, g.window_h() - TRIGGER_H) && close(y1, g.window_h()));
+}
+
+#[test]
+fn entering_the_trigger_strip_reveals_the_dock_and_restores_the_band() {
+    let g = Geometry::from_icon_size(24.0, EXPANSION).with_items(15);
+    let link = Arc::new(FakeLink::new(true));
+    let mut dock = Dock::new(g, Magnify::Full).with_apps(apps::fixtures::apps(15));
+    dock.auto_hidden = true;
+    dock.attach_visibility(link.clone(), 0);
+    let mut rt = runtime(dock);
+    rt.poll = Some(poll);
+    rt.frame(0.0);
+    assert!(rt.presented("dock-pill").is_none());
+
+    rt.pointer_move(g.surface_w() / 2.0, g.window_h() - 2.0);
+    rt.frame(1.0 / 60.0);
+    assert!(link.revealed(), "the trigger handler asked the hub to reveal");
+    assert!(!rt.state.auto_hidden);
+    assert!(rt.presented("dock-pill").is_some(), "the pill returns");
+    assert!(
+        rt.presented("dock-trigger").is_none(),
+        "the strip exists only while auto-hidden"
+    );
+    assert_eq!(rt.hit_regions().len(), 1);
+}
+
+#[test]
+fn poll_follows_the_hub_auto_hide_flag_and_stays_quiet_when_idle() {
+    let link = Arc::new(FakeLink::new(false));
+    let mut dock = Dock::new(Geometry::default(), Magnify::Full);
+    dock.attach_visibility(link.clone(), 0);
+    let mut tx = rune::Tx::default();
+    assert!(!poll(&mut dock, 0.0, &mut tx), "idle poll asks no frame");
+
+    {
+        let mut state = link.state.lock().unwrap();
+        state.changed = true;
+        state.auto_hidden = true;
+    }
+    assert!(poll(&mut dock, 1.0, &mut tx), "expiry changes the view");
+    assert!(dock.auto_hidden);
+    assert!(!poll(&mut dock, 2.0, &mut tx), "auto-hidden rests");
+}
+
+#[test]
+fn the_band_reports_pointer_entry_and_leave_and_menu_close_reports_to_the_hub() {
+    let g = Geometry::from_icon_size(24.0, EXPANSION).with_items(3);
+    let link = Arc::new(FakeLink::new(false));
+    let mut dock = Dock::new(g, Magnify::Full).with_apps(apps::fixtures::apps(3));
+    dock.attach_visibility(link.clone(), 0);
+    let mut rt = runtime(dock);
+    rt.poll = Some(poll);
+    rt.frame(0.0);
+    let x = g.item_center(1);
+    let y = g.headroom() + g.pill_h() / 2.0;
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_leave();
+    for _ in 0..20 {
+        rt.frame(1.0 / 60.0);
+    }
+    let pointers = link.state.lock().unwrap().pointers.clone();
+    assert!(pointers.contains(&true), "entry reports inside: {pointers:?}");
+    assert!(
+        pointers.last() == Some(&false),
+        "leaving reports outside: {pointers:?}"
+    );
+
+    rt.state.menu_open = true;
+    rt.state.resume();
+    let menus = link.state.lock().unwrap().menus.clone();
+    assert_eq!(menus, vec![false], "closing the menu notifies the hub");
+}

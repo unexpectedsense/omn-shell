@@ -33,6 +33,23 @@ pub(crate) fn view(s: &Dock, _cx: &mut Cx<Dock>) -> El {
         root = root.fill(theme::snapshot_backdrop());
     }
 
+    // Auto-hidden keeps the surface mapped transparent and hit-testable only along the 6 pt
+    // bottom trigger strip; the pill, row and band disappear until the pointer enters it.
+    if s.auto_hidden {
+        let trigger = g.trigger_rect();
+        let trigger_el = el()
+            .key("dock-trigger")
+            .absolute(trigger[0], trigger[1])
+            .w(trigger[2])
+            .h(trigger[3])
+            .hit()
+            .transition(Transition::none())
+            .motion_intent(MotionIntent::CUT)
+            .on_hover_change(trigger_changed)
+            .on_pointer_move_local(trigger_moved);
+        return root.child(trigger_el);
+    }
+
     // A headless capture paints the settled pose directly: a snapshot renders one frame, and a
     // `Live` snapped before the tree attaches reaches the paint on the next one. Scenes set
     // `backdrop`, so it doubles as the "captured, not animated" switch. The live dock keeps the
@@ -57,6 +74,8 @@ pub(crate) fn view(s: &Dock, _cx: &mut Cx<Dock>) -> El {
         .absolute(pill_rect[0], pill_rect[1])
         .w(pill_rect[2])
         .h(pill_rect[3])
+        .transition(Transition::none())
+        .motion_intent(MotionIntent::CUT)
         .fill(theme::pill(s.style.glass, s.theme))
         .border(1.0, theme::border(s.style.glass, s.theme))
         .radius(g.radius);
@@ -86,6 +105,8 @@ pub(crate) fn view(s: &Dock, _cx: &mut Cx<Dock>) -> El {
             .absolute(r[0], r[1])
             .w(r[2])
             .h(r[3])
+            .transition(Transition::none())
+            .motion_intent(MotionIntent::CUT)
             .origin(0.5, 1.0)
             // Rune snaps animated offsets to whole device pixels unless a scale or rotation is
             // above them. The pointer anchor needs the exact fractional slot position: a snapped
@@ -175,6 +196,8 @@ pub(crate) fn view(s: &Dock, _cx: &mut Cx<Dock>) -> El {
             )
             .w(DOT_SIZE)
             .h(DOT_SIZE)
+            .transition(Transition::none())
+            .motion_intent(MotionIntent::CUT)
             .radius(DOT_SIZE / 2.0)
             .fill(theme::dot(s.theme))
             .pixel_snap(s.anchor != Anchor::Pointer);
@@ -201,6 +224,8 @@ pub(crate) fn view(s: &Dock, _cx: &mut Cx<Dock>) -> El {
                 .absolute(0.0, 0.0)
                 .w_full()
                 .h_full()
+                .transition(Transition::none())
+                .motion_intent(MotionIntent::CUT)
                 .pixel_snap(s.anchor != Anchor::Pointer);
             if frozen {
                 anchor = anchor.offset(frozen_slide(s, i), 0.0);
@@ -231,6 +256,8 @@ pub(crate) fn view(s: &Dock, _cx: &mut Cx<Dock>) -> El {
         .absolute(band_rect[0], band_rect[1])
         .w(band_rect[2])
         .h(band_rect[3])
+        .transition(Transition::none())
+        .motion_intent(MotionIntent::CUT)
         .hit()
         .hover_delays(std::time::Duration::ZERO, s.timing.exit_delay())
         .on_pointer_move_local(moved)
@@ -393,16 +420,43 @@ fn moved(s: &mut Dock, p: PointerEvent, tx: &mut Tx) {
 }
 
 fn changed(s: &mut Dock, inside: bool, tx: &mut Tx) {
-    if !inside {
-        s.rest();
-        // Leaving removes the hover label, so the view has to run when the label is on; with it
-        // off the only change is in bound values. The dots are bound either way.
-        if !s.tooltip {
-            tx.live_only();
-        }
-        if s.anchor == Anchor::Pointer {
+    if inside {
+        s.notify_pointer(true);
+        if s.link.is_some() {
             tx.request_poll();
         }
+        return;
+    }
+    s.rest();
+    s.notify_pointer(false);
+    // Leaving removes the hover label, so the view has to run when the label is on; with it
+    // off the only change is in bound values. The dots are bound either way.
+    if !s.tooltip {
+        tx.live_only();
+    }
+    if s.anchor == Anchor::Pointer || s.link.is_some() {
+        tx.request_poll();
+    }
+}
+
+fn trigger_changed(s: &mut Dock, inside: bool, tx: &mut Tx) {
+    if !inside {
+        return;
+    }
+    if s.reveal_from_trigger(true) {
+        tx.request_poll();
+    }
+}
+
+fn trigger_moved(s: &mut Dock, p: PointerEvent, tx: &mut Tx) {
+    let in_band = s.pointer_in_band(p.window_x);
+    if s.auto_hidden {
+        if s.reveal_from_trigger(in_band) {
+            tx.request_poll();
+        }
+    } else if s.link.is_some() {
+        s.notify_pointer(in_band);
+        tx.request_poll();
     }
 }
 

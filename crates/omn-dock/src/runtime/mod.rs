@@ -82,15 +82,10 @@ fn overlay(
     } else {
         spec
     };
-    // The centred row is driven by `.hit()` handlers, so with no sweep it registers no poll at all
-    // and rests between gestures. The pointer row animates one gain and snaps the bound values from
-    // it, and the cost measurement's sweep drives the curve itself, so both register the poll;
-    // while no ramp is running the poll returns false without a wake and costs nothing.
-    let spec = if config.sweep || config.anchor == Anchor::Pointer {
-        spec.poll(dock::poll)
-    } else {
-        spec
-    };
+    // The poll runs every overlay so auto-hide deadlines and reveal/collapse work while enabled,
+    // and the pointer row and the cost sweep keep their own wake rules. An idle poll returns
+    // false without asking for a wake, so a resting dock still draws nothing.
+    let spec = spec.poll(dock::poll);
     // The icons decode at this display's scale, and `setup` hands the dock the overlay's waker
     // so a decode that lands repaints the frame it appears in. The menu, the launcher and the
     // display's size are this display's; only the row and the visibility come from the hub.
@@ -170,7 +165,17 @@ pub(crate) fn run(start_wm: bool) {
             .zip(&menus)
             .map(|(display, menu)| overlay(&mut app, display, &config, menu, backend.as_ref()))
             .collect();
-        let hub = Hub::new(docks, menus, config.clone());
+        let names: Vec<Option<String>> = displays.iter().map(|display| display.name.clone()).collect();
+        let hub = Hub::new(docks.clone(), menus, names, config.clone());
+        // Each dock state reaches the hub for pointer/menu notifications and its auto-hide poll.
+        let link = hub.link();
+        for (index, dock) in docks.iter().enumerate() {
+            let link = link.clone();
+            dock.update_if(move |s, _| {
+                s.attach_visibility(link, index);
+                false
+            });
+        }
         watch_config(hub.clone(), config, rx);
         if let Some(wm) = &backend {
             hub.set_windows(wm.windows());
