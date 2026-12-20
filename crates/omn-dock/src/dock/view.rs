@@ -345,7 +345,7 @@ fn hover_label(s: &Dock, i: usize) -> Option<El> {
 }
 
 /// The label's silhouette for a card `width` wide: the card's box, its radius, the point centred
-/// on the card. Only the exposed part of AGS's 12x7 triangle shows, so the point's base is the
+/// on the card. Only the exposed part of the 16x9 triangle shows, so the point's base is the
 /// width that triangle already has where the card's bottom edge cuts it — the sides keep their
 /// slope and the tip keeps its depth.
 pub(super) fn tooltip_bubble(width: f32) -> Bubble {

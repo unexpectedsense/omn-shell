@@ -376,15 +376,16 @@ computed on the press path but neither the focus nor the spawn happens there: `w
   (`Vec<Vec<usize>>` into `windows`), rebuilt whenever the row or the windows change. `set_row`,
   `set_windows` and the row hub keep it current.
 - `Geometry` gains a tooltip allowance: `headroom = peak + rise_max - (icon + pad_top) + tooltip`,
-  where `tooltip` is `TOOLTIP_HEADROOM` (`34.0`, AGS `widget/dock.tsx:123`, read in source) when the
-  key is on and `0` otherwise. Nothing else in the geometry changes: the pill and the icons keep
-  their absolute distance from the bottom edge, so enabling the label only grows the surface
-  upward. A fixed 34 pt is AGS's rule; step 7 tunes it.
+  where `tooltip` is `TOOLTIP_HEADROOM` (`36.0`: AGS's 34 pt from `widget/dock.tsx:123`, read in
+  source, plus the 2 pt the larger tail below needs to keep the bubble a point below the surface
+  top) when the key is on and `0` otherwise. Nothing else in the geometry changes: the pill and
+  the icons keep their absolute distance from the bottom edge, so enabling the label only grows
+  the surface upward.
 - The label draws above the tallest drawn icon at a fixed y, as AGS does (`tooltipTipFromBottom`,
   `widget/dock.tsx:149-151`, read in source): the tip of its tail sits at `pad_bottom + peak +
   rise_max + TOOLTIP_TIP_GAP` from the surface bottom, with `TOOLTIP_TIP_GAP = 4.0`. The box is
-  the 24 pt bubble plus the tail's 7 pt less the 2 it tucks into the bubble (`TOOLTIP_BOX_H =
-  29.0`), and it does not follow a single icon's rise. The bubble centres on the icon's rest
+  the 24 pt bubble plus the tail's 9 pt less the 2 it tucks into the bubble (`TOOLTIP_BOX_H =
+  31.0`), and it does not follow a single icon's rise. The bubble centres on the icon's rest
   centre and is not clamped as a whole row: sliding the row back inside the surface would put the
   tail off the icon it names. Its width is capped at `min(0.6 * surface, 2 * min(centre, surface
   - centre))` instead, so a name near either end truncates before the box reaches the edge and the
@@ -400,17 +401,21 @@ computed on the press path but neither the focus nor the spawn happens there: `w
   bubble (about four and a half points above and below the 15 pt line: the owner read the
   reference's tight 8 px hug as cramped, then 13 pt a side as excessive), a 1 pt `theme::border`
   outline, the panel fill, 12 pt text and a `theme::shadow()` drop shadow of `0 4px 28px rgba(0, 0, 0, 0.45)`
-  (AGS `--omn-glass-shadow`; the scss was read in source). The tail is a 12 x 7 pt downward
-  triangle centred under the bubble, tucked 2 pt into its edge — one point less than AGS's
-  `margin-top: -3px`, which hangs the visible tail a touch lower (AGS's `assets/tooltip-arrow.svg`,
-  read in source). The label is one silhouette, the same way the menu's card is: the shared
-  `Bubble` (`dock/bubble.rs`) folds the point into the card's bottom edge as one closed ring, inset
-  half a point so the 1 pt stroke lands on the box's edge, and one `fill_path` plus one
-  `stroke_path` paint it. The visible base is therefore the width the triangle already has where
-  the card's bottom edge cuts it — `12 * 5 / 7 ≈ 8.57` pt — with the triangle's own slope and the
-  same 5 pt of exposed depth, and there is no line across the point's base and no second fill to
-  double the translucency at the join. The card's box stays `TOOLTIP_H` (24 pt) high, so the
-  shadow is still cast from the card and not from the point; the box keeps a hairline fill
+  (AGS `--omn-glass-shadow`; the scss was read in source). The tail's reference was measured from
+  AGS's `assets/tooltip-arrow.svg`: its 50x27 viewBox measures a triangle 48 units across that
+  peaks at 26.4 units, drawn at `pixelSize 12` (`lib/magnifier.ts:393`, read in source) so 11.52
+  wide and 6.34 tall, tucked 3.5 px into the bubble (`margin-top: -3px` plus
+  `translateY(-0.5px)`), which shows about 5.7 pt across and 2.8 pt deep. Ours keeps that slope at
+  just over the reference — 16 x 9 pt, tucked 2 pt into the bubble's edge, which hangs the visible
+  tail lower — for a 7 pt exposed depth. The label is one silhouette, the same way the menu's
+  card is: the shared `Bubble` (`dock/bubble.rs`) folds the point into the card's bottom edge as
+  one closed ring, inset half a point so the 1 pt stroke lands on the box's edge, and one
+  `fill_path` plus one `stroke_path` paint it. The visible base is therefore the width the
+  triangle already has where the card's bottom edge cuts it — `16 * 7 / 9 ≈ 12.44` pt — with the
+  triangle's own slope and the same 7 pt of exposed depth, and there is no line across the
+  point's base and no second fill to double the translucency at the join. The card's box stays
+  `TOOLTIP_H` (24 pt) high, so the shadow is still cast from the card and not from the point;
+  the box keeps a hairline fill
   (`SHADOW_HOLE_ALPHA`) because Rune punches an outer shadow's interior hole from the box's own
   fill, and the silhouette's fill now arrives as a shape. The label shows only
   while the pointer is inside and over a slot, and only when `tooltip` is on; the entry's name is
@@ -519,7 +524,7 @@ the list. The `app` key stays out: AGS has no such key and the launch comes from
 - `docs/dock-roadmap.md`: step 4's box is ticked by the closing commit, with the evidence marks the
   check produces; the "Current state" and the config inventory stay honest about the changed
   empty-row rule.
-- Captures: the tooltip leaves 34 pt of headroom and the focused captures show the label, so every
+- Captures: the tooltip leaves 36 pt of headroom and the focused captures show the label, so every
   dock scene's surface is taller. The scene doc comment and `scripts/verify-dock-snapshots.sh`'s
   `--size` values follow the new geometry, and the captures and `SHA256SUMS` are regenerated with
   `UPDATE=1 scripts/verify-dock-snapshots.sh`. A menu capture is not possible through `--scene`,

@@ -33,7 +33,7 @@ pub(crate) struct Config {
     pub(crate) special: BTreeMap<String, String>,
     /// One dot under each entry that has a window.
     pub(crate) dots: bool,
-    /// The hover label's name above the row, and the 34 pt it reserves.
+    /// The hover label's name above the row, and the 36 pt it reserves.
     pub(crate) tooltip: bool,
     /// Full magnification or in-place scaling.
     pub(crate) mode: Magnify,
@@ -310,7 +310,7 @@ impl Config {
     "show": {dots}
   }},
 
-  // The name label above the hovered icon. On, the surface reserves 34 pt above the pill.
+  // The name label above the hovered icon. On, the surface reserves 36 pt above the pill.
   "tooltip": {{
     "enabled": {tooltip}
   }},

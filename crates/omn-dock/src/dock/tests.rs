@@ -937,7 +937,7 @@ fn every_scene_reserves_the_tooltip_headroom() {
         scene(&mut dock);
         assert!(
             close(dock.geometry.tooltip, TOOLTIP_HEADROOM),
-            "{name}: the 34 pt allowance"
+            "{name}: the 36 pt allowance"
         );
         assert!(dock.tooltip, "{name}: the label is on with the headroom");
     }
@@ -949,8 +949,8 @@ fn every_scene_reserves_the_tooltip_headroom() {
         .expect("the pointer scene");
     scene(&mut dock);
     assert!(
-        close(dock.geometry.window_h(), 99.136),
-        "the pointer scene is 34 taller"
+        close(dock.geometry.window_h(), 101.136),
+        "the pointer scene is 36 taller"
     );
     assert!(close(dock.geometry.surface_w(), 530.8), "and no wider");
 }
@@ -2027,11 +2027,16 @@ fn the_hover_label_is_one_ring_that_points_at_its_icon() {
         close(bubble.card_h + bubble.tail_h, TOOLTIP_BOX_H),
         "the point fills the strip between the card and the tip"
     );
-    // AGS's 12 x 7 triangle, cut where the card's bottom edge meets it: the exposed part keeps
-    // the triangle's slope, so only its base shrinks with the tuck.
+    // The tail is larger than the measured AGS reference (a 50x27 viewBox drawn at 12 px: 11.52
+    // wide, 6.34 tall) at 16 x 9, tucked 2 pt and cut where the card's bottom edge meets it: the
+    // exposed part keeps the triangle's slope, so only its base shrinks with the tuck.
     assert!(
-        close(bubble.tail_h, TOOLTIP_ARROW_H - TOOLTIP_ARROW_TUCK),
+        close(bubble.tail_h, 7.0),
         "the exposed depth is the triangle's own less the tuck"
+    );
+    assert!(
+        close(bubble.half_base * 2.0, 12.44),
+        "the tail is about 12.44 pt across where the card's bottom edge cuts it"
     );
     assert!(
         close(
@@ -2039,6 +2044,10 @@ fn the_hover_label_is_one_ring_that_points_at_its_icon() {
             TOOLTIP_ARROW_W / 2.0 / TOOLTIP_ARROW_H
         ),
         "the point keeps the reference triangle's slope"
+    );
+    assert!(
+        card[1] >= 1.0,
+        "the taller tail keeps the bubble at least a point below the surface top"
     );
     let tip_bottom = card[1] + TOOLTIP_BOX_H;
     let icon_top = icon[1];

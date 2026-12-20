@@ -32,7 +32,7 @@
 //! every icon draws the post-image of its rest interval, and the pill's borders are the post-image
 //! of the first and last rest edges. A truncated end contracts only its near border. Pointer mode
 //! has no ambient `1.12` growth, so its pointwise peak is `2.2` and its surface is the smaller
-//! `530.8 x 99.136` at 15 items and 24 pt with the hover label's headroom (the rest row plus the
+//! `530.8 x 101.136` at 15 items and 24 pt with the hover label's headroom (the rest row plus the
 //! bell's `50.4` area on each side); the rest row is still 430 wide in both modes. Only one gain
 //! is animated, at 60 fps while it ramps. Each entry with a running window gets a dot in the
 //! indicator strip, and the entry under the pointer shows its name above the peak.
@@ -50,7 +50,7 @@
 //! JSONC, written with documented defaults on the first run and followed while the dock runs. It
 //! holds `pinnedApps` (an ordered array of `{ "id", "cmd"? }`, 0..=60), `specialIcon` (app id to
 //! icon-theme name), one dot per entry with a window (`dots.show`, on by default), the hover
-//! label and the 34 pt of headroom it reserves (`tooltip.enabled`, on by default), the icon size
+//! label and the 36 pt of headroom it reserves (`tooltip.enabled`, on by default), the icon size
 //! (16..=96, default 24), the magnification mode, the anchor, the three exit timings, the glass
 //! and blur fills, the theme and the internal sweep. An invalid value warns once and keeps its
 //! default; an out-of-range one clamps. The anchor and the sweep are read at start-up because
@@ -83,7 +83,7 @@
 //! omn-dock --migrate-ags            # carry the AGS pinned list into dock.jsonc.new
 //! cargo run -p omn-dock -- --scene dock-pointer-8 \
 //!   --snap crates/omn-dock/snapshots/dock-pointer-8.png \
-//!   --size 530.8x99.136 --scale 2 --theme dark --at 1.0
+//!   --size 530.8x101.136 --scale 2 --theme dark --at 1.0
 //! scripts/verify-dock-snapshots.sh
 //! ```
 

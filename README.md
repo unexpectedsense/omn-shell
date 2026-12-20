@@ -26,7 +26,7 @@ OMN_DOCK_CONFIG=/tmp/dock.jsonc cargo run -p omn-dock
 
 The dock's settings live in `~/.config/omynix/apps/omn-dock/dock.jsonc` (or `$OMN_DOCK_CONFIG`):
 the pinned apps, the per-app icon overrides, the running dots (`dots.show`), the hover label and
-its 34 pt of headroom (`tooltip.enabled`), the icon size, the magnification mode and anchor, the
+its 36 pt of headroom (`tooltip.enabled`), the icon size, the magnification mode and anchor, the
 three exit timings, the glass and blur fills, the dark or light theme and the internal sweep. It is
 JSONC, written with documented defaults on the first run and followed while the dock runs; a bad
 value warns and keeps the default, and an out-of-range one clamps. The anchor and the sweep are

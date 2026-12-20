@@ -69,7 +69,7 @@ Verified in this repository today:
 - The interaction on that set: a left press focuses the entry's first window or launches it (the
   pin's `cmd`, the `.desktop` `Exec`, the id), a right press opens that entry's window menu with
   `Pin It`/`Unpin It` and `Close`, an entry with a window carries one dot, the entry under the
-  pointer shows its name in the label's 34 pt of reserved headroom, and an unpinned app with a
+  pointer shows its name in the label's 36 pt of reserved headroom, and an unpinned app with a
   window joins the row after the pins; `Pin It` rewrites only the `pinnedApps` array, atomically,
   and the dock hides only when there is neither a pin nor an open window. **Read in source**
   (`crates/omn-dock/src/apps/launch.rs`, `crates/omn-dock/src/apps/running.rs`,

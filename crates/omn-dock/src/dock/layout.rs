@@ -60,8 +60,10 @@ pub(crate) const ITEM_RADIUS_RATIO: f32 = 0.28;
 //
 // The four measurements below are read by the view that draws the dots and the label; they land
 // here, beside the headroom, so the geometry and that drawing cannot disagree on a number.
-/// The room the hover label reserves above the pill, when `tooltip.enabled` is on.
-pub(crate) const TOOLTIP_HEADROOM: f32 = 34.0;
+/// The room the hover label reserves above the pill, when `tooltip.enabled` is on. AGS reserves
+/// 34 pt for its smaller tail; the larger tail below needs 2 pt more, which keeps the bubble a
+/// point below the surface's top edge.
+pub(crate) const TOOLTIP_HEADROOM: f32 = 36.0;
 /// The air between the tallest drawn icon and the label's bottom edge.
 pub(crate) const TOOLTIP_TIP_GAP: f32 = 4.0;
 /// The label's box height: one 15 pt line of text centred with about four and a half points above
@@ -76,15 +78,17 @@ pub(crate) const TOOLTIP_RADIUS: f32 = 3.0;
 /// 13 the owner read as excessive at this size.
 pub(crate) const TOOLTIP_PAD_X: f32 = 11.0;
 
-/// The tail's width and height. AGS draws a 50x27 SVG at 12 px, which is 12 wide and about 6.5
-/// tall; this keeps the same proportions at a size that still reads at 24 pt icons.
-pub(crate) const TOOLTIP_ARROW_W: f32 = 12.0;
-pub(crate) const TOOLTIP_ARROW_H: f32 = 7.0;
+/// The tail's width and height. Measured from AGS's `assets/tooltip-arrow.svg`: a 50x27 viewBox
+/// whose triangle is 48 units across and peaks at 26.4, drawn at 12 px, so 11.52 wide and 6.34
+/// tall. Ours is larger at the same slope: 16 x 9, which the owner read as a touch bigger than
+/// the AGS dock without overdoing it.
+pub(crate) const TOOLTIP_ARROW_W: f32 = 16.0;
+pub(crate) const TOOLTIP_ARROW_H: f32 = 9.0;
 
 /// How deep the tail tucks into the bubble's bottom edge, so no seam shows where the two meet
-/// (AGS's `margin-top: -3px`). The tail is painted after the bubble and covers that much of its
-/// edge, border included. One point less than AGS hangs the visible tail a point lower, which is
-/// how the owner reads it at this size.
+/// (AGS's `margin-top: -3px` and `translateY(-0.5px)`). The tail is painted after the bubble and
+/// covers that much of its edge, border included. One point less than AGS hangs the visible tail
+/// a point lower, which is how the owner reads it at this size.
 pub(crate) const TOOLTIP_ARROW_TUCK: f32 = 2.0;
 
 /// The label's whole box: the bubble plus the tail's exposed part, which is what the headroom
@@ -617,11 +621,11 @@ mod tests {
         let plain = Geometry::from_icon_size(24.0, EXPANSION).with_items(15);
         let label = plain.with_tooltip(true);
         assert!(
-            close(label.window_h() - plain.window_h(), 34.0),
-            "+34 headroom"
+            close(label.window_h() - plain.window_h(), 36.0),
+            "+36 headroom"
         );
         assert!(
-            close(label.pill_rect()[1] - plain.pill_rect()[1], 34.0),
+            close(label.pill_rect()[1] - plain.pill_rect()[1], 36.0),
             "the pill rises"
         );
         assert!(
