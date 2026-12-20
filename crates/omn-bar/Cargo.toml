@@ -6,6 +6,7 @@ license = "MIT"
 default-run = "omn-bar"
 
 [dependencies]
+omn-config = { path = "../omn-config" }
 omn-theme = { path = "../omn-theme" }
 rune.workspace = true
 serde_json.workspace = true

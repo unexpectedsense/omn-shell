@@ -85,7 +85,9 @@ pub(crate) fn run() {
         let mut panels: Vec<OverlayHandle<network::panel::State>> = Vec::new();
         let mut controls: Vec<OverlayHandle<control_center::State>> = Vec::new();
         let mut sounds: Vec<OverlayHandle<SoundState>> = Vec::new();
+        let mut display_names: Vec<Option<String>> = Vec::new();
         for display in displays {
+            display_names.push(display.name.clone());
             let width = (display.size.0 as f32 / display.scale.max(0.1) as f32).max(64.0);
             let height = (display.size.1 as f32 / display.scale.max(0.1) as f32).max(64.0);
             let panel_handle = overlays::wifi(
@@ -137,6 +139,16 @@ pub(crate) fn run() {
             let handle = overlays::bar(&mut app, display, setup);
             bars.push(handle);
         }
+        // The monitor mask starts on the saved selection; a display not selected hides its bar
+        // and cards without reserving the top zone, while the manual flag stays process-wide.
+        let group = overlays::BarGroup::new(
+            bars.clone(),
+            panels.clone(),
+            controls.clone(),
+            sounds.clone(),
+            display_names,
+        );
+        group.apply(&borders.monitors());
         // A language change reaches every surface through this hook: the bar relabels its clock
         // and repaints, and the two panels plus the control card redraw with the new text.
         let bars_for_language = bars.clone();
@@ -176,8 +188,16 @@ pub(crate) fn run() {
                 &usage_slot,
             );
         }
-        ipc::server::serve(bars.clone(), usage_commands.clone());
-        config_watch::watch_config(bars.clone(), panels, controls, sounds, language);
+        ipc::server::serve(group.clone(), usage_commands.clone());
+        config_watch::watch_config(
+            bars.clone(),
+            panels,
+            controls,
+            sounds,
+            language,
+            borders.clone(),
+            group.clone(),
+        );
         if background {
             let feeds = bars;
             niri::watch(move |model| {

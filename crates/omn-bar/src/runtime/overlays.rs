@@ -1,12 +1,19 @@
-//! The Wi-Fi, control and sound overlays, one of each per display.
+//! The Wi-Fi, control and sound overlays, one of each per display, and the monitor mask that
+//! hides all of a display's surfaces together.
 
+use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use omn_config::{Mode, Monitors};
 use rune::{
     Align, App, ContentSizing, Display, DisplayTarget, ExclusiveZone, KeyPolicy, OverlayHandle,
     OverlayInput, OverlayOptions, OverlaySpec, ScreenEdge, WaylandLayer,
 };
 
 use crate::{
-    Bar, SURFACE, WINDOW_H, modules::audio, bar, bar::control_center, modules::network, theme::palette, theme::settings,
+    Bar, SURFACE, WINDOW_H, bar, bar::control_center, bar::motion, modules::audio,
+    modules::network, theme::palette, theme::settings,
 };
 
 use crate::modules::audio::panel::{
@@ -233,4 +240,430 @@ pub(super) fn bar(
     );
     handle.show();
     handle
+}
+
+
+// --- monitor selection and process-wide manual visibility --------------------------------
+
+/// One change a visibility plan asks the runtime to apply to one display.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Change {
+    /// Restore the reserved zone, map the bar and play its entry.
+    Show,
+    /// Play the bar's fade/lift, then unmap two documents later in the settle thread.
+    HideAnimated,
+    /// Unmap the bar and release its reserved zone immediately (monitor deselection).
+    HideImmediate,
+    /// Close any open Wi-Fi, control or sound card on this display.
+    ClosePanels,
+}
+
+/// The actions a monitor or manual-visibility change asks for, plus any selection warnings.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct MaskPlan {
+    pub(crate) changes: Vec<(usize, Change)>,
+    pub(crate) warnings: Vec<String>,
+}
+
+/// The bar's visibility inputs: the process-wide manual flag, the per-display monitor mask and
+/// the effective shown state last applied. The manual flag is never overwritten by a monitor
+/// change, so reselecting a display respects whether the bar was manually hidden.
+pub(crate) struct Visibility {
+    names: Vec<Option<String>>,
+    manual_shown: bool,
+    selected: Vec<bool>,
+    active: Vec<bool>,
+}
+
+impl Visibility {
+    /// A fresh set of displays, all selected and effectively shown as the overlays start mapped.
+    pub(crate) fn new(names: Vec<Option<String>>) -> Self {
+        let count = names.len();
+        Self {
+            names,
+            manual_shown: true,
+            selected: vec![true; count],
+            active: vec![true; count],
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn manual_shown(&self) -> bool {
+        self.manual_shown
+    }
+
+    #[cfg(test)]
+    pub(crate) fn selected(&self) -> &[bool] {
+        &self.selected
+    }
+
+    #[cfg(test)]
+    pub(crate) fn active(&self) -> &[bool] {
+        &self.active
+    }
+
+    /// Apply a monitor selection against the current manual flag. Selection warnings are
+    /// returned once for this call (one per reload/start-up).
+    pub(crate) fn apply(&mut self, monitors: &Monitors) -> MaskPlan {
+        let mut warnings = Vec::new();
+        let previous = self.selected.clone();
+        let mut next = Vec::with_capacity(self.names.len());
+        for name in &self.names {
+            next.push(monitors.matches(name.as_deref(), &mut warnings));
+        }
+        if monitors.mode == Mode::Selected {
+            let known: BTreeSet<&str> = self
+                .names
+                .iter()
+                .filter_map(Option::as_deref)
+                .collect();
+            for name in &monitors.selected {
+                if !known.contains(name.as_str()) {
+                    warnings.push(format!(
+                        "`monitors.selected`: \"{name}\" is not a connected display; keeping it for a later start"
+                    ));
+                }
+            }
+        }
+        dedupe(&mut warnings);
+        self.selected = next;
+        let mut changes = Vec::new();
+        for (index, was_selected) in previous.iter().enumerate() {
+            let selected = self.selected[index];
+            let desired = self.manual_shown && selected;
+            if desired && !self.active[index] {
+                changes.push((index, Change::Show));
+            } else if !desired && self.active[index] {
+                changes.push((index, Change::HideImmediate));
+            }
+            if !selected && *was_selected {
+                changes.push((index, Change::ClosePanels));
+            }
+            self.active[index] = desired;
+        }
+        MaskPlan { changes, warnings }
+    }
+
+    /// Change the process-wide manual flag and diff every display's effective visibility.
+    pub(crate) fn set_manual(&mut self, shown: bool) -> MaskPlan {
+        if self.manual_shown == shown {
+            return MaskPlan::default();
+        }
+        self.manual_shown = shown;
+        let mut changes = Vec::new();
+        for index in 0..self.names.len() {
+            let desired = shown && self.selected[index];
+            if desired && !self.active[index] {
+                changes.push((index, Change::Show));
+            } else if !desired && self.active[index] {
+                changes.push((
+                    index,
+                    if shown {
+                        Change::HideImmediate
+                    } else {
+                        Change::HideAnimated
+                    },
+                ));
+            }
+            self.active[index] = desired;
+        }
+        MaskPlan::default().with_changes(changes)
+    }
+
+    /// Flip the process-wide manual flag; returns the new flag and its plan.
+    #[cfg(test)]
+    pub(crate) fn toggle(&mut self) -> (bool, MaskPlan) {
+        let next = !self.manual_shown;
+        (next, self.set_manual(next))
+    }
+}
+
+impl MaskPlan {
+    fn with_changes(mut self, changes: Vec<(usize, Change)>) -> Self {
+        self.changes = changes;
+        self
+    }
+}
+
+fn dedupe(warnings: &mut Vec<String>) {
+    let mut seen = BTreeSet::new();
+    warnings.retain(|warning| seen.insert(warning.clone()));
+}
+
+/// The bar's process-wide visibility over every display: the overlays, the shared visibility
+/// state and the ticket that cancels a stale animated unmap after a quick show.
+#[derive(Clone)]
+pub(crate) struct BarGroup {
+    bars: Vec<OverlayHandle<Bar>>,
+    panels: Vec<OverlayHandle<network::panel::State>>,
+    controls: Vec<OverlayHandle<control_center::State>>,
+    sounds: Vec<OverlayHandle<audio::panel::State>>,
+    state: Arc<Mutex<Visibility>>,
+    tickets: Arc<AtomicU64>,
+}
+
+impl BarGroup {
+    pub(crate) fn new(
+        bars: Vec<OverlayHandle<Bar>>,
+        panels: Vec<OverlayHandle<network::panel::State>>,
+        controls: Vec<OverlayHandle<control_center::State>>,
+        sounds: Vec<OverlayHandle<audio::panel::State>>,
+        names: Vec<Option<String>>,
+    ) -> Self {
+        Self {
+            bars,
+            panels,
+            controls,
+            sounds,
+            state: Arc::new(Mutex::new(Visibility::new(names))),
+            tickets: Arc::new(AtomicU64::new(0)),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Visibility> {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Apply a monitor selection live, logging its warnings once per reload/start-up.
+    pub(crate) fn apply(&self, monitors: &Monitors) {
+        let plan = self.lock().apply(monitors);
+        for warning in &plan.warnings {
+            eprintln!("omn-bar: {warning}");
+        }
+        self.execute(plan.changes);
+    }
+
+    /// Process-wide manual hide: fade and lift the bars, then unmap and free the zone.
+    pub(crate) fn hide(&self) {
+        let plan = self.lock().set_manual(false);
+        self.execute(plan.changes);
+    }
+
+    /// Process-wide manual show: map and restore the selected displays' zones and manual state.
+    pub(crate) fn show(&self) {
+        let plan = self.lock().set_manual(true);
+        self.execute(plan.changes);
+    }
+
+    fn execute(&self, changes: Vec<(usize, Change)>) {
+        let mut hide_animated = false;
+        let mut show_any = false;
+        for (index, change) in changes {
+            match change {
+                Change::Show => {
+                    if let Some(bar) = self.bars.get(index) {
+                        bar.set_exclusive_zone(ExclusiveZone::Reserve(SURFACE as u32));
+                        bar.show();
+                        bar.update(motion::show_target);
+                    }
+                    show_any = true;
+                }
+                Change::HideAnimated => {
+                    if let Some(bar) = self.bars.get(index) {
+                        bar.update(motion::hide_target);
+                    }
+                    hide_animated = true;
+                }
+                Change::HideImmediate => {
+                    if let Some(bar) = self.bars.get(index) {
+                        bar.hide();
+                        bar.set_exclusive_zone(ExclusiveZone::None);
+                    }
+                }
+                Change::ClosePanels => self.close_panels(index),
+            }
+        }
+        if show_any {
+            self.tickets.fetch_add(1, Ordering::SeqCst);
+        }
+        if hide_animated {
+            let ticket = self.tickets.fetch_add(1, Ordering::SeqCst) + 1;
+            let bars = self.bars.clone();
+            let tickets = Arc::clone(&self.tickets);
+            std::thread::spawn(move || {
+                std::thread::sleep(motion::SETTLE);
+                if tickets.load(Ordering::SeqCst) != ticket {
+                    return;
+                }
+                for bar in &bars {
+                    bar.hide();
+                    bar.set_exclusive_zone(ExclusiveZone::None);
+                }
+            });
+        }
+    }
+
+    fn close_panels(&self, index: usize) {
+        if let Some(panel) = self.panels.get(index) {
+            panel.update(network::panel::close);
+        }
+        if let Some(control) = self.controls.get(index) {
+            control.update(control_center::close);
+        }
+        if let Some(sound) = self.sounds.get(index) {
+            sound.update(audio::panel::close);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names() -> Vec<Option<String>> {
+        vec![
+            Some("DP-1".to_owned()),
+            Some("HDMI-A-1".to_owned()),
+            None,
+        ]
+    }
+
+    fn selected(names: &[&str]) -> Monitors {
+        Monitors {
+            mode: Mode::Selected,
+            selected: names.iter().map(|name| (*name).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn all_selects_every_display_including_unnamed() {
+        let mut visibility = Visibility::new(names());
+        let plan = visibility.apply(&Monitors::default());
+        assert!(plan.changes.is_empty());
+        assert!(plan.warnings.is_empty());
+        assert_eq!(visibility.selected(), &[true, true, true]);
+        assert_eq!(visibility.active(), &[true, true, true]);
+    }
+
+    #[test]
+    fn selected_masks_other_displays_and_their_panels_without_a_show() {
+        let mut visibility = Visibility::new(names());
+        let plan = visibility.apply(&selected(&["DP-1"]));
+        assert_eq!(plan.warnings.len(), 1, "{:?}", plan.warnings);
+        assert!(plan.warnings[0].contains("unnamed"), "{:?}", plan.warnings);
+        assert_eq!(
+            plan.changes,
+            vec![
+                (1, Change::HideImmediate),
+                (1, Change::ClosePanels),
+                (2, Change::HideImmediate),
+                (2, Change::ClosePanels),
+            ],
+            "the unselected displays hide and close their panels; no zone is reserved"
+        );
+        assert_eq!(visibility.selected(), &[true, false, false]);
+        assert_eq!(visibility.active(), &[true, false, false]);
+    }
+
+    #[test]
+    fn empty_selected_hides_every_display() {
+        let mut visibility = Visibility::new(names());
+        let plan = visibility.apply(&selected(&[]));
+        assert_eq!(visibility.active(), &[false, false, false]);
+        assert!(plan
+            .changes
+            .iter()
+            .all(|change| !matches!(change.1, Change::Show)));
+        assert!(
+            plan.changes
+                .iter()
+                .filter(|(_, change)| *change == Change::HideImmediate)
+                .count()
+                == 3
+        );
+    }
+
+    #[test]
+    fn manual_hide_survives_monitor_reselection_and_show_restores_only_selected() {
+        let mut visibility = Visibility::new(names());
+        visibility.apply(&selected(&["DP-1"]));
+        let hidden = visibility.set_manual(false);
+        assert_eq!(hidden.changes, vec![(0, Change::HideAnimated)]);
+        // A monitor reselection while manually hidden must not map anything.
+        let reselected = visibility.apply(&selected(&["DP-1"]));
+        assert!(
+            !reselected
+                .changes
+                .iter()
+                .any(|(_, change)| *change == Change::Show)
+        );
+        assert!(!visibility.manual_shown());
+        assert_eq!(visibility.active(), &[false, false, false]);
+        let shown = visibility.set_manual(true);
+        assert_eq!(
+            shown.changes,
+            vec![(0, Change::Show)],
+            "manual show restores only the selected display"
+        );
+        assert_eq!(visibility.active(), &[true, false, false]);
+    }
+
+    #[test]
+    fn switching_a_display_off_and_on_restores_the_manual_state_and_closes_panels() {
+        let mut visibility = Visibility::new(names());
+        let off = visibility.apply(&selected(&["HDMI-A-1"]));
+        assert_eq!(
+            off.changes,
+            vec![
+                (0, Change::HideImmediate),
+                (0, Change::ClosePanels),
+                (2, Change::HideImmediate),
+                (2, Change::ClosePanels),
+            ]
+        );
+        let on = visibility.apply(&Monitors::default());
+        assert_eq!(
+            on.changes,
+            vec![(0, Change::Show), (2, Change::Show)],
+            "both displays come back because the bar was not manually hidden"
+        );
+        assert!(visibility.selected().iter().all(|selected| *selected));
+
+        // While manually hidden, switching a display back on keeps it hidden until show.
+        visibility.set_manual(false);
+        let on_hidden = visibility.apply(&Monitors::default());
+        assert!(on_hidden.changes.is_empty());
+        let shown = visibility.set_manual(true);
+        assert_eq!(
+            shown.changes,
+            vec![
+                (0, Change::Show),
+                (1, Change::Show),
+                (2, Change::Show)
+            ]
+        );
+    }
+
+    #[test]
+    fn toggle_flips_the_process_wide_manual_flag() {
+        let mut visibility = Visibility::new(names());
+        let (shown, plan) = visibility.toggle();
+        assert!(!shown);
+        assert_eq!(plan.changes.len(), 3);
+        assert!(plan
+            .changes
+            .iter()
+            .all(|(_, change)| *change == Change::HideAnimated));
+        let (shown, plan) = visibility.toggle();
+        assert!(shown);
+        assert_eq!(plan.changes, vec![
+            (0, Change::Show),
+            (1, Change::Show),
+            (2, Change::Show)
+        ]);
+    }
+
+    #[test]
+    fn unnamed_displays_and_unknown_names_warn_once_per_reload() {
+        let mut visibility = Visibility::new(vec![None, None, Some("DP-1".to_owned())]);
+        let plan = visibility.apply(&selected(&["DP-1", "DP-9"]));
+        assert_eq!(plan.warnings.len(), 2, "{:?}", plan.warnings);
+        assert!(plan.warnings.iter().any(|w| w.contains("unnamed")));
+        assert!(plan.warnings.iter().any(|w| w.contains("DP-9")));
+        // The second apply is another reload and warns once again, not twice for two unnamed.
+        let again = visibility.apply(&selected(&["DP-1", "DP-9"]));
+        assert_eq!(again.warnings.len(), 2, "{:?}", again.warnings);
+    }
 }

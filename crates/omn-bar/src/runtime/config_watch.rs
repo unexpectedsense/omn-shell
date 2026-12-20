@@ -9,6 +9,7 @@ use crate::{
     Bar, desktop::apps, modules::battery, bar::control_center, i18n, modules::items, modules::network, theme::palette, theme::settings,
 };
 use crate::modules::audio::panel::State as SoundState;
+use crate::runtime::overlays::BarGroup;
 
 pub(crate) fn watch_config(
     bars: Vec<OverlayHandle<Bar>>,
@@ -16,6 +17,8 @@ pub(crate) fn watch_config(
     controls: Vec<OverlayHandle<control_center::State>>,
     sounds: Vec<OverlayHandle<SoundState>>,
     language: settings::Language,
+    borders: settings::Borders,
+    group: BarGroup,
 ) {
     let colours = palette::path();
     let battery_path = battery::config::path();
@@ -72,9 +75,16 @@ pub(crate) fn watch_config(
             let stamp = palette::stamp(settings_path.as_deref());
             if stamp != last_settings {
                 last_settings = stamp;
-                if let Some(saved) = settings::read_language() {
-                    language.remember(&saved);
-                    reload_language(&controls, &saved);
+                if let Some((saved, warnings)) = settings::read_saved() {
+                    for warning in warnings {
+                        eprintln!("omn-bar: {warning}");
+                    }
+                    borders.remember(saved.thick);
+                    language.remember(&saved.language);
+                    if borders.remember_monitors(saved.monitors.clone()) {
+                        group.apply(&saved.monitors);
+                    }
+                    reload_language(&controls, &saved.language);
                 }
             }
             // A catalog added, removed or edited. A missing folder is not reloaded: `load` would
