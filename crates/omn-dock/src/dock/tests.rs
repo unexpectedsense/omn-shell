@@ -39,6 +39,42 @@ fn settle_frames(rt: &mut Runtime<Dock>) {
     }
 }
 
+/// Report the Ctrl modifier state to the runtime the way the compositor does off macOS.
+fn hold_ctrl(rt: &mut Runtime<Dock>, held: bool) {
+    rt.physical_input(rune::PhysicalInput::Modifiers(rune::Mods {
+        ctrl: held,
+        cmd: held,
+        ..rune::Mods::default()
+    }));
+}
+
+/// A pending menu overlay handle paired with the app that owns it, so a test can open a card
+/// without a display server.
+fn menu_and_app() -> (
+    rune::OverlayHandle<super::menu::Menu>,
+    rune::App<()>,
+) {
+    fn empty_view(_: &(), _: &mut rune::Cx<()>) -> rune::El {
+        rune::el()
+    }
+    let mut app = rune::App::new(rune::AppSpec::new(
+        "test-menu",
+        (10.0, 10.0),
+        || (),
+        empty_view,
+    ));
+    let spec = rune::OverlaySpec::new(
+        "test-menu",
+        (super::menu::MENU_W, 10.0),
+        super::menu::view,
+    );
+    let handle = app.overlay(
+        spec,
+        super::menu::Menu::new(None, None, super::theme::Theme::Dark),
+    );
+    (handle, app)
+}
+
 fn inside(rect: [f32; 4], surface_w: f32, surface_h: f32) -> bool {
     rect[0] >= -0.01
         && rect[1] >= -0.01
@@ -57,17 +93,17 @@ fn ags_equivalence_at_base_24_with_30_items() {
     assert!(close(g.bottom_gap, 0.0), "flush with the bottom edge");
     assert!(close(g.pitch(), 28.0), "pitch 28");
     assert!(close(g.reach(), 84.0), "reach 84 per side");
-    assert!(close(g.pill_w(), 907.0), "rest pill 907 with separator and OMN");
+    assert!(close(g.pill_w(), 915.0), "rest pill 915 with separator and OMN");
     assert!(close(g.pill_h(), 37.0), "pill height 37");
     assert!(close(g.peak(), 59.136), "real peak base*max*expansion");
     assert!(close(g.rise_max(), 7.09632), "peak elevation 7.10");
     assert!(close(g.headroom(), 35.23232), "headroom from the real peak");
     assert!(close(g.window_h(), 72.23232), "window 72.23");
-    assert!(close(g.surface_w(), 1090.168), "worst-case surface");
+    assert!(close(g.surface_w(), 1098.168), "worst-case surface");
 
     let pose = g.pose(Some(g.item_center(14)), Magnify::Full);
     assert!(close(pose.total[14], 2.464), "peak scale 2.2 * 1.12");
-    assert!(close(pose.pill[2], 1090.168), "magnified pill 1090.2");
+    assert!(close(pose.pill[2], 1098.168), "magnified pill 1098.2");
     assert!(
         close(pose.pill[2], g.surface_w()),
         "at the centre the pill exactly fills the surface"
@@ -78,12 +114,12 @@ fn ags_equivalence_at_base_24_with_30_items() {
 fn fifteen_items_grow_by_the_bell_not_by_the_thirty_item_delta() {
     let g = Geometry::from_icon_size(24.0, EXPANSION).with_items(15);
     assert!(
-        close(g.pill_w(), 487.0),
-        "rest 15: 15*24 + separator 9 + OMN 40 + 16 gaps 4 + 14"
+        close(g.pill_w(), 495.0),
+        "rest 15: 15*24 + separator 17 + OMN 40 + 16 gaps 4 + 14"
     );
     let pose = g.pose(Some(g.item_center(7)), Magnify::Full);
     assert!(
-        close(pose.pill[2], 626.968),
+        close(pose.pill[2], 634.968),
         "magnified 15 is 626.97: the +183.2 of 30 items includes 2.88 per item of ambient \
          expansion, so the increase is 96.768 + 2.88n, not a constant"
     );
@@ -966,7 +1002,7 @@ fn every_scene_reserves_the_tooltip_headroom() {
         close(dock.geometry.window_h(), 101.136),
         "the pointer scene is 36 taller"
     );
-    assert!(close(dock.geometry.surface_w(), 587.8), "and no wider");
+    assert!(close(dock.geometry.surface_w(), 595.8), "and no wider");
 }
 
 #[test]
@@ -1150,8 +1186,8 @@ fn the_pointer_surface_is_the_rest_row_plus_the_whole_bell() {
     );
     assert!(close(g.window_h(), 65.136), "window is headroom + 37");
     assert!(
-        close(g.pill_w(), 487.0),
-        "the rest row is 487 in both modes"
+        close(g.pill_w(), 495.0),
+        "the rest row is 495 in both modes"
     );
     assert!(
         close(g.side_growth(), 50.4),
@@ -1159,22 +1195,22 @@ fn the_pointer_surface_is_the_rest_row_plus_the_whole_bell() {
         g.side_growth()
     );
     assert!(
-        close(g.surface_w(), 587.8),
+        close(g.surface_w(), 595.8),
         "pointer surface {}",
         g.surface_w()
     );
 
     let c = display_centre(&g);
     let rest = g.pose_with(None, Magnify::Full, Anchor::Pointer);
-    assert!(close(rest.pill[0], c - 243.5), "rest left c-243.5");
+    assert!(close(rest.pill[0], c - 247.5), "rest left c-247.5");
     assert!(
-        close(rest.pill[0] + rest.pill[2], c + 243.5),
-        "rest right c+243.5"
+        close(rest.pill[0] + rest.pill[2], c + 247.5),
+        "rest right c+247.5"
     );
 
     let centre = Geometry::from_icon_size(24.0, EXPANSION).with_items(15);
     assert!(
-        close(centre.surface_w(), 626.968),
+        close(centre.surface_w(), 634.968),
         "the centred surface is unchanged"
     );
     assert!(g.window_h() < centre.window_h());
@@ -1226,15 +1262,15 @@ fn the_truncated_ends_contract_the_near_border() {
     let c = display_centre(&g);
     // (index, left, right, width), relative to the display centre.
     let table = [
-        (0usize, -257.6607, 293.9, 551.5607),
-        (1, -283.498, 293.9, 577.398),
-        (2, -293.3372, 293.9, 587.2372),
-        (3, -293.9, 293.9, 587.8),
-        (7, -293.9, 293.9, 587.8),
-        (9, -293.9, 293.9, 587.8),
-        (12, -293.9, 293.9, 587.8),
-        (13, -293.9, 293.9, 587.8),
-        (14, -293.9, 293.4353, 587.3353),
+        (0usize, -261.6607, 297.9, 559.5607),
+        (1, -287.498, 297.9, 585.398),
+        (2, -297.3372, 297.9, 595.2372),
+        (3, -297.9, 297.9, 595.8),
+        (7, -297.9, 297.9, 595.8),
+        (9, -297.9, 297.9, 595.8),
+        (12, -297.9, 297.9, 595.8),
+        (13, -297.9, 297.9, 595.8),
+        (14, -297.9, 297.8522, 595.7522),
     ];
     for (i, left, right, width) in table {
         let pose = at(&g, g.item_center(i));
@@ -1690,14 +1726,14 @@ fn the_pointer_scenes_pin_the_reference_pose() {
     let mut dock = Dock::default();
     let c = display_centre(&pointer_geometry());
     let table = [
-        ("dock-pointer-8", 8, -293.9, 293.9, 587.8),
-        ("dock-pointer-5", 5, -293.9, 293.9, 587.8),
-        ("dock-pointer-3", 3, -293.3372, 293.9, 587.2372),
-        ("dock-pointer-2", 2, -283.498, 293.9, 577.398),
-        ("dock-pointer-1", 1, -257.6607, 293.9, 551.5607),
-        ("dock-pointer-15", 15, -293.9, 293.4353, 587.3353),
-        ("dock-pointer-14", 14, -293.9, 293.9, 587.8),
-        ("dock-pointer-13", 13, -293.9, 293.9, 587.8),
+        ("dock-pointer-8", 8, -297.9, 297.9, 595.8),
+        ("dock-pointer-5", 5, -297.9, 297.9, 595.8),
+        ("dock-pointer-3", 3, -297.3372, 297.9, 595.2372),
+        ("dock-pointer-2", 2, -287.498, 297.9, 585.398),
+        ("dock-pointer-1", 1, -261.6607, 297.9, 559.5607),
+        ("dock-pointer-15", 15, -297.9, 297.8522, 595.7522),
+        ("dock-pointer-14", 14, -297.9, 297.9, 595.8),
+        ("dock-pointer-13", 13, -297.9, 297.9, 595.8),
     ];
     for (name, number, left, right, width) in table {
         let scene = previews::SCENES
@@ -1711,7 +1747,7 @@ fn the_pointer_scenes_pin_the_reference_pose() {
         assert!(close(dock.geometry.expansion, 1.0), "{name}: no ambient");
         assert_eq!(dock.geometry.items, 15, "{name}: 15 items");
         assert!(
-            close(dock.geometry.surface_w(), 587.8),
+            close(dock.geometry.surface_w(), 595.8),
             "{name}: the pointer surface"
         );
         assert_eq!(
@@ -2867,6 +2903,29 @@ fn the_separator_and_message_render_in_the_pill_with_their_fixed_tokens() {
     assert!(slot[0] >= pill[0] && slot[0] + slot[2] <= pill[0] + pill[2]);
     assert!(close(message[2], 40.0), "the OMN message slot width");
     assert!(message[0] > rule[0], "the message is right of the rule");
+    let label_el = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("dock-message-label"))
+        .expect("the message label renders");
+    let style = label_el.text_style.expect("the label has a resolved style");
+    assert!(close(style.size, 10.0), "the OMN face is quieter: {style:?}");
+    assert!(close(style.weight, 400.0));
+    let ink = label_el.text_color.expect("the label has ink");
+    assert!(close(ink.a, 0.60), "the OMN ink is muted: {ink:?}");
+    let label = rt.presented("dock-message-label").expect("label").0;
+    let label_cx = label[0] + label[2] / 2.0;
+    let label_cy = label[1] + label[3] / 2.0;
+    let message_cx = message[0] + message[2] / 2.0;
+    let message_cy = message[1] + message[3] / 2.0;
+    assert!(
+        (label_cx - message_cx).abs() <= 0.5,
+        "the label is centred horizontally: {label:?} in {message:?}"
+    );
+    assert!(
+        (label_cy - message_cy).abs() <= 0.5,
+        "the label is centred vertically: {label:?} in {message:?}"
+    );
     let names = {
         let mut names = Vec::new();
         accessibility_names(&rt.accessibility_json(), &mut names);
@@ -3094,3 +3153,242 @@ fn hovering_the_separator_keeps_it_still_for_the_click() {
     );
 }
 
+
+
+
+#[test]
+fn ctrl_freezes_the_whole_dock_and_release_restores_magnification() {
+    let g = Geometry::from_icon_size(24.0, EXPANSION)
+        .with_row(5, 0)
+        .with_message("OMN");
+    let mut dock = Dock::new(g, Magnify::Full)
+        .with_separator_label("OMN")
+        .with_apps(apps::fixtures::apps(5));
+    dock.load_icons_blocking();
+    let mut rt = runtime(dock);
+    rt.frame(0.0);
+    let y = g.headroom() + g.pill_h() / 2.0;
+
+    rt.pointer_move(g.item_center(2), y);
+    settle_frames(&mut rt);
+    let grown = rt.presented("dock-item-2").expect("item 2").0;
+    assert!(grown[2] > g.icon * 1.5, "normal hover magnifies");
+    assert!(
+        rt.presented("dock-pill").expect("pill").0[2] > g.pill_w() + 1.0,
+        "normal hover widens the pill"
+    );
+
+    // Hold Ctrl and move to x = 84: the rest slot of app 0, while a magnified row maps that
+    // point onto app 1. The whole row must land at rest before the click.
+    hold_ctrl(&mut rt, true);
+    rt.pointer_move(84.0, y);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.magnify_frozen, "Ctrl freezes magnification");
+    let pill = rt.presented("dock-pill").expect("pill").0;
+    assert!(close(pill[2], g.pill_w()), "the pill is the rest width");
+    let band = rt.presented("dock-band").expect("band").0;
+    let rest = g.item_rects();
+    let rest_pose = g.pose(None, Magnify::Full);
+    assert!(close(band[2], rest_pose.band[2]), "the band rests too");
+    for (i, rect) in rest.iter().enumerate() {
+        let item = rt
+            .presented(&format!("dock-item-{i}"))
+            .unwrap_or_else(|| panic!("item {i}"))
+            .0;
+        assert!(close(item[2], g.icon), "item {i} is at rest scale");
+        assert!(
+            (item[0] - rect[0]).abs() <= 0.6 && (item[1] - rect[1]).abs() <= 0.6,
+            "item {i} is at its rest position: {item:?} vs {rect:?}"
+        );
+    }
+    assert_eq!(
+        rt.state.slot_at(84.0),
+        Some(0),
+        "a press maps through the rest slots while frozen"
+    );
+
+    hold_ctrl(&mut rt, false);
+    rt.pointer_move(84.25, y);
+    settle_frames(&mut rt);
+    assert!(!rt.state.magnify_frozen, "releasing Ctrl lifts the freeze");
+    assert_eq!(rt.state.slot_at(84.25), Some(1));
+    let resumed = rt.presented("dock-item-1").expect("item 1").0;
+    assert!(
+        resumed[2] > g.icon * 1.2,
+        "the magnified slot under the pointer grows again"
+    );
+    assert!(
+        rt.presented("dock-pill").expect("pill").0[2] > g.pill_w() + 1.0,
+        "the pill widens again"
+    );
+}
+
+#[test]
+fn ctrl_left_press_lands_on_the_rest_item_and_every_item_stays_clickable() {
+    let g = Geometry::from_icon_size(24.0, EXPANSION)
+        .with_row(5, 0)
+        .with_message("OMN");
+    let launcher = Arc::new(apps::launch::Fake::default());
+    let mut dock = Dock::new(g, Magnify::Full)
+        .with_separator_label("OMN")
+        .with_apps(apps::fixtures::apps(5))
+        .with_launcher(launcher.clone());
+    dock.load_icons_blocking();
+    let mut rt = runtime(dock);
+    rt.frame(0.0);
+    let y = g.headroom() + g.pill_h() / 2.0;
+    hold_ctrl(&mut rt, true);
+
+    // At x = 84 a normal magnified row puts app 1 under the pointer, but Ctrl shows app 0 at
+    // rest there, and the press must follow what is visible.
+    rt.pointer_move(84.0, y);
+    rt.frame(1.0 / 60.0);
+    let grown_slot = g.pose(Some(84.0), Magnify::Full).slots;
+    let grown = grown_slot
+        .iter()
+        .rposition(|[c, w]| 84.0 >= c - w / 2.0 && 84.0 < c + w / 2.0);
+    assert_eq!(grown, Some(1), "the unfrozen row would hit app 1");
+    rt.pointer_down(84.0, y);
+    rt.pointer_up(84.0, y);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        rt.state.last_action,
+        Some(Action::Shell("fixture-a".to_owned())),
+        "Ctrl+left press activates the rest app under the pointer"
+    );
+
+    for i in 0..5 {
+        let x = g.item_center(i);
+        rt.pointer_move(x, y);
+        rt.frame(1.0 / 60.0);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+        let letter = (b'a' + i as u8) as char;
+        assert_eq!(
+            rt.state.last_action,
+            Some(Action::Shell(format!("fixture-{letter}"))),
+            "Ctrl+left press works on item {i}"
+        );
+        assert!(rt.state.magnify_frozen, "the row stays frozen after the press");
+    }
+    assert_eq!(launcher.jobs().len(), 6, "the boundary press plus all five");
+}
+
+fn rest_menu_anchor(g: Geometry, display_w: f32, slot: usize) -> (f32, f32, f32) {
+    let pose = g.pose(None, Magnify::Full);
+    let [centre, width] = pose.slots[slot];
+    let rest = g.item_rects()[slot][1];
+    let top = g.window_h() - (rest + g.icon - g.icon * pose.total[slot] - pose.rises[slot]);
+    ((display_w - g.surface_w()) / 2.0 + centre - width / 2.0, width, top)
+}
+
+#[test]
+fn ctrl_right_press_anchors_the_menu_to_the_rest_icon_for_every_item() {
+    let g = Geometry::from_icon_size(24.0, EXPANSION)
+        .with_row(5, 0)
+        .with_message("OMN");
+    let display = (800.0, 600.0);
+    let (menu, _app) = menu_and_app();
+    let mut dock = Dock::new(g, Magnify::Full)
+        .with_separator_label("OMN")
+        .with_apps(apps::fixtures::apps(5))
+        .with_display(display)
+        .with_menu(menu);
+    dock.load_icons_blocking();
+    let mut rt = runtime(dock);
+    rt.frame(0.0);
+    let y = g.headroom() + g.pill_h() / 2.0;
+    hold_ctrl(&mut rt, true);
+
+    for i in 0..5 {
+        let x = g.item_center(i);
+        rt.pointer_move(x, y);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.magnify_frozen);
+        let rest = rest_menu_anchor(g, display.0, i);
+        let anchor = rt.state.menu_anchor(i, x);
+        assert!(
+            (anchor.0 - rest.0).abs() <= 0.01
+                && (anchor.1 - rest.1).abs() <= 0.01
+                && (anchor.2 - rest.2).abs() <= 0.01,
+            "Ctrl+right press on item {i} anchors at rest: {anchor:?} vs {rest:?}"
+        );
+        let grown = g.pose(Some(x), Magnify::Full);
+        let [gc, gw] = grown.slots[i];
+        assert!(
+            gw > rest.1 + 0.5 || (gc - x).abs() > 0.01,
+            "the unfrozen anchor would be magnified for item {i}"
+        );
+
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.menu_open, "Ctrl+right press opens the menu on item {i}");
+        assert_eq!(rt.state.pointer, Some(x));
+        let item = rt.presented(&format!("dock-item-{i}")).expect("item").0;
+        assert!(
+            close(item[2], g.icon),
+            "item {i} stays at rest under the open card"
+        );
+        assert!(rt.state.resume(), "close the card before the next item");
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+
+#[test]
+fn a_control_modifier_key_freezes_and_restores_without_pointer_motion() {
+    use rune::{Key, KeyEvent, Modifier, Mods, Tx};
+    let g = Geometry::from_icon_size(24.0, EXPANSION)
+        .with_row(5, 0)
+        .with_message("OMN");
+    let mut dock = Dock::new(g, Magnify::Full)
+        .with_separator_label("OMN")
+        .with_apps(apps::fixtures::apps(5));
+    let x = g.item_center(2);
+    dock.settle(Some(x));
+    assert!(dock.total_scale(2) > 1.0);
+
+    let press = KeyEvent {
+        key: Key::Modifier {
+            modifier: Modifier::ControlLeft,
+            pressed: true,
+        },
+        mods: Mods {
+            ctrl: true,
+            cmd: true,
+            ..Mods::default()
+        },
+    };
+    let mut tx = Tx::default();
+    assert!(on_key(&mut dock, &press, &mut tx), "Ctrl is taken by the dock");
+    assert!(dock.magnify_frozen);
+    assert!(close(dock.total_scale(2), 1.0), "the row lands at rest");
+
+    let release = KeyEvent {
+        key: Key::Modifier {
+            modifier: Modifier::ControlLeft,
+            pressed: false,
+        },
+        mods: Mods::default(),
+    };
+    let mut tx = Tx::default();
+    assert!(on_key(&mut dock, &release, &mut tx));
+    assert!(!dock.magnify_frozen, "releasing Ctrl resumes magnification");
+    dock.settle(Some(x));
+    assert!(dock.total_scale(2) > 1.0);
+
+    let shift = KeyEvent {
+        key: Key::Modifier {
+            modifier: Modifier::ShiftLeft,
+            pressed: true,
+        },
+        mods: Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    };
+    let mut tx = Tx::default();
+    assert!(!on_key(&mut dock, &shift, &mut tx), "other modifiers pass through");
+}

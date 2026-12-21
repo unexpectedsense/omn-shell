@@ -2,7 +2,7 @@
 
 use rune::{
     Cx, El, Family, MotionIntent, PointerEvent, PointerPress, SurfaceFit, TextStyle, Transition,
-    Tx, col, el, text,
+    Tx, col, el, row, text,
 };
 
 use crate::apps::Entry;
@@ -196,8 +196,8 @@ pub(crate) fn view(s: &Dock, _cx: &mut Cx<Dock>) -> El {
         .h(separator_slot[3])
         .transition(Transition::none())
         .motion_intent(MotionIntent::CUT)
+        .pl(g.separator_left_pad())
         .items_center()
-        .justify_center()
         .child(
             el()
                 .key("dock-separator")
@@ -230,16 +230,22 @@ pub(crate) fn view(s: &Dock, _cx: &mut Cx<Dock>) -> El {
     };
     if let Some(rect) = message_rect {
         let label = s.separator_label.clone();
-        let mut slot = text(label.clone())
+        let mut slot = row()
             .key("dock-message")
             .absolute(rect[0], rect[1])
             .w(rect[2])
             .h(rect[3])
             .transition(Transition::none())
             .motion_intent(MotionIntent::CUT)
-            .font(SEPARATOR_TEXT)
-            .color(theme::text(s.theme))
-            .truncate();
+            .items_center()
+            .justify_center()
+            .child(
+                text(label)
+                    .key("dock-message-label")
+                    .font(SEPARATOR_TEXT)
+                    .color(theme::muted(s.theme))
+                    .truncate(),
+            );
         if !frozen {
             slot = slot.absolute(0.0, 0.0);
             slot = if s.anchor == Anchor::Pointer {
@@ -480,12 +486,18 @@ fn glyph(icon: f32) -> TextStyle {
 }
 
 fn moved(s: &mut Dock, p: PointerEvent, tx: &mut Tx) {
+    // A reveal from the auto-hide trigger can land on a fresh band without a hover edge; make
+    // sure the keyboard is held for this visit before reading the modifiers.
+    s.sync_pointer_keys(true);
     // The hover label names the entry under the pointer, and it is drawn by the view, not bound:
     // crossing from one slot to another must run the view or the panel would keep the last name.
     // Inside one slot only live-bound values change, so the move paints without a commit.
     let before = s.pointer.and_then(|x| s.slot_at(x));
-    s.move_pointer(p.window_x);
-    if !s.tooltip || before == s.slot_at(p.window_x) {
+    let was_frozen = s.magnify_frozen;
+    s.move_pointer_with(p.window_x, tx.mods().ctrl);
+    // The view must re-run for a hovered slot or freeze change; inside one slot only live-bound
+    // values change, so the move paints without a commit.
+    if s.tooltip && before == s.slot_at(p.window_x) && was_frozen == s.magnify_frozen {
         tx.live_only();
     }
     // The pointer row's gain is frame-driven: ask for the poll round that starts or continues
@@ -496,6 +508,9 @@ fn moved(s: &mut Dock, p: PointerEvent, tx: &mut Tx) {
 }
 
 fn changed(s: &mut Dock, inside: bool, tx: &mut Tx) {
+    s.sync_pointer_keys(inside);
+    let was_frozen = s.magnify_frozen;
+    s.set_ctrl_frozen(tx.mods().ctrl);
     if inside {
         s.notify_pointer(true);
         if s.link.is_some() {
@@ -505,6 +520,12 @@ fn changed(s: &mut Dock, inside: bool, tx: &mut Tx) {
     }
     s.rest();
     s.notify_pointer(false);
+    if was_frozen != s.magnify_frozen {
+        if s.anchor == Anchor::Pointer || s.link.is_some() {
+            tx.request_poll();
+        }
+        return;
+    }
     // Leaving removes the hover label, so the view has to run when the label is on; with it
     // off the only change is in bound values. The dots are bound either way.
     if !s.tooltip {
@@ -538,16 +559,23 @@ fn trigger_moved(s: &mut Dock, p: PointerEvent, tx: &mut Tx) {
 
 fn pressed(s: &mut Dock, tx: &mut Tx) {
     let ctrl = tx.mods().ctrl;
+    let was_frozen = s.magnify_frozen;
     s.press(ctrl);
-    tx.live_only();
+    if was_frozen == s.magnify_frozen {
+        tx.live_only();
+    }
 }
 
 fn secondary(s: &mut Dock, p: PointerPress, tx: &mut Tx) {
-    s.move_pointer(p.x); // sets `pointer` and settles the pose at the press point
+    let ctrl = tx.mods().ctrl;
+    let was_frozen = s.magnify_frozen;
+    // Keep an already frozen rest pose for this menu too: if Ctrl was released without motion,
+    // the row under the pointer is still at rest and the card must land on the visible icon.
+    s.move_pointer_with(p.x, ctrl || was_frozen);
     s.open_menu();
     // Opening freezes the row and hides the label, so the view has to run when a card really
     // opened; a dock without a menu only moved bound values.
-    if !s.menu_open {
+    if !s.menu_open && was_frozen == s.magnify_frozen {
         tx.live_only();
     }
 }

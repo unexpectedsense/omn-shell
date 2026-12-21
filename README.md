@@ -73,7 +73,11 @@ entry's window count or a row change closes the card. The card's left edge sits 
 flipping to the item's right edge near the screen's edge, its tail points at the item's centre and
 floats clear of the magnified icon, and the row holds its magnification while the card is up. Each
 entry with a window carries one dot in the strip under the icons, and the entry under the pointer
-shows its name above the peak. `Pin It` rewrites the `pinnedApps` array in `dock.jsonc` in place,
+shows its name above the peak. Holding Ctrl freezes the whole row at its rest layout so left and
+right presses land on the unmagnified icons and the card anchors to the rest icon; releasing Ctrl
+restores magnification. On Wayland the dock takes keyboard focus only while the pointer is over
+its band so it can receive the modifier state; moving the pointer off the dock returns the keys to
+the window underneath. `Pin It` rewrites the `pinnedApps` array in `dock.jsonc` in place,
 so comments and every other key survive; a file with no such key is re-rendered from the parsed
 settings instead. The running dock reloads the new list at once.
 

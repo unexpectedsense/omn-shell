@@ -263,6 +263,15 @@ pub(crate) struct Dock {
     pub(crate) rises: Vec<f32>,
     /// The target slot of each icon, for mapping a press to the icon it lands on.
     pub(crate) slots: Vec<[f32; 2]>,
+    /// Whether Ctrl is held: the magnification is frozen at rest while left/right presses keep
+    /// working on the rest slots.
+    pub(crate) magnify_frozen: bool,
+    /// This display's overlay handle, so the dock can take keyboard focus while the pointer is
+    /// over its band. Wayland only sends keyboard modifiers to the focused surface, and Ctrl is
+    /// read from `Tx::mods()` on pointer and key handlers.
+    keys: Option<rune::OverlayHandle<Dock>>,
+    /// Whether the dock currently asked for keyboard focus for the pointer's visit to the band.
+    pointer_keys: bool,
     /// Whether the dock is auto-hidden: draw nothing except the bottom trigger strip and keep
     /// the surface mapped transparent with no exclusive zone.
     pub(crate) auto_hidden: bool,
@@ -323,6 +332,9 @@ impl Dock {
             message_slot: pose.message,
             rises: pose.rises,
             slots: pose.slots,
+            magnify_frozen: false,
+            keys: None,
+            pointer_keys: false,
             auto_hidden: false,
             link: None,
             sweep: false,
@@ -411,12 +423,39 @@ impl Dock {
         self.link = Some(DockLink { hub, index });
     }
 
+    /// Install this display's own overlay handle, so hovering the band can ask for the keyboard
+    /// and read the modifiers from the compositor.
+    pub(crate) fn attach_keys(&mut self, handle: rune::OverlayHandle<Dock>) {
+        self.keys = Some(handle);
+    }
+
+    /// Ask for the keyboard while the pointer is over the band and give it back on leave. On
+    /// Wayland a layer surface only receives `wl_keyboard.modifiers` while it has keyboard focus;
+    /// `KeyPolicy::Exclusive` starts unheld, so this takes focus only for the hover and releases
+    /// it when the pointer leaves, returning the keys to the window underneath.
+    pub(crate) fn sync_pointer_keys(&mut self, inside: bool) {
+        if self.pointer_keys == inside {
+            return;
+        }
+        self.pointer_keys = inside;
+        if let Some(handle) = &self.keys {
+            if inside {
+                handle.request_keys();
+            } else {
+                handle.release_keys();
+            }
+        }
+    }
+
     /// Set the hub's auto-hide presentation for this display, returning whether it changed.
     pub(crate) fn set_auto_hidden(&mut self, hidden: bool) -> bool {
         if self.auto_hidden == hidden {
             return false;
         }
         self.auto_hidden = hidden;
+        if hidden {
+            self.pointer_keys = false;
+        }
         true
     }
 
@@ -605,6 +644,10 @@ impl Dock {
     /// single gain ramp (the live pointer).
     pub(crate) fn aim(&mut self, pointer: Option<f32>, snap: bool) {
         self.pointer = pointer;
+        if self.magnify_frozen {
+            self.rest_pose_snap();
+            return;
+        }
         if self.anchor == Anchor::Pointer {
             // The internal sweep is a cost measurement, not a gesture: it pins the settled row.
             let snap = snap || self.sweep;
@@ -718,14 +761,62 @@ impl Dock {
         true
     }
 
-    /// The pointer moved over the band: retarget the curve. Over the synthetic separator or
-    /// message slot the row rests, so the click target does not slide out from under the pointer;
-    /// the pointer position is still recorded for the press.
-    pub(crate) fn move_pointer(&mut self, x: f32) {
+    /// Land the settled rest pose at once, keeping `pointer` recorded for presses and the hover
+    /// label.
+    fn rest_pose_snap(&mut self) {
+        if self.anchor == Anchor::Pointer {
+            self.gain = 0.0;
+            self.ramp = None;
+            self.anchor_x = None;
+            self.apply_pointer();
+        } else {
+            let pose = self.geometry.pose(None, self.mode);
+            self.apply_pose(pose, true);
+        }
+    }
+
+    /// Freeze or unfreeze magnification with Ctrl. Freezing lands the rest pose immediately;
+    /// unfreezing retargets the pointer's normal curve without changing clicks or the menu.
+    pub(crate) fn set_ctrl_frozen(&mut self, frozen: bool) {
+        if self.magnify_frozen == frozen {
+            return;
+        }
+        if self.menu_open {
+            self.magnify_frozen = frozen;
+            return;
+        }
+        self.magnify_frozen = frozen;
+        if frozen {
+            self.rest_pose_snap();
+        } else if let Some(x) = self.pointer {
+            if self.geometry.in_separator_zone(x) || self.geometry.in_message_zone(x) {
+                self.aim(None, false);
+                self.pointer = Some(x);
+            } else {
+                self.aim(Some(x), false);
+            }
+        } else {
+            self.rest_pose_snap();
+        }
+    }
+
+    /// The pointer moved over the band with the current Ctrl state: retarget the curve, freeze
+    /// at rest while Ctrl is held, and keep the synthetic separator/message slots still for the
+    /// click. The pointer position is always recorded for presses.
+    pub(crate) fn move_pointer_with(&mut self, x: f32, ctrl: bool) {
         // An open card freezes the reaction to the mouse: the row keeps the pose the card was
         // placed over while the pointer travels up to it. The close applies the last input.
         if self.menu_open {
+            self.magnify_frozen = ctrl;
             self.deferred = Some(Some(x));
+            return;
+        }
+        if self.magnify_frozen != ctrl {
+            self.magnify_frozen = ctrl;
+        }
+        if self.magnify_frozen {
+            self.pointer = Some(x);
+            self.rest_pose_snap();
             return;
         }
         if self.geometry.in_separator_zone(x) || self.geometry.in_message_zone(x) {
@@ -734,6 +825,11 @@ impl Dock {
             return;
         }
         self.aim(Some(x), false);
+    }
+
+    /// The pointer moved over the band without an explicit modifier report.
+    pub(crate) fn move_pointer(&mut self, x: f32) {
+        self.move_pointer_with(x, self.magnify_frozen);
     }
 
     /// The pointer left the band: the row eases back to rest, unless an open card holds it.
@@ -768,7 +864,14 @@ impl Dock {
                 true
             }
             // The card hid the label where it stood; closing shows it again.
-            None => self.tooltip,
+            None => {
+                if self.magnify_frozen {
+                    self.rest_pose_snap();
+                    true
+                } else {
+                    self.tooltip
+                }
+            }
         }
     }
 
@@ -865,7 +968,8 @@ impl Dock {
     /// excluding the message text after it.
     #[cfg(test)]
     pub(crate) fn separator_hit_rect(&self) -> [f32; 4] {
-        self.geometry.rest_separator_rect()
+        let r = self.geometry.rest_separator_rect();
+        [r[0] - self.geometry.gap, r[1], r[2] + self.geometry.gap, r[3]]
     }
 
     /// The message slot's hit box when the message is shown.
@@ -888,20 +992,27 @@ impl Dock {
     /// the message only with Ctrl (plain message is reserved for About OMN); app slots keep their
     /// existing activation.
     pub(crate) fn press(&mut self, ctrl: bool) {
-        let Some(x) = self.pointer else {
-            return;
-        };
-        if self.on_separator(x) {
-            self.launch_settings();
-            return;
+        // Freeze before choosing the target when Ctrl is down, so a Ctrl-press on a still
+        // magnified row lands on the rest slot. When Ctrl was just released, the row still shows
+        // its rest pose: route the press on that pose first, then let the curve resume.
+        if ctrl {
+            self.set_ctrl_frozen(true);
         }
-        if self.on_message(x) {
-            if ctrl {
+        let pointer = self.pointer;
+        if let Some(x) = pointer {
+            if self.on_separator(x) {
                 self.launch_settings();
+            } else if self.on_message(x) {
+                if ctrl {
+                    self.launch_settings();
+                }
+            } else {
+                self.activate();
             }
-            return;
         }
-        self.activate();
+        if !ctrl {
+            self.set_ctrl_frozen(false);
+        }
     }
 
     /// Queue `omn-settings` through the launcher; a failed queue only logs.
@@ -924,7 +1035,11 @@ impl Dock {
     /// The square scales from its bottom centre, so its top rises by `icon * (1 - total)` and the
     /// slot's own lift is its rise.
     fn menu_anchor(&self, slot: usize, x: f32) -> (f32, f32, f32) {
-        let pose = self.geometry.pose_with(Some(x), self.mode, self.anchor);
+        let pose = if self.magnify_frozen {
+            self.geometry.pose(None, self.mode)
+        } else {
+            self.geometry.pose_with(Some(x), self.mode, self.anchor)
+        };
         let [centre, width] = pose.slots[slot];
         let rest = self.geometry.item_rects()[slot][1];
         let icon = self.geometry.icon;
@@ -1017,6 +1132,25 @@ pub(crate) fn sweep_x(t: f64, first: f32, last: f32) -> Option<f32> {
     }
 }
 
+/// Keys the dock hears while it holds the pointer's keyboard focus. Only Ctrl matters: its
+/// press and release freeze and restore the row even while the pointer stays still. Returning
+/// true takes the modifier key; every other key falls through untouched.
+pub(crate) fn on_key(s: &mut Dock, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
+    use rune::{Key, Modifier};
+    let Key::Modifier { modifier, .. } = ev.key else {
+        return false;
+    };
+    if !matches!(modifier, Modifier::ControlLeft | Modifier::ControlRight) {
+        return false;
+    }
+    let was_frozen = s.magnify_frozen;
+    s.set_ctrl_frozen(ev.mods.ctrl);
+    if was_frozen != s.magnify_frozen && s.anchor == Anchor::Pointer {
+        tx.request_poll();
+    }
+    true
+}
+
 /// The internal sweep: no real mouse, one left-to-right pass at 60 Hz with a hold on each end,
 /// then rest. It is the cost measurement's driver and is off unless `dock.jsonc`'s `sweep` key
 /// is true.
@@ -1027,6 +1161,16 @@ pub(crate) fn sweep_x(t: f64, first: f32, last: f32) -> Option<f32> {
 /// presentation flips and the frame that runs redraws the trigger strip.
 pub(crate) fn poll(s: &mut Dock, now: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
+    // The modifier state also arrives when the dock gains keyboard focus while Ctrl is already
+    // held, before any pointer motion. A hovered dock reads it here so the freeze still lands
+    // on the first frame.
+    if s.pointer_keys && !s.sweep {
+        let was_frozen = s.magnify_frozen;
+        s.set_ctrl_frozen(tx.mods().ctrl);
+        if was_frozen != s.magnify_frozen {
+            changed = true;
+        }
+    }
     if s.sweep && !s.sweep_done {
         let start = *s.sweep_start.get_or_insert(now);
         let first = s.item_center(0);

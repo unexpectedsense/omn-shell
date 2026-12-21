@@ -11,8 +11,8 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::Duration;
 
 use rune::{
-    Align, AnyWindowSpec, App, AppSpec, Display, DisplayTarget, ExclusiveZone, OverlayHandle,
-    OverlayInput, OverlayOptions, OverlaySpec, RunOptions, ScreenEdge, WaylandLayer,
+    Align, AnyWindowSpec, App, AppSpec, Display, DisplayTarget, ExclusiveZone, KeyPolicy,
+    OverlayHandle, OverlayInput, OverlayOptions, OverlaySpec, RunOptions, ScreenEdge, WaylandLayer,
     WindowBackdrop, WindowSpec,
 };
 
@@ -58,6 +58,10 @@ fn overlay(
         display: target(display),
         // Input is only where the view marks `.hit()`: the band, never the headroom.
         input: OverlayInput::Regions,
+        // Modifiers such as Ctrl are only sent to the focused surface on Wayland. Exclusive
+        // starts unheld (so mapping never steals focus); the dock asks for the keys on pointer
+        // enter and releases them on leave.
+        keys: KeyPolicy::Exclusive,
         // A dock that starts with no pin is hidden, and prewarming it would map a surface
         // before the first push can hide it. Rune prewarms a hidden overlay again while its
         // availability is still unknown — the startup hide cancels the pending layer before its
@@ -83,10 +87,14 @@ fn overlay(
     } else {
         spec
     };
-    // The poll runs every overlay so auto-hide deadlines and reveal/collapse work while enabled,
-    // and the pointer row and the cost sweep keep their own wake rules. An idle poll returns
-    // false without asking for a wake, so a resting dock still draws nothing.
-    let spec = spec.poll(dock::poll);
+    // Modifier keys reach `on_key` so Ctrl freezes or restores the row even while the pointer
+    // stays still; the poll runs every overlay so auto-hide deadlines and reveal/collapse work
+    // while enabled, and the pointer row and the cost sweep keep their own wake rules. An idle
+    // poll returns false without asking for a wake, so a resting dock still draws nothing.
+    let spec = spec
+        .modifier_keys()
+        .on_key(dock::on_key)
+        .poll(dock::poll);
     // The icons decode at this display's scale, and `setup` hands the dock the overlay's waker
     // so a decode that lands repaints the frame it appears in. The menu, the launcher and the
     // display's size are this display's; only the row and the visibility come from the hub.
@@ -103,6 +111,13 @@ fn overlay(
     // prewarmed here and shown by that push; an empty one starts with no surface at all and is
     // hidden before it can reserve its strip, its first show making the surface on demand.
     let handle = app.overlay(spec.setup(Dock::setup), dock);
+    // The dock asks for this handle's keyboard focus while the pointer is over its band, so
+    // Wayland delivers the modifier state used by the Ctrl freeze.
+    let keyed = handle.clone();
+    handle.update_if(move |s, _| {
+        s.attach_keys(keyed.clone());
+        false
+    });
     // The menu freezes this dock while its card is up and resumes it when the card closes. The
     // link is completed here, after both surfaces exist, and commits nothing while it is hidden.
     let installed = handle.clone();

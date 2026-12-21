@@ -127,9 +127,9 @@ pub(crate) const SEPARATOR_RULE_H_RATIO: f32 = 0.6;
 /// gets a generous fixed advance plus padding. The config caps the label at 24 scalars.
 pub(crate) const MESSAGE_CHAR_W: f32 = 8.0;
 pub(crate) const MESSAGE_PAD_X: f32 = 8.0;
-/// The message's quiet Inter face, matching the hover label's size at a calmer weight.
+/// The message's quiet Inter face: smaller than the hover label and calmer.
 pub(crate) const SEPARATOR_TEXT: TextStyle =
-    TextStyle::new(12.0, 500.0).family(Family::Named("Inter"));
+    TextStyle::new(10.0, 400.0).family(Family::Named("Inter"));
 
 /// The fixed slot width a non-empty separator label asks for; empty asks for none.
 pub(crate) fn message_width(label: &str) -> f32 {
@@ -236,9 +236,20 @@ impl Geometry {
         self.dynamic() == 0 && self.message_w > 0.0
     }
 
-    /// The separator's slot footprint: the 1 pt rule plus equal breathing room on both sides.
+    /// The extra air to the left of the separator rule keeps it clear of the last pinned icon,
+    /// so reaching for the rule does not start magnifying that pin.
+    pub(crate) fn separator_left_pad(&self) -> f32 {
+        3.0 * self.gap
+    }
+
+    /// The breathing room to the right of the separator rule before the message or dynamic apps.
+    pub(crate) fn separator_right_pad(&self) -> f32 {
+        self.gap
+    }
+
+    /// The separator's slot footprint: left air, the 1 pt rule and right air.
     pub(crate) fn separator_w(&self) -> f32 {
-        2.0 * self.gap + SEPARATOR_RULE_W
+        self.separator_left_pad() + SEPARATOR_RULE_W + self.separator_right_pad()
     }
 
     /// The fixed elements after the app slots and how many synthetic elements the row carries.
@@ -446,10 +457,11 @@ impl Geometry {
         self.rest_layout().message
     }
 
-    /// Whether `x` lies in the separator's stable hit padding.
+    /// Whether `x` lies in the separator's stable hit padding, including the gap after the
+    /// last pinned icon so the frozen zone starts as soon as the pin ends.
     pub(crate) fn in_separator_zone(&self, x: f32) -> bool {
         let r = self.rest_separator_rect();
-        x >= r[0] && x < r[0] + r[2]
+        x >= r[0] - self.gap && x < r[0] + r[2]
     }
 
     /// Whether `x` lies in the message's stable hit slot.

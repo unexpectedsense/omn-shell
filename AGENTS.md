@@ -150,7 +150,12 @@ component.
 - A right press freezes the row's magnification and hides the hover label for as long as the card
   is up; every close reaches the dock through its handle and applies the pointer input it held
   back. The card's left edge sits on the icon's, flipping to its right edge at the screen's edge,
-  and its tail floats above the icon's magnified top, not a rest-height one.
+  and its tail floats above the icon's magnified top, not a rest-height one. Holding Ctrl freezes
+  magnification at the rest layout while left and right presses keep working on the rest slots
+  (the menu anchors to the rest icon); releasing Ctrl restores the curve. The dock takes
+  `KeyPolicy::Exclusive` keyboard focus on pointer enter and releases it on leave because Wayland
+  only delivers modifier state to the focused surface; `on_key` with `modifier_keys` handles
+  Ctrl presses and releases without waiting for pointer motion.
 - The dock's separator is a synthetic slot between the pins and the dynamic running apps; it is
   always present, never takes an app slot index, and its right side shows `separator.label`
   (`OMN` by default) when there are no dynamic apps. Plain and Ctrl presses on the rule and
