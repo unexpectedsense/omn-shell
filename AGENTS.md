@@ -236,6 +236,12 @@ flips it.
 - A rev bump is a build change: Rune may add fields to the types this repo builds as literals
   (`AppSpec`, `Env`, `OverlaySpec`, `TextStyle`, `RunOptions`, `LayerSpec`), so compile and run the
   whole suite before it lands.
+- A transparent window with a glass card: request blur per element
+  (`.system_material(SystemMaterial::Glass)`), not with `WindowBackdrop::Blur` (it blurs the whole
+  surface including the shadow margin and suppresses the card's own shadow). Give the root enough
+  transparent padding for the shadow to reach zero before the window edge, and disable niri's
+  global window shadow/noise for that app id. See
+  `design/2026-12-21-window-shadow-and-blur.md`.
 - Performance claims come from paired, alternating runs on a `--profile perf` build; say what a
   headless number leaves out.
 - Known exception: the bar's own control-card settings save is written on the press that flips

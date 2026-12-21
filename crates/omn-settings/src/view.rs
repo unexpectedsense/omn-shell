@@ -16,6 +16,14 @@ const VALUE: TextStyle = TextStyle::new(11.5, 400.0).family(Family::Named("Inter
 const SMALL: TextStyle = TextStyle::new(10.5, 400.0).family(Family::Named("Inter"));
 const HINT: TextStyle = TextStyle::new(11.0, 400.0).family(Family::Named("Inter"));
 
+/// Room around the card for its shadow, in points. The shadow spends its whole falloff inside
+/// this margin so it never meets the window edge.
+const SHADOW_PAD: f32 = 24.0;
+/// The card's drop shadow: a short downward offset and a tight blur (half the old reach), so
+/// the halo reads as a defined edge instead of a wide, banded haze.
+const SHADOW_OFFSET_Y: f32 = 3.0;
+const SHADOW_BLUR: f32 = 14.0;
+
 pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     let dark = cx.system_dark();
     let blur = cx.window_backdrop_supported(WindowBackdrop::Blur);
@@ -28,8 +36,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
         .radius(theme::OUTER_RADIUS)
         .border(1.0, c.outer_border)
         .fill(c.outer_fill)
-        .shadow(6.0, 28.0, c.shadow)
-        .clip_rounded(theme::OUTER_RADIUS);
+        .shadow(SHADOW_OFFSET_Y, SHADOW_BLUR, c.shadow);
     if blur {
         card = card.system_material(SystemMaterial::Glass);
     }
@@ -75,7 +82,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
         .key("settings-root")
         .w_full()
         .h_full()
-        .padding(12.0)
+        .padding(SHADOW_PAD)
         .child(card)
 }
 

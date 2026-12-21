@@ -808,6 +808,26 @@ layer-rule {
 Compositors without behind-window blur draw the tint alone, a little denser so content stays
 readable. `RUNE_SYSTEM_MATERIAL=off` forces that path.
 
+The settings window uses the same blur, requested per element so it covers only its rounded glass
+card, and draws its own tight shadow inside a transparent margin. A global niri window shadow
+would add a second, larger halo around the whole window and grain over the blur, so match the
+window (after any global window rules) to turn both off:
+
+```kdl
+window-rule {
+    match app-id="^omn-settings$"
+
+    background-effect {
+        xray false
+        noise 0.0
+    }
+    shadow {
+        off
+    }
+    geometry-corner-radius 0
+}
+```
+
 ## Fonts
 
 Every text on the bar is set in Inter, looked up on the system. The static `Inter` collection

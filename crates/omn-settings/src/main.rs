@@ -27,7 +27,7 @@ mod worker;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use rune::{AnyWindowSpec, App as RuneApp, AppSpec, RunOptions, WindowBackdrop, WindowHandle, WindowOptions, WindowSpec};
+use rune::{AnyWindowSpec, App as RuneApp, AppSpec, RunOptions, WindowHandle, WindowOptions, WindowSpec};
 
 use app::{App, DisplayInfo, HEIGHT, WIDTH};
 
@@ -110,7 +110,6 @@ fn main() {
             })
             .float_on_open()
             .centered()
-            .window_backdrop(WindowBackdrop::Blur)
             .app_id("omn-settings")
             .on_created(move |window_handle| created_focus.attach(window_handle));
         worker::start(&handle, shared_generation);
