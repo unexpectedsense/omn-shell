@@ -13,6 +13,7 @@ use omn_theme::jsonc;
 use rune::{Key, KeyEvent, Tx};
 use serde_json::Value;
 
+use crate::theme::Palette;
 use crate::worker::{Completion, Job, JobKind, Outcome, Saved};
 
 /// The window's logical size.
@@ -89,6 +90,8 @@ pub(crate) struct App {
     pub(crate) language: String,
     /// Discovered catalog metadata (code and display name), in the bar's order.
     pub(crate) catalogs: Vec<CatalogMeta>,
+    /// The optional colour overrides from `colors.jsonc`; empty keeps the built-in palette.
+    pub(crate) palette: Palette,
     /// The last successfully saved values, restored when a save fails.
     pub(crate) saved_monitors: Monitors,
     pub(crate) saved_thick_borders: bool,
@@ -124,6 +127,7 @@ impl App {
             saved_language: language.clone(),
             language,
             catalogs,
+            palette: Palette::default(),
             error: None,
             generation: 0,
             saved_generation: 0,
@@ -135,12 +139,17 @@ impl App {
     /// Read the saved files and catalog metadata at start-up. This runs before the window exists,
     /// on the start-up path; the UI thread never calls it again.
     pub(crate) fn load(displays: Vec<DisplayInfo>) -> (Self, Vec<String>) {
-        Self::load_from_paths(
+        let (palette, palette_warnings) = crate::theme::load_palette();
+        let (mut app, mut warnings) = Self::load_from_paths(
             displays,
             dock_config_path().as_deref(),
             bar_settings_path().as_deref(),
             lang_dir(std::env::var_os("OMN_BAR_LANG")).as_deref(),
-        )
+        );
+        app.palette = palette;
+        let mut all = palette_warnings;
+        all.append(&mut warnings);
+        (app, all)
     }
 
     /// [`Self::load`] over explicit paths, so tests can prove the dock→bar→default precedence

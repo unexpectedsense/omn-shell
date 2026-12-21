@@ -73,9 +73,57 @@ with a stepped falloff and a slightly grainy, hard-edged band around the card.
 - Compositors without behind-window blur still get the tint alone (`cx.window_backdrop_supported`
   is false, so the material is not attached) and the card's own shadow.
 
+## Translucent sidebar glass (the Nautilus look)
+
+`omn-settings` adopted the effect of the Nautilus sidebar on 2026-12-21. Reuse this recipe for any
+other panel that should read as tinted glass instead of a flat fill.
+
+What the reference does: Nautilus' GTK CSS draws its sidebar with
+`background-color: alpha(@ntl-accent-base, 0.65)` where the accent base is `#3a494f` (OKLCH
+`0.395 0.021 224`), over a transparent window whose backdrop is blurred by the compositor. The
+slate tint is therefore only 65% opaque, and the wallpaper's own light and colour show through the
+blur: the top stays cool slate while a brighter or warmer wallpaper region near the bottom lifts
+the panel gradually, without any authored gradient having to mimic it. The 2 px right border and
+the selected row are separate details.
+
+How `omn-settings` reproduces it:
+
+1. **Blur the glass surface per element, not the whole window.** Keep `WindowBackdrop::None` (no
+   `.window_backdrop(WindowBackdrop::Blur)`) and attach `.system_material(SystemMaterial::Glass)` to
+   the card. The compositor then blurs behind the card's rounded region only, and the niri
+   `window-rule` turns off the compositor's global window shadow and noise (see the section above).
+2. **Split the card's tint between its panes.** A single card-level fill sits under the sidebar and
+   makes it opaque. `settings-card` now carries no fill (only the radius, shadow and glass
+   material); `settings-sidebar` and `settings-content` each paint their own fill with matching
+   per-corner radii (`[OUTER_RADIUS, 0, 0, OUTER_RADIUS]` and `[0, OUTER_RADIUS, OUTER_RADIUS, 0]`).
+3. **Give the sidebar the translucent slate tint.** Dark+blur uses OKLCH `0.395 0.021 224` (hex
+   `#3a494f`) at alpha `0.65`; over a dark wallpaper that composites to the screenshot's
+   `rgb(44, 55, 60)`, and over a bright bottom it warms naturally. Light+blur uses `#d8dfe4` at
+   `0.70`. Without blur the fallback is nearly opaque (`#101419` at `0.97` dark, `#eceff2` at `0.98`
+   light) so the panel stays readable when no compositor blur exists.
+4. **Add a subtle sheen for flat wallpapers.** The sidebar also paints
+   `.gradient(white.alpha(0.055), Color::TRANSPARENT)` (light: white at `0.18`) in dark+blur. It is
+   a gentle top-to-bottom light falloff in the sidebar itself, so the panel still has depth when
+   the wallpaper behind it is uniform.
+5. **Keep the outer border in an overlay.** Since both panes now fill the whole card, draw the
+   1 px `outer_border` on an absolute `settings-outline` child after the panes so their fills do
+   not cover it.
+
+The tint is exposed through the optional palette file
+`~/.config/omynix/apps/omn-settings/colors.jsonc` (`$OMN_SETTINGS_COLORS` overrides the path): the
+key `sidebar_fill` accepts `#rgb`, `#rrggbb` or `#rrggbbaa`. A six-digit value takes the mode's
+own glass alpha; an eight-digit one keeps its alpha. A missing file/key or an invalid value warns
+once and keeps the built-in defaults above.
+
+For another piece: put the blur material on a container without an opaque ancestor fill, give the
+piece its own translucent fill with the desired alpha (about `0.65` over blur for a slate panel),
+optionally layer a faint white-to-transparent vertical gradient, and only use the opaque fallback
+when `cx.window_backdrop_supported(WindowBackdrop::Blur)` is false.
+
 ## Reference
 
 Measurements and captures from the investigation were taken with `grim` and pixel analysis only;
 never run `niri msg` or other compositor commands to inspect or change the live session. The
 relevant Rune code is in the pinned checkout: `crates/rune/src/runtime/paint/build/primitives.rs`
-(shadow casting vs. system material) and the Wayland backdrop policy/region modules.
+(shadow casting vs. system material), the Wayland backdrop policy/region modules, and
+`El::system_material` / `El::gradient` in `crates/rune/src/el/`.

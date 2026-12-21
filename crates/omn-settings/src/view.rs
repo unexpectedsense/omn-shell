@@ -2,7 +2,7 @@
 
 use omn_config::Mode;
 use rune::{
-    Cursor, Cx, El, Family, SystemMaterial, TextStyle, WindowBackdrop, col, el, row, text,
+    Color, Cursor, Cx, El, Family, SystemMaterial, TextStyle, WindowBackdrop, col, el, row, text,
 };
 
 use crate::app::{App, LangChoice, MonitorRow, Page, SIDEBAR_W};
@@ -27,15 +27,13 @@ const SHADOW_BLUR: f32 = 14.0;
 pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     let dark = cx.system_dark();
     let blur = cx.window_backdrop_supported(WindowBackdrop::Blur);
-    let c = theme::colors(dark, blur);
+    let c = theme::colors(dark, blur, &s.palette);
 
     let mut card = row()
         .key("settings-card")
         .w_full()
         .h_full()
         .radius(theme::OUTER_RADIUS)
-        .border(1.0, c.outer_border)
-        .fill(c.outer_fill)
         .shadow(SHADOW_OFFSET_Y, SHADOW_BLUR, c.shadow);
     if blur {
         card = card.system_material(SystemMaterial::Glass);
@@ -48,7 +46,9 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
         .px(12.0)
         .py(14.0)
         .gap(4.0)
+        .corners([theme::OUTER_RADIUS, 0.0, 0.0, theme::OUTER_RADIUS])
         .fill(c.sidebar_fill)
+        .gradient(c.sidebar_sheen, Color::TRANSPARENT)
         .child(
             row()
                 .key("settings-brand")
@@ -68,6 +68,8 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
         .px(18.0)
         .py(14.0)
         .gap(10.0)
+        .corners([0.0, theme::OUTER_RADIUS, theme::OUTER_RADIUS, 0.0])
+        .fill(c.outer_fill)
         .child(header(s, &c));
     match s.page {
         Page::Dock => content = content.child(dock_page(s, &c)),
@@ -77,7 +79,15 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
         content = content.child(error_banner(error, &c));
     }
 
-    card = card.child(sidebar).child(content);
+    let outline = el()
+        .key("settings-outline")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .radius(theme::OUTER_RADIUS)
+        .border(1.0, c.outer_border);
+
+    card = card.child(sidebar).child(content).child(outline);
     col()
         .key("settings-root")
         .w_full()

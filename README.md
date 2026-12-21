@@ -174,6 +174,15 @@ Saving never happens on the UI thread: one worker drains generation-numbered job
 cannot overwrite a newer choice. Neither the bar nor the dock has to be restarted for a setting
 change; a changed monitor list applies live to the surfaces that already exist.
 
+The window's sidebar glass tint is themeable through an optional
+`~/.config/omynix/apps/omn-settings/colors.jsonc` (or `$OMN_SETTINGS_COLORS`), read at start-up.
+Its key is `sidebar_fill`, a `#rgb`, `#rrggbb` or `#rrggbbaa` colour; a value without alpha takes
+the sidebar's own glass alpha for the current mode. Missing keys, a missing file or an invalid
+value keep the built-in defaults (dark `#3a494f` at 65% over blur, light `#d8dfe4` at 70%). The
+sidebar sits translucently over the card's per-element backdrop blur with a subtle top sheen, so
+the wallpaper shows through as in Nautilus; `design/2026-12-21-window-shadow-and-blur.md` records
+how the effect is put together.
+
 ## Requirements
 
 - Linux with a Wayland compositor that supports `zwlr_layer_shell_v1`. niri is the tested one;
