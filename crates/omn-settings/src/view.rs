@@ -18,6 +18,8 @@ const NAV_IDLE: TextStyle = TextStyle::new(9.6, 500.0).family(Family::Named("Int
 const VALUE: TextStyle = TextStyle::new(11.5, 400.0).family(Family::Named("Inter"));
 const SMALL: TextStyle = TextStyle::new(10.5, 400.0).family(Family::Named("Inter"));
 const HINT: TextStyle = TextStyle::new(11.0, 400.0).family(Family::Named("Inter"));
+/// The dock switch rows' label, compact and smaller than the section rows.
+const SWITCH_LABEL: TextStyle = TextStyle::new(10.0, 500.0).family(Family::Named("Inter"));
 /// The Lens placeholder: large and light, so the variable Inter face supplies the thin weight.
 const COMING_SOON: TextStyle =
     TextStyle::new(36.0, 100.0).family(Family::Named("Inter Variable, Inter"));
@@ -251,42 +253,48 @@ fn dock_page(s: &App, c: &Colors) -> El {
             ));
         }
     }
-    page = page
-        .child(switch_tile(
-            "dots-switch",
-            "Show dots",
-            s.dots,
-            c,
-            |state| state.toggle_dots(),
-        ))
-        .child(switch_tile(
-            "tooltip-switch",
-            "Show tooltip",
-            s.tooltip,
-            c,
-            |state| state.toggle_tooltip(),
-        ));
+    page = page.child(
+        col()
+            .w_full()
+            .gap(0.0)
+            .child(switch_row(
+                "dots-switch",
+                "Show dots",
+                s.dots,
+                c,
+                |state| state.toggle_dots(),
+            ))
+            .child(switch_row(
+                "tooltip-switch",
+                "Show tooltip",
+                s.tooltip,
+                c,
+                |state| state.toggle_tooltip(),
+            )),
+    );
     page
 }
 
-fn switch_tile(
+fn switch_row(
     key: &str,
     label: &str,
     on: bool,
     c: &Colors,
     action: fn(&mut App),
 ) -> El {
-    tile(
-        row()
-            .w_full()
-            .h(44.0)
-            .px(10.0)
-            .items_center()
-            .justify_between()
-            .child(text(label).font(LABEL).color(c.text))
-            .child(switch(key, label, on, c, action)),
-        c,
-    )
+    col()
+        .w_full()
+        .gap(0.0)
+        .child(
+            row()
+                .w_full()
+                .h(24.0)
+                .items_center()
+                .justify_between()
+                .child(text(label).font(SWITCH_LABEL).color(c.text))
+                .child(switch(key, label, on, c, action)),
+        )
+        .child(el().w_full().h(1.0).fill(c.divider))
 }
 
 fn choice_row(
@@ -428,12 +436,30 @@ fn bar_page(s: &App, c: &Colors) -> El {
 }
 
 fn switch(key: &str, label: &str, on: bool, c: &Colors, action: fn(&mut App)) -> El {
-    let knob_x = if on { 44.0 - 2.0 - 14.0 } else { 2.0 };
+    const TRACK_W: f32 = 26.0;
+    const TRACK_H: f32 = 16.0;
+    const KNOB: f32 = 14.0;
+    const INSET: f32 = 1.0;
+    let knob_x = if on {
+        TRACK_W - INSET - KNOB
+    } else {
+        INSET
+    };
+    let knob = el()
+        .absolute(knob_x, INSET)
+        .w(KNOB)
+        .h(KNOB)
+        .radius(KNOB / 2.0);
+    let knob = if on {
+        knob.fill(c.knob_on)
+    } else {
+        knob.fill(c.text.alpha(0.38))
+    };
     el()
         .key(key)
-        .w(44.0)
-        .h(18.0)
-        .radius(9.0)
+        .w(TRACK_W)
+        .h(TRACK_H)
+        .radius(TRACK_H / 2.0)
         .fill(if on { c.track_on } else { c.track_off })
         .border(1.0, c.track_border)
         .hit()
@@ -444,14 +470,7 @@ fn switch(key: &str, label: &str, on: bool, c: &Colors, action: fn(&mut App)) ->
         .label(label)
         .checked(on)
         .on_press(action)
-        .child(
-            el()
-                .absolute(knob_x, 2.0)
-                .w(14.0)
-                .h(14.0)
-                .radius(7.0)
-                .fill(c.knob),
-        )
+        .child(knob)
 }
 
 fn language_row(choice: LangChoice, c: &Colors) -> El {
