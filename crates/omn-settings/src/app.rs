@@ -28,6 +28,7 @@ pub(crate) enum Page {
     Bar,
     #[default]
     Dock,
+    Lens,
 }
 
 /// One connected display as captured from Rune's start-up display list.

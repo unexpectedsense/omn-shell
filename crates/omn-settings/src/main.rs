@@ -18,6 +18,7 @@
 #![forbid(unsafe_code)]
 
 mod app;
+mod icons;
 mod previews;
 mod socket;
 mod theme;

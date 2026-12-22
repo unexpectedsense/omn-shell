@@ -1,0 +1,72 @@
+//! The sidebar's Lucide-referenced glyphs, drawn as Rune strokes on the 24×24 grid.
+
+use rune::{Color, El, LineCap, Shape, canvas};
+
+/// The icon slot beside a sidebar label, in points.
+pub(crate) const SLOT: f32 = 14.0;
+/// Lucide's authored grid.
+const GRID: f32 = 24.0;
+/// Lucide's 2 pt stroke on the grid, in the slot's points.
+const STROKE: f32 = 2.0 * SLOT / GRID;
+
+/// The two sidebar glyphs: a panel with a top bar, and a dock panel with a bottom strip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SidebarIcon {
+    Bar,
+    Dock,
+    Lens,
+}
+
+// Lucide `panel-top-dashed` and `dock` path data; the `<rect>` elements are written as their
+// equivalent rounded-rect paths on the same grid.
+const BAR_FRAME: &str = "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z";
+const BAR_DASH_A: &str = "M9 9h1";
+const BAR_DASH_B: &str = "M14 9h1";
+const BAR_DASH_LEFT: &str = "M3 9h2";
+const BAR_DASH_RIGHT: &str = "M19 9h2";
+const DOCK_FRAME: &str = "M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z";
+const DOCK_TOP: &str = "M2 8h20";
+const DOCK_BOTTOM: &str = "M6 16h12";
+const LENS_RING: &str = "M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0Z";
+const LENS_ARC: &str = "M6 12a6 6 0 0 1 6-6";
+const LENS_GLINT: &str = "M15.725 7.296h.01";
+
+impl SidebarIcon {
+    /// The glyph's strokes in `color`, scaled from the 24 grid to [`SLOT`] points.
+    pub(crate) fn shape(self, color: Color) -> Shape {
+        match self {
+            SidebarIcon::Bar => Shape::new()
+                .stroke_svg(BAR_FRAME, STROKE, LineCap::Round, color)
+                .stroke_svg(BAR_DASH_A, STROKE, LineCap::Round, color)
+                .stroke_svg(BAR_DASH_B, STROKE, LineCap::Round, color)
+                .stroke_svg(BAR_DASH_LEFT, STROKE, LineCap::Round, color)
+                .stroke_svg(BAR_DASH_RIGHT, STROKE, LineCap::Round, color),
+            SidebarIcon::Dock => Shape::new()
+                .stroke_svg(DOCK_FRAME, STROKE, LineCap::Round, color)
+                .stroke_svg(DOCK_TOP, STROKE, LineCap::Round, color)
+                .stroke_svg(DOCK_BOTTOM, STROKE, LineCap::Round, color),
+            SidebarIcon::Lens => Shape::new()
+                .stroke_svg(LENS_RING, STROKE, LineCap::Round, color)
+                .stroke_svg(LENS_ARC, STROKE, LineCap::Round, color)
+                .stroke_svg(LENS_GLINT, STROKE, LineCap::Round, color),
+        }
+        .view_box(GRID, GRID)
+    }
+}
+
+/// The glyph in a [`SLOT`]-sized canvas, painted in `color`.
+pub(crate) fn view(icon: SidebarIcon, color: Color) -> El {
+    canvas(icon.shape(color)).size(SLOT, SLOT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn both_icons_draw_something() {
+        for icon in [SidebarIcon::Bar, SidebarIcon::Dock, SidebarIcon::Lens] {
+            assert!(!icon.shape(Color::WHITE).is_empty(), "{icon:?} drew nothing");
+        }
+    }
+}

@@ -6,6 +6,7 @@ use rune::{
 };
 
 use crate::app::{App, LangChoice, MonitorRow, Page, SIDEBAR_W};
+use crate::icons::{self, SidebarIcon};
 use crate::theme::{self, Colors};
 
 const TITLE: TextStyle = TextStyle::new(16.0, 700.0).family(Family::Named("Inter"));
@@ -17,6 +18,9 @@ const NAV_IDLE: TextStyle = TextStyle::new(9.6, 500.0).family(Family::Named("Int
 const VALUE: TextStyle = TextStyle::new(11.5, 400.0).family(Family::Named("Inter"));
 const SMALL: TextStyle = TextStyle::new(10.5, 400.0).family(Family::Named("Inter"));
 const HINT: TextStyle = TextStyle::new(11.0, 400.0).family(Family::Named("Inter"));
+/// The Lens placeholder: large and light, so the variable Inter face supplies the thin weight.
+const COMING_SOON: TextStyle =
+    TextStyle::new(36.0, 300.0).family(Family::Named("Inter Variable, Inter"));
 
 /// Room around the card for its shadow, in points. The shadow spends its whole falloff inside
 /// this margin so it never meets the window edge.
@@ -61,6 +65,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
         )
         .child(nav_row(s, &c, Page::Bar, "Bar", "nav-bar"))
         .child(nav_row(s, &c, Page::Dock, "Dock", "nav-dock"))
+        .child(nav_row(s, &c, Page::Lens, "Lens", "nav-lens"))
         .child(el().grow(1.0));
 
     let mut content = col()
@@ -76,6 +81,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     match s.page {
         Page::Dock => content = content.child(dock_page(s, &c)),
         Page::Bar => content = content.child(bar_page(s, &c)),
+        Page::Lens => content = content.child(lens_page(&c)),
     }
     if let Some(error) = &s.error {
         content = content.child(error_banner(error, &c));
@@ -102,6 +108,7 @@ fn header(s: &App, c: &Colors) -> El {
     let title = match s.page {
         Page::Bar => "Bar",
         Page::Dock => "Dock",
+        Page::Lens => "Lens",
     };
     let close = row()
         .key("settings-close")
@@ -131,11 +138,18 @@ fn header(s: &App, c: &Colors) -> El {
 
 fn nav_row(s: &App, c: &Colors, page: Page, label: &str, key: &str) -> El {
     let active = s.page == page;
+    let color = if active { c.heading } else { c.text };
+    let icon = match page {
+        Page::Bar => SidebarIcon::Bar,
+        Page::Dock => SidebarIcon::Dock,
+        Page::Lens => SidebarIcon::Lens,
+    };
     let mut item = row()
         .key(key)
         .w_full()
         .h(30.0)
         .px(10.0)
+        .gap(8.0)
         .items_center()
         .radius(theme::NAV_RADIUS)
         .hit()
@@ -151,10 +165,10 @@ fn nav_row(s: &App, c: &Colors, page: Page, label: &str, key: &str) -> El {
     } else {
         item = item.hover(c.row_hover);
     }
-    item.child(
+    item.child(icons::view(icon, color)).child(
         text(label)
             .font(if active { LABEL } else { NAV_IDLE })
-            .color(if active { c.heading } else { c.text }),
+            .color(color),
     )
 }
 
@@ -478,6 +492,16 @@ fn language_row(choice: LangChoice, c: &Colors) -> El {
     .child(right)
 }
 
+fn lens_page(c: &Colors) -> El {
+    col()
+        .key("lens-page")
+        .w_full()
+        .grow(1.0)
+        .items_center()
+        .justify_center()
+        .child(text("coming soon").font(COMING_SOON).color(c.muted))
+}
+
 fn empty_line(message: &str, c: &Colors) -> El {
     text(message)
         .key(format!("hint-{}", message.len()))
@@ -663,17 +687,21 @@ mod tests {
         let nodes = tree(&rt);
         let bar = find(&nodes, "radio-button", "Bar");
         let dock = find(&nodes, "radio-button", "Dock");
+        let lens = find(&nodes, "radio-button", "Lens");
         assert!(bar.key.as_deref() == Some("nav-bar"));
         assert!(dock.key.as_deref() == Some("nav-dock"));
+        assert!(lens.key.as_deref() == Some("nav-lens"));
         assert_eq!(bar.checked, Some(false));
         assert_eq!(dock.checked, Some(true));
+        assert_eq!(lens.checked, Some(false));
         let positions: Vec<&str> = nodes
             .iter()
             .filter_map(|node| node.name.as_deref())
             .collect();
         let bar_at = positions.iter().position(|name| *name == "Bar").unwrap();
         let dock_at = positions.iter().position(|name| *name == "Dock").unwrap();
-        assert!(bar_at < dock_at, "sidebar order Bar then Dock");
+        let lens_at = positions.iter().position(|name| *name == "Lens").unwrap();
+        assert!(bar_at < dock_at && dock_at < lens_at, "sidebar order Bar, Dock, Lens");
         let all = names(&rt);
         for expected in ["Monitors", "All monitors", "Selected monitors"] {
             assert!(all.iter().any(|name| name == expected), "{all:?}");
@@ -719,6 +747,11 @@ mod tests {
         click(&mut rt, "nav-dock");
         assert_eq!(rt.state.page, Page::Dock);
         assert!(names(&rt).iter().any(|name| name == "Monitors"));
+
+        click(&mut rt, "nav-lens");
+        assert_eq!(rt.state.page, Page::Lens);
+        let all = names(&rt);
+        assert!(all.iter().any(|name| name == "coming soon"), "{all:?}");
     }
 
     #[test]
