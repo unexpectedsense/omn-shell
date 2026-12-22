@@ -93,7 +93,8 @@ component.
   `settings.rs` (the bar's own file); `crates/omn-bar/src/i18n.rs` — message keys and catalogs.
 - `crates/omn-dock/src/main.rs` — crate docs;
   `crates/omn-dock/src/apps/` — `mod.rs` (pins, `Entry`, `resolve`, the window join), `desktop.rs`
-  (the `.desktop` reader and search order), `icons.rs` (theme, `Inherits`, size probing),
+  (the `.desktop` reader and search order), `icons.rs` (theme from `settings.ini`/GSettings,
+  `Inherits`, `index.theme` directories, size probing),
   `launch.rs` (the `Exec` parser, `Action` and the launcher), `running.rs` (the catalog and the
   unpinned row), `pins.rs` (the `Pins` trait and the in-place `pinnedApps` edit), `migrate.rs`
   (`--migrate-ags`), `fixtures.rs` (the embedded fixture apps);

@@ -9,10 +9,11 @@
 //! in `$XDG_DATA_HOME/applications` and then every `$XDG_DATA_DIRS/*/applications`, falling back
 //! to a matching `Name` and then a matching `StartupWMClass`; the entry supplies `Name`, `Icon`,
 //! `Exec` and `StartupWMClass`. The `Icon` name travels through the GTK icon theme
-//! (`gtk-icon-theme-name` from `gtk-4.0` or `gtk-3.0` `settings.ini`, default `hicolor`), its
-//! `Inherits` chain, then `$XDG_DATA_HOME/icons`,
-//! `~/.icons`, `<XDG_DATA_DIRS>/icons` and their `pixmaps`, probing `scalable/apps`, the sized
-//! `apps` directories from 512 down to 16, flat `apps` and `pixmaps`. The icon is drawn in its
+//! (`gtk-icon-theme-name` from `gtk-4.0`, then `gtk-3.0` `settings.ini`, else
+//! `org.gnome.desktop.interface icon-theme` from GSettings, else `hicolor`), its `Inherits`
+//! chain, then `$XDG_DATA_HOME/icons`, `~/.icons`, `<XDG_DATA_DIRS>/icons` and their `pixmaps`,
+//! probing the theme's own `index.theme` directories (scalable first, then rasters largest first,
+//! flat `apps` last) or the freedesktop layout when it declares none. The icon is drawn in its
 //! theme box into the item square, with no per-pixel ink crop, exactly where AGS draws it; a
 //! `specialIcon` entry for the id (or its `StartupWMClass`, ignoring case and a `.desktop`
 //! suffix) overrides the theme name. An id that resolves to nothing draws its first letter on a

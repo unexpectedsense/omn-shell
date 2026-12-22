@@ -1,8 +1,9 @@
 //! The icon-theme lookup: the theme chain, its roots and the size probes.
 
+use std::cmp::Reverse;
 use std::ffi::OsString;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// The raster sizes probed, largest first, so a theme without a scalable icon still lands on the
 /// sharpest one it ships.
@@ -15,15 +16,21 @@ pub(crate) struct Roots {
     pub(crate) data_dirs: Vec<PathBuf>,
     pub(crate) home: Option<PathBuf>,
     pub(crate) config_home: Option<PathBuf>,
+    /// The GSettings icon theme, consulted only when no `settings.ini` names one.
+    pub(crate) gsettings_theme: Option<String>,
 }
 
 impl Roots {
     /// The roots from the process environment.
     pub(crate) fn from_env() -> Roots {
-        roots_from(
+        let mut roots = roots_from(
             &|key: &str| std::env::var_os(key),
             rune::dirs::home().as_deref(),
-        )
+        );
+        if theme_name(roots.config_home.as_deref()).is_none() {
+            roots.gsettings_theme = gsettings_theme();
+        }
+        roots
     }
 }
 
@@ -48,6 +55,7 @@ pub(crate) fn roots_from(var: &dyn Fn(&str) -> Option<OsString>, home: Option<&P
         },
         home: home.map(Path::to_path_buf),
         config_home: absolute("XDG_CONFIG_HOME").or_else(|| home.map(|home| home.join(".config"))),
+        gsettings_theme: None,
     }
 }
 
@@ -126,10 +134,51 @@ fn pixmap_roots(roots: &Roots) -> Vec<PathBuf> {
     dirs
 }
 
-/// The theme chain: the configured theme, what it inherits (transitively, visiting each theme
-/// once), then `hicolor`. At most eight themes are probed.
+/// The icon theme from GSettings/dconf (`org.gnome.desktop.interface icon-theme`), used only when
+/// neither `settings.ini` names one. `Roots::from_env` calls this on the desktop scan thread,
+/// never on the UI thread.
+fn gsettings_theme() -> Option<String> {
+    let output = std::process::Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.interface", "icon-theme"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8(output.stdout).ok()?;
+    parse_gsettings_theme(&text)
+}
+
+/// A GVariant string as `gsettings get` prints it: a single-quoted, possibly escaped value.
+fn parse_gsettings_theme(text: &str) -> Option<String> {
+    let text = text.trim();
+    let inner = text.strip_prefix('\'')?.strip_suffix('\'')?;
+    if inner.is_empty() {
+        return None;
+    }
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            out.push(chars.next()?);
+        } else {
+            out.push(ch);
+        }
+    }
+    Some(out)
+}
+
+/// The theme chain: the configured theme (`settings.ini` first, then GSettings), what it inherits
+/// (transitively, visiting each theme once), then `hicolor`. At most eight themes are probed.
 fn theme_chain(roots: &Roots) -> Vec<String> {
-    let start = theme_name(roots.config_home.as_deref()).unwrap_or_else(|| "hicolor".to_owned());
+    let start = theme_name(roots.config_home.as_deref())
+        .or_else(|| {
+            roots
+                .gsettings_theme
+                .clone()
+                .filter(|name| !name.is_empty())
+        })
+        .unwrap_or_else(|| "hicolor".to_owned());
     let mut chain: Vec<String> = Vec::new();
     let mut queue = std::collections::VecDeque::from([start]);
 
@@ -178,28 +227,132 @@ fn inherits(theme: &str, roots: &Roots) -> Vec<String> {
     Vec::new()
 }
 
-/// One theme's icon, in the probe order: scalable, the raster sizes, the flat folder.
-fn probe(theme: &Path, name: &str) -> Option<PathBuf> {
-    let path = theme.join("scalable/apps").join(format!("{name}.svg"));
-    if path.is_file() {
-        return Some(path);
+/// One app icon directory and how it ranks.
+struct ProbeDir {
+    path: PathBuf,
+    class: u8,
+    size: u32,
+}
+
+/// The theme's app icon directories, in probe order.
+///
+/// When `index.theme` declares directories, those are used: scalable and symbolic first, then
+/// rasters largest first, with flat `apps` last. This resolves themes such as Kora where the
+/// style comes before the category (`apps/scalable`). A theme without a usable declaration falls
+/// back to the freedesktop layout (`scalable/apps`, `NxN/apps`, `apps`).
+fn probe_dirs(theme: &Path) -> Vec<PathBuf> {
+    let declared = declared_app_dirs(theme);
+    if declared.is_empty() {
+        let mut dirs = vec![theme.join("scalable/apps")];
+        for size in SIZES {
+            dirs.push(theme.join(format!("{size}x{size}/apps")));
+        }
+        dirs.push(theme.join("apps"));
+        return dirs;
     }
 
-    for size in SIZES {
-        let dir = theme.join(format!("{size}x{size}/apps"));
+    let mut ranked: Vec<ProbeDir> = declared
+        .into_iter()
+        .map(|rel| ProbeDir {
+            class: relative_style(&rel),
+            size: relative_size(&rel),
+            path: theme.join(&rel),
+        })
+        .collect();
+    ranked.sort_by_key(|dir| (dir.class, Reverse(dir.size)));
+    let mut dirs: Vec<PathBuf> = ranked.into_iter().map(|dir| dir.path).collect();
+    let flat = theme.join("apps");
+    if !dirs.contains(&flat) {
+        dirs.push(flat);
+    }
+    dirs
+}
+
+/// The app directories declared by `index.theme` (`Directories` and `ScaledDirectories`).
+fn declared_app_dirs(theme: &Path) -> Vec<PathBuf> {
+    let Ok(text) = fs::read_to_string(theme.join("index.theme")) else {
+        return Vec::new();
+    };
+    let mut rels: Vec<PathBuf> = Vec::new();
+    for key in ["Directories", "ScaledDirectories"] {
+        let Some(value) = ini_value(&text, "Icon Theme", key) else {
+            continue;
+        };
+        for rel in value
+            .split(',')
+            .map(str::trim)
+            .filter(|rel| !rel.is_empty())
+        {
+            let rel = Path::new(rel);
+            if rel.is_absolute()
+                || rel.components().any(|c| {
+                    matches!(
+                        c,
+                        Component::ParentDir | Component::RootDir | Component::Prefix(_)
+                    )
+                })
+                || !rel
+                    .components()
+                    .any(|c| c.as_os_str().to_str() == Some("apps"))
+            {
+                continue;
+            }
+            let rel = rel.to_path_buf();
+            if !rels.contains(&rel) {
+                rels.push(rel);
+            }
+        }
+    }
+    rels
+}
+
+/// `0` for scalable, `1` for symbolic, `2` for a raster directory.
+fn relative_style(rel: &Path) -> u8 {
+    for component in rel.components() {
+        let Some(text) = component.as_os_str().to_str() else {
+            continue;
+        };
+        let base = text.split('@').next().unwrap_or(text);
+        if base == "scalable" {
+            return 0;
+        }
+        if base == "symbolic" {
+            return 1;
+        }
+    }
+    2
+}
+
+/// The largest nominal size named by the directory components (`48x48`, `48x48@2`, `64`).
+fn relative_size(rel: &Path) -> u32 {
+    rel.components()
+        .filter_map(|component| component.as_os_str().to_str())
+        .filter_map(component_size)
+        .max()
+        .unwrap_or(0)
+}
+
+fn component_size(component: &str) -> Option<u32> {
+    let (base, scale) = match component.split_once('@') {
+        Some((base, factor)) => (base, factor.parse::<u32>().ok()?),
+        None => (component, 1),
+    };
+    let size = match base.split_once('x') {
+        Some((width, height)) if width == height => width.parse::<u32>().ok()?,
+        Some(_) => return None,
+        None => base.parse::<u32>().ok()?,
+    };
+    size.checked_mul(scale)
+}
+
+/// One theme's icon, in its declared directory order, or the freedesktop fallback order.
+fn probe(theme: &Path, name: &str) -> Option<PathBuf> {
+    for dir in probe_dirs(theme) {
         for extension in ["svg", "png"] {
             let path = dir.join(format!("{name}.{extension}"));
             if path.is_file() {
                 return Some(path);
             }
-        }
-    }
-
-    let dir = theme.join("apps");
-    for extension in ["svg", "png"] {
-        let path = dir.join(format!("{name}.{extension}"));
-        if path.is_file() {
-            return Some(path);
         }
     }
 
@@ -271,6 +424,7 @@ mod tests {
             data_dirs,
             home: None,
             config_home: None,
+            gsettings_theme: None,
         }
     }
 
@@ -296,6 +450,7 @@ mod tests {
             data_dirs: Vec::new(),
             home: None,
             config_home: Some(config),
+            gsettings_theme: None,
         };
         assert_eq!(find("target", &roots), Some(expected));
         drop(fs::remove_dir_all(home));
@@ -369,6 +524,105 @@ mod tests {
     }
 
     #[test]
+    fn an_index_theme_can_put_the_style_before_the_category() {
+        let home = scratch("index-layout");
+        let icons = home.join("icons");
+        put(
+            &icons.join("fixture-kora/index.theme"),
+            "[Icon Theme]\nDirectories=actions/16,apps/scalable,apps/symbolic\n",
+        );
+        let expected = icon(&icons, "fixture-kora", "apps/scalable", "target.svg");
+
+        let config = scratch("index-layout-config");
+        theme_file(&config, "gtk-4.0", "fixture-kora");
+        let roots = Roots {
+            data_home: Some(home.clone()),
+            data_dirs: Vec::new(),
+            home: None,
+            config_home: Some(config),
+            gsettings_theme: None,
+        };
+        assert_eq!(find("target", &roots), Some(expected));
+        drop(fs::remove_dir_all(home));
+    }
+
+    #[test]
+    fn gsettings_theme_is_used_when_settings_ini_is_missing() {
+        let home = scratch("gsettings");
+        let icons = home.join("icons");
+        put(
+            &icons.join("fixture-kora/index.theme"),
+            "[Icon Theme]\nDirectories=apps/scalable\n",
+        );
+        let expected = icon(&icons, "fixture-kora", "apps/scalable", "target.svg");
+        let roots = Roots {
+            data_home: Some(home.clone()),
+            data_dirs: Vec::new(),
+            home: None,
+            config_home: None,
+            gsettings_theme: Some("fixture-kora".to_owned()),
+        };
+        assert_eq!(find("target", &roots), Some(expected));
+        drop(fs::remove_dir_all(home));
+    }
+
+    #[test]
+    fn gtk_settings_ini_takes_priority_over_gsettings() {
+        let home = scratch("settings-priority");
+        let icons = home.join("icons");
+        let expected = icon(&icons, "fixture-classic", "scalable/apps", "target.svg");
+        icon(&icons, "fixture-kora", "apps/scalable", "target.svg");
+
+        let config = scratch("settings-priority-config");
+        theme_file(&config, "gtk-4.0", "fixture-classic");
+        let roots = Roots {
+            data_home: Some(home.clone()),
+            data_dirs: Vec::new(),
+            home: None,
+            config_home: Some(config),
+            gsettings_theme: Some("fixture-kora".to_owned()),
+        };
+        assert_eq!(find("target", &roots), Some(expected));
+        drop(fs::remove_dir_all(home));
+    }
+
+    #[test]
+    fn gsettings_output_is_read_as_a_quoted_string() {
+        assert_eq!(parse_gsettings_theme("'kora'\n"), Some("kora".to_owned()));
+        assert_eq!(
+            parse_gsettings_theme(" 'Papirus-Dark' "),
+            Some("Papirus-Dark".to_owned())
+        );
+        assert_eq!(parse_gsettings_theme("''\n"), None);
+        assert_eq!(parse_gsettings_theme("kora\n"), None);
+        assert_eq!(parse_gsettings_theme(""), None);
+    }
+
+    #[test]
+    fn declared_rasters_are_probed_largest_first() {
+        let home = scratch("declared-raster");
+        let icons = home.join("icons");
+        put(
+            &icons.join("fixture-raster/index.theme"),
+            "[Icon Theme]\nDirectories=72x72/apps,48x48/apps,scalable/apps\n",
+        );
+        icon(&icons, "fixture-raster", "48x48/apps", "target.png");
+        let expected = icon(&icons, "fixture-raster", "72x72/apps", "target.png");
+
+        let config = scratch("declared-raster-config");
+        theme_file(&config, "gtk-4.0", "fixture-raster");
+        let roots = Roots {
+            data_home: Some(home.clone()),
+            data_dirs: Vec::new(),
+            home: None,
+            config_home: Some(config),
+            gsettings_theme: None,
+        };
+        assert_eq!(find("target", &roots), Some(expected));
+        drop(fs::remove_dir_all(home));
+    }
+
+    #[test]
     fn gtk_settings_pick_the_theme() {
         let config = scratch("settings");
         assert_eq!(theme_name(Some(&config)), None);
@@ -410,6 +664,7 @@ mod tests {
             data_dirs: Vec::new(),
             home: None,
             config_home: Some(config),
+            gsettings_theme: None,
         };
         assert_eq!(find("target", &roots), Some(expected));
         drop(fs::remove_dir_all(home));

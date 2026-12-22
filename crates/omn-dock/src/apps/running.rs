@@ -271,6 +271,7 @@ mod tests {
             data_dirs: Vec::new(),
             home: None,
             config_home: None,
+            gsettings_theme: None,
         }
     }
 

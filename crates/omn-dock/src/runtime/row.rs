@@ -697,6 +697,7 @@ mod tests {
                 data_dirs: Vec::new(),
                 home: None,
                 config_home: None,
+                gsettings_theme: None,
             },
         );
         Hub::with_catalog(Vec::new(), Vec::new(), names, config.clone(), catalog)
@@ -720,6 +721,7 @@ mod tests {
                 data_dirs: Vec::new(),
                 home: None,
                 config_home: None,
+                gsettings_theme: None,
             },
         ));
         {

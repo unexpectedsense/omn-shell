@@ -51,13 +51,15 @@ this:
    the entry whose `StartupWMClass` matches. The entry supplies the label, `Icon`, `Exec` and
    `StartupWMClass`.
 2. The `Icon` name, or the id's entry in `specialIcon`, is looked up in the GTK icon theme named by
-   `gtk-icon-theme-name` (`gtk-4.0`, then `gtk-3.0`, default `hicolor`), its `Inherits` chain, and
-   the icon directories `$XDG_DATA_HOME/icons`, `~/.icons` and `<XDG_DATA_DIRS>/icons` plus their
-   `pixmaps`. `specialIcon` matches the pin's id first and then its `StartupWMClass`, ignoring case
-   and a `.desktop` suffix; the first value the theme actually has wins. The icon draws in its
-   theme box, as AGS draws it, not cropped to its ink, and an SVG rasterizes at the size the
-   magnified icon reaches, so the zoom never upscales a rest-size bitmap; at rest Rune minifies it
-   with its mip chain.
+   `gtk-icon-theme-name` (`gtk-4.0`, then `gtk-3.0`, then `org.gnome.desktop.interface icon-theme`
+   from GSettings/dconf, default `hicolor`), its `Inherits` chain, and the icon directories
+   declared by the theme's `index.theme` (scalable first, then rasters largest first, flat `apps`
+   last; the freedesktop layout when it declares none) under `$XDG_DATA_HOME/icons`, `~/.icons`
+   and `<XDG_DATA_DIRS>/icons` plus their `pixmaps`. `specialIcon` matches the pin's id first and
+   then its `StartupWMClass`, ignoring case and a `.desktop` suffix; the first value the theme
+   actually has wins. The icon draws in its theme box, as AGS draws it, not cropped to its ink,
+   and an SVG rasterizes at the size the magnified icon reaches, so the zoom never upscales a
+   rest-size bitmap; at rest Rune minifies it with its mip chain.
 3. An id that resolves to nothing draws its first letter on a muted tint, so the slot stays legible.
 
 The scans happen off the UI thread, and the decoded images are cached by app list, icon size and
