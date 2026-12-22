@@ -474,6 +474,73 @@ impl App {
         }
         rows
     }
+
+    /// The `(on, off)` words the switches show in the window's effective language. A saved code
+    /// that names no catalog falls back to `auto`, matching the bar's resolution.
+    pub(crate) fn switch_words(&self) -> (&'static str, &'static str) {
+        let saved = if self.language == "auto"
+            || self.catalogs.iter().any(|meta| meta.code == self.language)
+        {
+            self.language.as_str()
+        } else {
+            "auto"
+        };
+        let lc_all = rune::env::var("LC_ALL").unwrap_or_default();
+        let lc_messages = rune::env::var("LC_MESSAGES").unwrap_or_default();
+        let language = rune::env::var("LANGUAGE").unwrap_or_default();
+        let lang = rune::env::var("LANG").unwrap_or_default();
+        switch_words(
+            saved,
+            &[
+                ("LC_ALL", lc_all.as_str()),
+                ("LC_MESSAGES", lc_messages.as_str()),
+                ("LANGUAGE", language.as_str()),
+                ("LANG", lang.as_str()),
+            ],
+        )
+    }
+}
+
+/// The switch's `(on, off)` words for a saved language. Spanish shows `SÍ`/`NO`; `auto` follows
+/// the locale variables the way the bar resolves its catalogs; everything else shows `ON`/`OFF`.
+pub(crate) fn switch_words(
+    language: &str,
+    env: &[(&str, &str)],
+) -> (&'static str, &'static str) {
+    let code = if language == "auto" {
+        auto_language(env)
+    } else {
+        language.to_owned()
+    };
+    if code == "es" {
+        ("SÍ", "NO")
+    } else {
+        ("ON", "OFF")
+    }
+}
+
+/// The code `auto` resolves to from the locale variables, or `en` when none names a built-in.
+fn auto_language(env: &[(&str, &str)]) -> String {
+    const ORDER: [&str; 4] = ["LC_ALL", "LC_MESSAGES", "LANGUAGE", "LANG"];
+    let Some(value) = ORDER.iter().find_map(|name| {
+        env.iter()
+            .find(|(key, value)| key == name && !value.is_empty())
+            .map(|(_, value)| *value)
+    }) else {
+        return "en".to_owned();
+    };
+    for part in value.split(':') {
+        let tag = part
+            .split(['.', '@'])
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let prefix = tag.split('_').next().unwrap_or("");
+        if prefix == "es" || prefix == "en" {
+            return prefix.to_owned();
+        }
+    }
+    "en".to_owned()
 }
 
 /// Escape closes the window; other keys are left to the focused control.
@@ -848,6 +915,21 @@ mod tests {
         assert!(warnings.is_empty(), "{warnings:?}");
         assert!(state.dots && state.tooltip, "a missing file keeps both defaults");
         std::fs::remove_dir_all(&dir).unwrap_or(());
+    }
+
+    #[test]
+    fn switch_words_resolve_spanish_from_the_setting_or_locale() {
+        assert_eq!(switch_words("es", &[]), ("SÍ", "NO"));
+        assert_eq!(switch_words("en", &[("LANG", "es_ES.UTF-8")]), ("ON", "OFF"));
+        assert_eq!(switch_words("auto", &[("LANG", "en_US.UTF-8")]), ("ON", "OFF"));
+        assert_eq!(switch_words("auto", &[("LANG", "es_ES.UTF-8")]), ("SÍ", "NO"));
+        assert_eq!(
+            switch_words("auto", &[("LC_ALL", "es_MX.UTF-8"), ("LANG", "en_US.UTF-8")]),
+            ("SÍ", "NO")
+        );
+        assert_eq!(switch_words("auto", &[("LANGUAGE", "fr:es")]), ("SÍ", "NO"));
+        assert_eq!(switch_words("auto", &[("LANG", "C")]), ("ON", "OFF"));
+        assert_eq!(switch_words("auto", &[]), ("ON", "OFF"));
     }
 
     #[test]

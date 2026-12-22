@@ -20,6 +20,8 @@ const SMALL: TextStyle = TextStyle::new(10.5, 400.0).family(Family::Named("Inter
 const HINT: TextStyle = TextStyle::new(11.0, 400.0).family(Family::Named("Inter"));
 /// The dock switch rows' label, compact and smaller than the section rows.
 const SWITCH_LABEL: TextStyle = TextStyle::new(10.0, 500.0).family(Family::Named("Inter"));
+/// The tiny on/off word inside a switch pill.
+const SWITCH_WORD: TextStyle = TextStyle::new(8.5, 600.0).family(Family::Named("Inter"));
 /// The Lens placeholder: large and light, so the variable Inter face supplies the thin weight.
 const COMING_SOON: TextStyle =
     TextStyle::new(36.0, 100.0).family(Family::Named("Inter Variable, Inter"));
@@ -253,6 +255,7 @@ fn dock_page(s: &App, c: &Colors) -> El {
             ));
         }
     }
+    let words = s.switch_words();
     page = page.child(
         col()
             .w_full()
@@ -261,6 +264,7 @@ fn dock_page(s: &App, c: &Colors) -> El {
                 "dots-switch",
                 "Show dots",
                 s.dots,
+                words,
                 c,
                 |state| state.toggle_dots(),
             ))
@@ -268,6 +272,7 @@ fn dock_page(s: &App, c: &Colors) -> El {
                 "tooltip-switch",
                 "Show tooltip",
                 s.tooltip,
+                words,
                 c,
                 |state| state.toggle_tooltip(),
             )),
@@ -279,6 +284,7 @@ fn switch_row(
     key: &str,
     label: &str,
     on: bool,
+    words: (&str, &str),
     c: &Colors,
     action: fn(&mut App),
 ) -> El {
@@ -292,7 +298,7 @@ fn switch_row(
                 .items_center()
                 .justify_between()
                 .child(text(label).font(SWITCH_LABEL).color(c.text))
-                .child(switch(key, label, on, c, action)),
+                .child(switch(key, label, on, words, c, action)),
         )
         .child(el().w_full().h(1.0).fill(c.divider))
 }
@@ -408,6 +414,7 @@ fn bar_page(s: &App, c: &Colors) -> El {
                 "thick-borders-switch",
                 "Thick borders",
                 s.thick_borders,
+                s.switch_words(),
                 c,
                 |state| state.toggle_thick_borders(),
             )),
@@ -435,31 +442,38 @@ fn bar_page(s: &App, c: &Colors) -> El {
         .child(tile(languages, c))
 }
 
-fn switch(key: &str, label: &str, on: bool, c: &Colors, action: fn(&mut App)) -> El {
-    const TRACK_W: f32 = 26.0;
+fn switch(
+    key: &str,
+    label: &str,
+    on: bool,
+    words: (&str, &str),
+    c: &Colors,
+    action: fn(&mut App),
+) -> El {
+    const TRACK_W: f32 = 40.0;
     const TRACK_H: f32 = 16.0;
-    const KNOB: f32 = 14.0;
-    const INSET: f32 = 1.0;
-    let knob_x = if on {
-        TRACK_W - INSET - KNOB
-    } else {
-        INSET
-    };
+    const KNOB: f32 = 12.0;
     let knob = el()
-        .absolute(knob_x, INSET)
         .w(KNOB)
         .h(KNOB)
-        .radius(KNOB / 2.0);
-    let knob = if on {
-        knob.fill(c.knob_on)
-    } else {
-        knob.fill(c.text.alpha(0.38))
-    };
-    el()
+        .radius(KNOB / 2.0)
+        .fill(if on { c.knob_on } else { c.text.alpha(0.38) });
+    let word = text(if on { words.0 } else { words.1 })
+        .font(SWITCH_WORD)
+        .pt(1.0)
+        .color(if on {
+            c.knob_on
+        } else {
+            c.text.alpha(0.55)
+        });
+    let mut track = row()
         .key(key)
         .w(TRACK_W)
         .h(TRACK_H)
+        .px(3.0)
         .radius(TRACK_H / 2.0)
+        .items_center()
+        .justify_between()
         .fill(if on { c.track_on } else { c.track_off })
         .border(1.0, c.track_border)
         .hit()
@@ -469,8 +483,22 @@ fn switch(key: &str, label: &str, on: bool, c: &Colors, action: fn(&mut App)) ->
         .role("switch")
         .label(label)
         .checked(on)
-        .on_press(action)
-        .child(knob)
+        .on_press(action);
+    let spacer = || el().grow(1.0);
+    track = if on {
+        track
+            .child(spacer())
+            .child(word)
+            .child(spacer())
+            .child(knob)
+    } else {
+        track
+            .child(knob)
+            .child(spacer())
+            .child(word)
+            .child(spacer())
+    };
+    track
 }
 
 fn language_row(choice: LangChoice, c: &Colors) -> El {
@@ -812,6 +840,22 @@ mod tests {
             Some(false)
         );
         assert!(!rt.state.tooltip && !rt.state.dots);
+    }
+
+    #[test]
+    fn dock_switch_words_follow_the_selected_language() {
+        let mut state = app();
+        state.language = "es".to_owned();
+        state.dots = true;
+        state.tooltip = false;
+        let rt = runtime(state);
+        let all = names(&rt);
+        assert!(all.iter().any(|name| name == "SÍ"), "{all:?}");
+        assert!(all.iter().any(|name| name == "NO"), "{all:?}");
+        assert!(
+            !all.iter().any(|name| name == "ON" || name == "OFF"),
+            "the Spanish window uses its own words: {all:?}"
+        );
     }
 
     #[test]

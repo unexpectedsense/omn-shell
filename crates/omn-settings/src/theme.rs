@@ -145,8 +145,8 @@ pub(crate) fn colors(dark: bool, blur: bool, palette: &Palette) -> Colors {
             sidebar_border: oklcha(0.42, 0.014, 255.0, 0.28),
             tile_fill: oklcha(0.27, 0.012, 255.0, 0.72),
             tile_border: oklcha(0.46, 0.014, 252.0, 0.36),
-            row_hover: Color::WHITE.alpha(0.07),
-            row_selected: accent.alpha(0.28),
+            row_hover: Color::WHITE.alpha(0.04),
+            row_selected: accent.alpha(0.07),
             text: oklcha(0.96, 0.005, 255.0, 1.0),
             muted: oklcha(0.77, 0.008, 255.0, 0.82),
             heading: oklcha(0.99, 0.003, 255.0, 1.0),
@@ -181,8 +181,8 @@ pub(crate) fn colors(dark: bool, blur: bool, palette: &Palette) -> Colors {
             sidebar_border: oklcha(0.66, 0.008, 255.0, 0.30),
             tile_fill: oklcha(1.0, 0.0, 255.0, 0.85),
             tile_border: oklcha(0.74, 0.008, 255.0, 0.40),
-            row_hover: Color::BLACK.alpha(0.05),
-            row_selected: accent.alpha(0.20),
+            row_hover: Color::BLACK.alpha(0.03),
+            row_selected: accent.alpha(0.055),
             text: oklcha(0.22, 0.012, 255.0, 1.0),
             muted: oklcha(0.45, 0.012, 255.0, 0.92),
             heading: oklcha(0.16, 0.012, 255.0, 1.0),
@@ -201,8 +201,9 @@ pub(crate) fn colors(dark: bool, blur: bool, palette: &Palette) -> Colors {
     }
 }
 
-/// The built-in sidebar tint when the palette omits `sidebar_fill`, or the configured colour
-/// with the sidebar's glass alpha when its hex carries no alpha of its own.
+/// The built-in sidebar tint when the palette omits `sidebar_fill` — the main pane's tint shifted
+/// slightly cooler and lighter — or the configured colour with the sidebar's glass alpha when its
+/// hex carries no alpha of its own.
 fn sidebar_tint(palette: &Palette, dark: bool, blur: bool) -> Color {
     let alpha = match (dark, blur) {
         (true, true) => 0.65,
@@ -210,13 +211,26 @@ fn sidebar_tint(palette: &Palette, dark: bool, blur: bool) -> Color {
         (false, true) => 0.70,
         (false, false) => 0.98,
     };
+    // The sidebar is the outer tint shifted slightly cooler and lighter so the two panes stay
+    // related without reading as the same glass.
+    const SIDEBAR_LIGHT_DELTA: f32 = 0.055;
+    const SIDEBAR_CHROMA_DELTA: f32 = 0.004;
+    const SIDEBAR_HUE_SHIFT: f32 = -7.0;
     match palette.sidebar_fill {
         Some(color) if color.a < 1.0 => color,
         Some(color) => color.alpha(alpha),
-        None if dark && blur => oklcha(0.395, 0.021, 224.0, alpha),
-        None if dark => oklcha(0.190, 0.012, 252.0, alpha),
-        None if blur => oklcha(0.900, 0.010, 235.0, alpha),
-        None => oklcha(0.950, 0.006, 255.0, alpha),
+        None if dark => oklcha(
+            0.205 + SIDEBAR_LIGHT_DELTA,
+            0.012 + SIDEBAR_CHROMA_DELTA,
+            255.0 + SIDEBAR_HUE_SHIFT,
+            alpha,
+        ),
+        None => oklcha(
+            0.975 - SIDEBAR_LIGHT_DELTA,
+            0.003 + SIDEBAR_CHROMA_DELTA,
+            255.0 + SIDEBAR_HUE_SHIFT,
+            alpha,
+        ),
     }
 }
 
