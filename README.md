@@ -159,11 +159,12 @@ unknown verbs). Without a runtime folder the window still opens and the failure 
   `Selected monitors` with a checklist of the start-up displays. Unnamed displays are shown
   disabled under `Selected monitors`; stored names that are not currently attached appear checked
   as `Not connected` and are preserved until unchecked. Empty and disconnected states explain
-  that the bar and dock will be hidden. Every press updates the window immediately and queues a
-  save; the save worker edits only `monitors.mode` and `monitors.selected` in both `dock.jsonc`
-  and the bar's `settings.jsonc`, preflighting both from the documented defaults when a file is
-  missing. If either file is malformed or an edit fails, neither is written and the inline error
-  names the failing path; a failed second rename restores the first file best-effort.
+  that the bar and dock will be hidden. The `Show dots` and `Show tooltip` switches edit
+  `dots.show` and `tooltip.enabled` in `dock.jsonc`. Every press updates the window immediately
+  and queues a save; the save worker edits only the changed leaves in `dock.jsonc` and/or
+  `settings.jsonc`, preflighting both from the documented defaults when a file is missing. If
+  either file is malformed or an edit fails, neither is written and the inline error names the
+  failing path; a failed second rename restores the first file best-effort.
 - **Bar page**: the `Thick borders` switch writes `thick_borders` and the `Language` selector
   writes `language` in the bar's `settings.jsonc` with the same targeted edit. The selector lists
   `Automatic` plus every discovered catalog; a saved code with no catalog stays visible as an

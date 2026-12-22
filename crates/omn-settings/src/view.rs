@@ -20,7 +20,7 @@ const SMALL: TextStyle = TextStyle::new(10.5, 400.0).family(Family::Named("Inter
 const HINT: TextStyle = TextStyle::new(11.0, 400.0).family(Family::Named("Inter"));
 /// The Lens placeholder: large and light, so the variable Inter face supplies the thin weight.
 const COMING_SOON: TextStyle =
-    TextStyle::new(36.0, 300.0).family(Family::Named("Inter Variable, Inter"));
+    TextStyle::new(36.0, 100.0).family(Family::Named("Inter Variable, Inter"));
 
 /// Room around the card for its shadow, in points. The shadow spends its whole falloff inside
 /// this margin so it never meets the window edge.
@@ -124,7 +124,7 @@ fn header(s: &App, c: &Colors) -> El {
         .label("Close")
         .no_window_drag()
         .on_press_tx(|_: &mut App, tx| tx.close_window())
-        .child(text("×").font(TITLE).color(c.text));
+        .child(icons::close(c.text.alpha(0.60)));
     row()
         .key("settings-header")
         .w_full()
@@ -147,7 +147,7 @@ fn nav_row(s: &App, c: &Colors, page: Page, label: &str, key: &str) -> El {
     let mut item = row()
         .key(key)
         .w_full()
-        .h(30.0)
+        .py(4.0)
         .px(10.0)
         .gap(8.0)
         .items_center()
@@ -168,7 +168,7 @@ fn nav_row(s: &App, c: &Colors, page: Page, label: &str, key: &str) -> El {
     item.child(icons::view(icon, color)).child(
         text(label)
             .font(if active { LABEL } else { NAV_IDLE })
-            .color(color),
+            .color(color.alpha(0.85)),
     )
 }
 
@@ -251,7 +251,42 @@ fn dock_page(s: &App, c: &Colors) -> El {
             ));
         }
     }
+    page = page
+        .child(switch_tile(
+            "dots-switch",
+            "Show dots",
+            s.dots,
+            c,
+            |state| state.toggle_dots(),
+        ))
+        .child(switch_tile(
+            "tooltip-switch",
+            "Show tooltip",
+            s.tooltip,
+            c,
+            |state| state.toggle_tooltip(),
+        ));
     page
+}
+
+fn switch_tile(
+    key: &str,
+    label: &str,
+    on: bool,
+    c: &Colors,
+    action: fn(&mut App),
+) -> El {
+    tile(
+        row()
+            .w_full()
+            .h(44.0)
+            .px(10.0)
+            .items_center()
+            .justify_between()
+            .child(text(label).font(LABEL).color(c.text))
+            .child(switch(key, label, on, c, action)),
+        c,
+    )
 }
 
 fn choice_row(
@@ -282,16 +317,10 @@ fn choice_row(
     } else {
         item = item.hover(c.row_hover);
     }
-    let dot = el()
-        .w(10.0)
-        .h(10.0)
-        .radius(5.0)
-        .border(1.5, if checked { c.accent } else { c.track_border });
-    let dot = if checked {
-        dot.child(el().absolute(2.0, 2.0).w(6.0).h(6.0).radius(3.0).fill(c.accent))
-    } else {
-        dot
-    };
+    let dot = icons::radio(
+        checked,
+        if checked { c.check_mark } else { c.track_border },
+    );
     item.child(dot).child(
         text(label)
             .font(if checked { LABEL } else { NAV_IDLE })
@@ -338,23 +367,14 @@ fn monitor_row(index: usize, info: &MonitorRow, c: &Colors) -> El {
             .items_center()
             .gap(8.0)
             .child(
-                el()
-                    .w(16.0)
-                    .h(16.0)
-                    .radius(4.0)
-                    .fill(if info.checked && !info.unnamed {
-                        c.accent
+                icons::checkbox(
+                    info.checked && !info.unnamed,
+                    if info.checked && !info.unnamed {
+                        c.check_mark
                     } else {
-                        c.tile_fill
-                    })
-                    .border(1.0, if info.checked { c.accent } else { c.track_border })
-                    .items_center()
-                    .justify_center()
-                    .child(if info.checked && !info.unnamed {
-                        text("✓").font(SMALL).color(c.knob)
-                    } else {
-                        text("").font(SMALL)
-                    }),
+                        c.track_border
+                    },
+                ),
             )
             .child(text(label).font(if info.checked { LABEL } else { NAV_IDLE }).color(if info.unnamed {
                 c.muted
@@ -376,7 +396,13 @@ fn bar_page(s: &App, c: &Colors) -> El {
             .items_center()
             .justify_between()
             .child(text("Thick borders").font(LABEL).color(c.text))
-            .child(switch(s.thick_borders, c)),
+            .child(switch(
+                "thick-borders-switch",
+                "Thick borders",
+                s.thick_borders,
+                c,
+                |state| state.toggle_thick_borders(),
+            )),
         c,
     );
 
@@ -401,10 +427,10 @@ fn bar_page(s: &App, c: &Colors) -> El {
         .child(tile(languages, c))
 }
 
-fn switch(on: bool, c: &Colors) -> El {
+fn switch(key: &str, label: &str, on: bool, c: &Colors, action: fn(&mut App)) -> El {
     let knob_x = if on { 44.0 - 2.0 - 14.0 } else { 2.0 };
     el()
-        .key("thick-borders-switch")
+        .key(key)
         .w(44.0)
         .h(18.0)
         .radius(9.0)
@@ -415,9 +441,9 @@ fn switch(on: bool, c: &Colors) -> El {
         .focusable(true)
         .focus_ring(1.5, 2.0, c.accent)
         .role("switch")
-        .label("Thick borders")
+        .label(label)
         .checked(on)
-        .on_press(|state: &mut App| state.toggle_thick_borders())
+        .on_press(action)
         .child(
             el()
                 .absolute(knob_x, 2.0)
@@ -460,18 +486,10 @@ fn language_row(choice: LangChoice, c: &Colors) -> El {
     if !choice.available {
         right = right.child(text("Unavailable").font(SMALL).color(c.muted));
     }
-    right = right.child(
-        el()
-            .w(10.0)
-            .h(10.0)
-            .radius(5.0)
-            .border(1.5, if choice.checked { c.accent } else { c.track_border })
-            .child(if choice.checked {
-                el().absolute(2.0, 2.0).w(6.0).h(6.0).radius(3.0).fill(c.accent)
-            } else {
-                el()
-            }),
-    );
+    right = right.child(icons::radio(
+        choice.checked,
+        if choice.checked { c.check_mark } else { c.track_border },
+    ));
     item.child(
         text(label)
             .font(if choice.checked {
@@ -752,6 +770,29 @@ mod tests {
         assert_eq!(rt.state.page, Page::Lens);
         let all = names(&rt);
         assert!(all.iter().any(|name| name == "coming soon"), "{all:?}");
+    }
+
+    #[test]
+    fn dock_switches_toggle_dots_and_tooltip() {
+        let mut rt = runtime(app());
+        let nodes = tree(&rt);
+        assert_eq!(find(&nodes, "switch", "Show dots").checked, Some(true));
+        assert_eq!(find(&nodes, "switch", "Show tooltip").checked, Some(true));
+
+        click(&mut rt, "dots-switch");
+        assert!(!rt.state.dots);
+        assert_eq!(
+            find(&tree(&rt), "switch", "Show dots").checked,
+            Some(false)
+        );
+
+        click(&mut rt, "tooltip-switch");
+        assert!(!rt.state.tooltip);
+        assert_eq!(
+            find(&tree(&rt), "switch", "Show tooltip").checked,
+            Some(false)
+        );
+        assert!(!rt.state.tooltip && !rt.state.dots);
     }
 
     #[test]

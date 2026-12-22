@@ -27,6 +27,8 @@ pub(crate) enum JobKind {
     Monitors,
     ThickBorders,
     Language,
+    Dots,
+    Tooltip,
 }
 
 /// One save request, carrying the generation it was queued at.
@@ -44,6 +46,14 @@ pub(crate) enum Job {
         generation: u64,
         value: String,
     },
+    Dots {
+        generation: u64,
+        value: bool,
+    },
+    Tooltip {
+        generation: u64,
+        value: bool,
+    },
 }
 
 impl Job {
@@ -51,7 +61,9 @@ impl Job {
         match self {
             Job::Monitors { generation, .. }
             | Job::ThickBorders { generation, .. }
-            | Job::Language { generation, .. } => *generation,
+            | Job::Language { generation, .. }
+            | Job::Dots { generation, .. }
+            | Job::Tooltip { generation, .. } => *generation,
         }
     }
 }
@@ -63,6 +75,8 @@ pub(crate) enum Saved {
     Monitors(Monitors),
     ThickBorders(bool),
     Language(String),
+    Dots(bool),
+    Tooltip(bool),
 }
 
 /// What the worker reports for one job.
@@ -222,8 +236,28 @@ pub(crate) fn save_bar_key_with(
     key: &str,
     value: &Value,
 ) -> Result<(), SaveError> {
+    save_key_with(fs, path, key, value, defaults::BAR_SETTINGS)
+}
+
+/// Save one leaf key in the dock configuration file, with the same contract as the bar key.
+pub(crate) fn save_dock_key_with(
+    fs: &impl Fs,
+    path: &Path,
+    key: &str,
+    value: &Value,
+) -> Result<(), SaveError> {
+    save_key_with(fs, path, key, value, defaults::DOCK)
+}
+
+fn save_key_with(
+    fs: &impl Fs,
+    path: &Path,
+    key: &str,
+    value: &Value,
+    default_text: &str,
+) -> Result<(), SaveError> {
     let previous = read_previous(fs, path)?;
-    let text = previous.as_deref().unwrap_or(defaults::BAR_SETTINGS);
+    let text = previous.as_deref().unwrap_or(default_text);
     let edited = set_path(text, key, value)
         .ok_or_else(|| SaveError::at(path, format!("could not edit `{key}`")))?;
     validate_object(&edited, path)?;
@@ -276,6 +310,28 @@ fn run_job_with(
                 )),
             };
             (JobKind::Language, result)
+        }
+        Job::Dots { value, .. } => {
+            let result = match dock {
+                Some(dock) => save_dock_key_with(fs, dock, "dots.show", &Value::Bool(value))
+                    .map(|()| Saved::Dots(value)),
+                None => Err(SaveError::plain(
+                    "no settings paths available (HOME is not set)",
+                )),
+            };
+            (JobKind::Dots, result)
+        }
+        Job::Tooltip { value, .. } => {
+            let result = match dock {
+                Some(dock) => {
+                    save_dock_key_with(fs, dock, "tooltip.enabled", &Value::Bool(value))
+                        .map(|()| Saved::Tooltip(value))
+                }
+                None => Err(SaveError::plain(
+                    "no settings paths available (HOME is not set)",
+                )),
+            };
+            (JobKind::Tooltip, result)
         }
     };
     let outcome = match result {
@@ -768,6 +824,96 @@ mod tests {
     }
 
     #[test]
+    fn failing_dock_switches_restore_only_their_own_field() {
+        let mut state = app();
+        state.toggle_dots();
+        state.toggle_tooltip();
+        assert_eq!(state.generation, 2);
+        assert!(!state.dots && !state.tooltip);
+        assert!(state.apply_completion(Completion {
+            generation: 2,
+            outcome: Outcome::Failed {
+                kind: JobKind::Tooltip,
+                error: "/tmp/dock.jsonc: could not edit `tooltip.enabled`".to_owned(),
+            },
+        }));
+        assert!(!state.dots, "dots stays as chosen");
+        assert!(state.tooltip, "only tooltip restores");
+        assert!(state.error.is_some());
+    }
+
+    #[test]
+    fn dock_switch_key_saves_preserve_comments_and_create_defaults() {
+        let dir = temp_dir("docksave");
+        let dock = dir.join("dock.jsonc");
+        std::fs::write(
+            &dock,
+            r##"{
+  // keep this dock comment
+  "pinnedApps": [{ "id": "org.example.App" }],
+  "dots": {
+    // the dots comment
+    "show": true
+  },
+  "tooltip": { "enabled": true },
+  "future": 7
+}
+"##,
+        )
+        .unwrap();
+        save_dock_key_with(&RealFs, &dock, "dots.show", &Value::Bool(false)).unwrap();
+        let text = std::fs::read_to_string(&dock).unwrap();
+        assert!(text.contains("// keep this dock comment"));
+        assert!(text.contains("// the dots comment"));
+        assert!(text.contains("\"pinnedApps\": [{ \"id\": \"org.example.App\" }]"));
+        assert!(text.contains("\"future\": 7"));
+        assert!(text.contains("\"show\": false"));
+        assert!(text.contains("\"enabled\": true"));
+
+        let fresh = dir.join("fresh.jsonc");
+        save_dock_key_with(&RealFs, &fresh, "tooltip.enabled", &Value::Bool(false)).unwrap();
+        let fresh_text = std::fs::read_to_string(&fresh).unwrap();
+        assert!(fresh_text.contains("\"pinnedApps\""));
+        assert!(fresh_text.contains("\"show\": true"));
+        assert!(fresh_text.contains("\"enabled\": false"));
+        std::fs::remove_dir_all(&dir).unwrap_or(());
+    }
+
+    #[test]
+    fn dock_switch_jobs_report_saved_values() {
+        let dir = temp_dir("dockjob");
+        let dock = dir.join("dock.jsonc");
+        let bar = dir.join("settings.jsonc");
+        let first = run_job_with(
+            &RealFs,
+            Some(&dock),
+            Some(&bar),
+            Job::Dots {
+                generation: 7,
+                value: false,
+            },
+        );
+        assert_eq!(first.generation, 7);
+        assert_eq!(first.outcome, Outcome::Saved(Saved::Dots(false)));
+        let second = run_job_with(
+            &RealFs,
+            Some(&dock),
+            Some(&bar),
+            Job::Tooltip {
+                generation: 8,
+                value: false,
+            },
+        );
+        assert_eq!(second.generation, 8);
+        assert_eq!(second.outcome, Outcome::Saved(Saved::Tooltip(false)));
+        let text = std::fs::read_to_string(&dock).unwrap();
+        assert!(text.contains("\"show\": false"));
+        assert!(text.contains("\"enabled\": false"));
+        assert!(text.contains("\"pinnedApps\""));
+        std::fs::remove_dir_all(&dir).unwrap_or(());
+    }
+
+    #[test]
     fn queued_actions_send_one_generation_numbered_job_each() {
         let mut state = app();
         let (sender, receiver) = mpsc::channel();
@@ -775,14 +921,20 @@ mod tests {
         state.choose_monitor_mode(omn_config::Mode::Selected);
         state.toggle_thick_borders();
         state.choose_language("es");
+        state.toggle_dots();
+        state.toggle_tooltip();
         let jobs: Vec<Job> = receiver.try_iter().collect();
-        assert_eq!(jobs.len(), 3);
+        assert_eq!(jobs.len(), 5);
         assert_eq!(jobs[0].generation(), 1);
         assert_eq!(jobs[1].generation(), 2);
         assert_eq!(jobs[2].generation(), 3);
+        assert_eq!(jobs[3].generation(), 4);
+        assert_eq!(jobs[4].generation(), 5);
         assert!(matches!(jobs[0], Job::Monitors { .. }));
         assert!(matches!(jobs[1], Job::ThickBorders { value: false, .. }));
         assert!(matches!(jobs[2], Job::Language { ref value, .. } if value == "es"));
+        assert!(matches!(jobs[3], Job::Dots { value: false, .. }));
+        assert!(matches!(jobs[4], Job::Tooltip { value: false, .. }));
     }
 
     #[test]
@@ -808,10 +960,11 @@ mod tests {
         assert!(watcher.poll().is_none());
         // An external edit changes the stamp and is reported.
         std::thread::sleep(Duration::from_millis(5));
-        let external = r#"{"monitors":{"mode":"selected","selected":["HDMI-A-1"]}}"#;
+        let external = r#"{"monitors":{"mode":"selected","selected":["HDMI-A-1"]},"dots":{"show":false},"tooltip":{"enabled":false}}"#;
         std::fs::write(&dock, external).unwrap();
         let state = watcher.poll().expect("the external edit is seen");
         assert_eq!(state.monitors.selected, vec!["HDMI-A-1"]);
+        assert!(!state.dots && !state.tooltip);
         assert!(state.warnings.is_empty());
         assert!(watcher.poll().is_none());
         std::fs::remove_dir_all(&dir).unwrap_or(());
@@ -826,6 +979,8 @@ mod tests {
             monitors: selected(&["DP-9"]),
             thick_borders: false,
             language: "es".to_owned(),
+            dots: false,
+            tooltip: false,
             warnings: Vec::new(),
         };
         // A watcher read from before the press (generation 0) must not clobber the local choice.

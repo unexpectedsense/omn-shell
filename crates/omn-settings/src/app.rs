@@ -89,6 +89,9 @@ pub(crate) struct App {
     /// The displayed bar preferences.
     pub(crate) thick_borders: bool,
     pub(crate) language: String,
+    /// The displayed dock preferences.
+    pub(crate) dots: bool,
+    pub(crate) tooltip: bool,
     /// Discovered catalog metadata (code and display name), in the bar's order.
     pub(crate) catalogs: Vec<CatalogMeta>,
     /// The optional colour overrides from `colors.jsonc`; empty keeps the built-in palette.
@@ -97,6 +100,8 @@ pub(crate) struct App {
     pub(crate) saved_monitors: Monitors,
     pub(crate) saved_thick_borders: bool,
     pub(crate) saved_language: String,
+    pub(crate) saved_dots: bool,
+    pub(crate) saved_tooltip: bool,
     /// Inline save error, naming the failing path when there is one.
     pub(crate) error: Option<String>,
     /// Monotonic save generation; stale worker completions are ignored.
@@ -127,6 +132,10 @@ impl App {
             thick_borders,
             saved_language: language.clone(),
             language,
+            dots: true,
+            tooltip: true,
+            saved_dots: true,
+            saved_tooltip: true,
             catalogs,
             palette: Palette::default(),
             error: None,
@@ -165,13 +174,17 @@ impl App {
         let disk = read_disk_from_paths(dock_path, bar_path);
         warnings.extend(disk.warnings.clone());
         let metas = catalogs(catalog_dir, &mut warnings);
-        let app = Self::from_parts(
+        let mut app = Self::from_parts(
             displays,
             disk.monitors,
             disk.thick_borders,
             disk.language,
             metas,
         );
+        app.dots = disk.dots;
+        app.saved_dots = disk.dots;
+        app.tooltip = disk.tooltip;
+        app.saved_tooltip = disk.tooltip;
         (app, warnings)
     }
 
@@ -212,6 +225,18 @@ impl App {
         self.queue_job(JobKind::ThickBorders);
     }
 
+    /// Flip the dock's running-app dots preference.
+    pub(crate) fn toggle_dots(&mut self) {
+        self.dots = !self.dots;
+        self.queue_job(JobKind::Dots);
+    }
+
+    /// Flip the dock's hover-label preference.
+    pub(crate) fn toggle_tooltip(&mut self) {
+        self.tooltip = !self.tooltip;
+        self.queue_job(JobKind::Tooltip);
+    }
+
     /// Choose one language catalog (or `auto`).
     pub(crate) fn choose_language(&mut self, code: &str) {
         if (code == "auto" || self.catalogs.iter().any(|meta| meta.code == code))
@@ -247,6 +272,14 @@ impl App {
                 generation,
                 value: self.language.clone(),
             },
+            JobKind::Dots => Job::Dots {
+                generation,
+                value: self.dots,
+            },
+            JobKind::Tooltip => Job::Tooltip {
+                generation,
+                value: self.tooltip,
+            },
         };
         if sender.send(job).is_err() {
             eprintln!("omn-settings: the save worker is not running");
@@ -263,6 +296,8 @@ impl App {
                         Saved::Monitors(value) => self.saved_monitors = value,
                         Saved::ThickBorders(value) => self.saved_thick_borders = value,
                         Saved::Language(value) => self.saved_language = value,
+                        Saved::Dots(value) => self.saved_dots = value,
+                        Saved::Tooltip(value) => self.saved_tooltip = value,
                     }
                     self.saved_generation = completion.generation;
                 }
@@ -282,6 +317,12 @@ impl App {
                     }
                     JobKind::Language => {
                         self.language = self.saved_language.clone();
+                    }
+                    JobKind::Dots => {
+                        self.dots = self.saved_dots;
+                    }
+                    JobKind::Tooltip => {
+                        self.tooltip = self.saved_tooltip;
                     }
                 }
                 self.error = Some(error);
@@ -313,6 +354,16 @@ impl App {
         if self.language != state.language || self.saved_language != state.language {
             self.language = state.language.clone();
             self.saved_language = state.language.clone();
+            changed = true;
+        }
+        if self.dots != state.dots || self.saved_dots != state.dots {
+            self.dots = state.dots;
+            self.saved_dots = state.dots;
+            changed = true;
+        }
+        if self.tooltip != state.tooltip || self.saved_tooltip != state.tooltip {
+            self.tooltip = state.tooltip;
+            self.saved_tooltip = state.tooltip;
             changed = true;
         }
         if changed && self.error.take().is_some() {
@@ -475,44 +526,97 @@ pub(crate) struct DiskState {
     pub(crate) monitors: Monitors,
     pub(crate) thick_borders: bool,
     pub(crate) language: String,
+    pub(crate) dots: bool,
+    pub(crate) tooltip: bool,
     pub(crate) warnings: Vec<String>,
 }
 
-/// Read the shared monitor selection with the precedence dock → bar → default, plus the bar's
-/// thick-borders and language values. Malformed JSONC falls through for display and is warned.
+/// Read the what the settings window displays: the shared monitor selection with the precedence
+/// dock → bar → default, the dock's dots/tooltip switches, and the bar's thick-borders and
+/// language values. Malformed JSONC falls through for display and is warned.
 pub(crate) fn read_disk_from_paths(dock_path: Option<&Path>, bar_path: Option<&Path>) -> DiskState {
     let mut warnings = Vec::new();
-    let dock_monitors = read_monitors_file(dock_path, &mut warnings);
+    let dock = read_dock_settings(dock_path, &mut warnings);
     let bar = read_bar_settings(bar_path, &mut warnings);
     DiskState {
-        monitors: dock_monitors.or(bar.monitors).unwrap_or_default(),
+        monitors: dock.monitors.or(bar.monitors).unwrap_or_default(),
         thick_borders: bar.thick,
         language: bar.language,
+        dots: dock.dots,
+        tooltip: dock.tooltip,
         warnings,
     }
 }
 
-/// Read the `monitors` value out of one JSONC file, returning `None` when the file is missing,
-/// malformed, or has no key. Malformed JSONC is reported and falls through to the next source.
-fn read_monitors_file(path: Option<&Path>, warnings: &mut Vec<String>) -> Option<Monitors> {
-    let path = path?;
+#[derive(Default)]
+struct DockSettings {
+    monitors: Option<Monitors>,
+    dots: bool,
+    tooltip: bool,
+}
+
+/// Read the `monitors`, `dots.show` and `tooltip.enabled` values out of the dock file. Missing
+/// values keep the documented defaults (monitors fall through to the bar; both switches true).
+fn read_dock_settings(path: Option<&Path>, warnings: &mut Vec<String>) -> DockSettings {
+    let defaults = || DockSettings {
+        monitors: None,
+        dots: true,
+        tooltip: true,
+    };
+    let Some(path) = path else {
+        return defaults();
+    };
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return defaults(),
         Err(err) => {
             warnings.push(format!("{}: {err}", path.display()));
-            return None;
+            return defaults();
         }
     };
-    match Monitors::parse_file(&text, &path.display().to_string()) {
-        Ok(Some((monitors, parse_warnings))) => {
-            warnings.extend(parse_warnings);
-            Some(monitors)
+    let value: Value = match serde_json::from_str(&jsonc::normalize(&text)) {
+        Ok(value) => value,
+        Err(err) => {
+            warnings.push(format!("{}: not valid JSON ({err})", path.display()));
+            return defaults();
         }
-        Ok(None) => None,
-        Err(why) => {
-            warnings.push(why);
-            None
+    };
+    let Some(object) = value.as_object() else {
+        warnings.push(format!("{}: not a JSON object", path.display()));
+        return defaults();
+    };
+    let mut settings = defaults();
+    settings.monitors = object
+        .get("monitors")
+        .map(|value| Monitors::from_value(value, "monitors", warnings));
+    settings.dots = nested_bool(object, "dots", "show", true, warnings);
+    settings.tooltip = nested_bool(object, "tooltip", "enabled", true, warnings);
+    settings
+}
+
+fn nested_bool(
+    object: &serde_json::Map<String, Value>,
+    section: &str,
+    key: &str,
+    default: bool,
+    warnings: &mut Vec<String>,
+) -> bool {
+    let section_object = match object.get(section) {
+        None => return default,
+        Some(Value::Object(object)) => object,
+        Some(_) => {
+            warnings.push(format!("`{section}` is not an object; keeping the default"));
+            return default;
+        }
+    };
+    match section_object.get(key) {
+        None => default,
+        Some(Value::Bool(value)) => *value,
+        Some(_) => {
+            warnings.push(format!(
+                "`{section}.{key}` is not a boolean; keeping the default"
+            ));
+            default
         }
     }
 }
@@ -713,6 +817,37 @@ mod tests {
         assert_eq!(state.language, "es");
         state.choose_language("auto");
         assert_eq!(state.language, "auto");
+    }
+
+    #[test]
+    fn dock_dots_and_tooltip_are_read_with_defaults_and_warnings() {
+        let dir = temp_dir("dockprefs");
+        let dock = dir.join("dock.jsonc");
+        let bar = dir.join("settings.jsonc");
+        std::fs::write(
+            &dock,
+            r#"{"dots":{"show":false},"tooltip":{"enabled":false},"monitors":{"mode":"all","selected":[]}}"#,
+        )
+        .unwrap();
+        let (state, warnings) =
+            App::load_from_paths(displays(), Some(&dock), Some(&bar), None);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(!state.dots);
+        assert!(!state.tooltip);
+
+        std::fs::write(&dock, r#"{"dots":{"show":"yes"},"tooltip":3}"#).unwrap();
+        let (state, warnings) =
+            App::load_from_paths(displays(), Some(&dock), Some(&bar), None);
+        assert!(state.dots, "an invalid dots value keeps the default");
+        assert!(state.tooltip, "a non-object tooltip keeps the default");
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+
+        std::fs::remove_file(&dock).unwrap();
+        let (state, warnings) =
+            App::load_from_paths(displays(), Some(&dock), Some(&bar), None);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(state.dots && state.tooltip, "a missing file keeps both defaults");
+        std::fs::remove_dir_all(&dir).unwrap_or(());
     }
 
     #[test]

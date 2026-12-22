@@ -13,8 +13,9 @@ items `items.jsonc` adds. `omn-dock` is a bottom dock for the same compositor: o
 display, a centred pill that magnifies under the pointer and draws the pinned apps' icons, the
 synthetic separator and message, and the unpinned running apps after them, with monitor masking,
 manual visibility and clock-driven auto-hide. `omn-settings` is the shared settings window: the
-`Dock` page edits the monitor selection in both files, the `Bar` page edits `thick_borders` and
-`language`, and a single save worker preflights and rewrites the files atomically.
+`Dock` page edits the monitor selection in both files and `dots.show`/`tooltip.enabled` in
+`dock.jsonc`, the `Bar` page edits `thick_borders` and `language`, and a single save worker
+preflights and rewrites the files atomically.
 
 - Rust 2024; `rust-toolchain.toml` pins 1.99.1.
 - Runtime dependencies are `rune`, `serde_json` and `zbus` (the bar additionally pulls in the
@@ -115,7 +116,8 @@ component.
 - `crates/omn-settings/src/` — `main.rs` (client mode, window/focus setup, activation socket),
   `socket.rs` (single-instance `focus` socket), `app.rs` (page state, monitor rows, language
   choices, completion/external refresh and the action queue), `view.rs` (the glass Control Center
-  layout and accessibility names), `theme.rs` (light/dark slate palette and the 12/8/6 radii),
+  layout and accessibility names), `theme.rs` (light/dark slate palette, optional sidebar palette
+  and radii), `icons.rs` (Rune-drawn sidebar, checkbox, radio and close glyphs),
   `worker.rs` (generation-numbered save jobs, two-file preflight transaction with rollback and the
   2 s watcher), `previews.rs` (headless scenes).
 - `docs/superpowers/plans/` — plans; `design/` — design notes; `docs/architecture.md` — the layer
@@ -199,8 +201,8 @@ component.
 sound, apps, items and `settings.jsonc` (`thick_borders`, `language`, `monitors`). JSONC; the first
 run writes defaults; most files reload while the bar runs (`sound.jsonc` is read at start-up).
 Invalid values warn and keep the default. `omn-settings` edits `thick_borders`/`language` and the
-monitor block in `settings.jsonc` and `dock.jsonc` with targeted edits preserving comments and
-unknown keys.
+monitor block in `settings.jsonc`, and the monitor block plus `dots.show`/`tooltip.enabled` in
+`dock.jsonc`, with targeted edits preserving comments and unknown keys.
 
 `~/.config/omynix/apps/omn-dock/dock.jsonc`, overridable with `OMN_DOCK_CONFIG`: `pinnedApps`
 (ordered `{ id, cmd? }`, 0..=60; the dock hides only when there is neither a pin nor an open
