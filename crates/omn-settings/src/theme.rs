@@ -8,8 +8,11 @@ use rune::{Color, oklcha};
 use serde_json::Value;
 
 /// The outer glass card, grouped tiles and switches/rows/controls.
-pub(crate) const OUTER_RADIUS: f32 = 12.0;
-pub(crate) const TILE_RADIUS: f32 = 8.0;
+pub(crate) const OUTER_RADIUS: f32 = 5.0;
+pub(crate) const TILE_RADIUS: f32 = 4.0;
+/// The sidebar rows' hover/selected pill: half the control radius, so the wider wash reads
+/// as a soft band instead of a rounded button.
+pub(crate) const NAV_RADIUS: f32 = 2.0;
 pub(crate) const CONTROL_RADIUS: f32 = 6.0;
 
 /// The settings palette folder under `apps/` and the variable that overrides its file path.
@@ -104,7 +107,6 @@ pub(crate) struct Colors {
     pub(crate) muted: Color,
     pub(crate) heading: Color,
     pub(crate) accent: Color,
-    pub(crate) accent_soft: Color,
     pub(crate) divider: Color,
     pub(crate) track_off: Color,
     pub(crate) track_on: Color,
@@ -145,7 +147,6 @@ pub(crate) fn colors(dark: bool, blur: bool, palette: &Palette) -> Colors {
             muted: oklcha(0.77, 0.008, 255.0, 0.82),
             heading: oklcha(0.99, 0.003, 255.0, 1.0),
             accent,
-            accent_soft: accent.alpha(0.22),
             divider: Color::WHITE.alpha(0.12),
             track_off: oklcha(0.38, 0.012, 255.0, 1.0),
             track_on: accent,
@@ -181,7 +182,6 @@ pub(crate) fn colors(dark: bool, blur: bool, palette: &Palette) -> Colors {
             muted: oklcha(0.45, 0.012, 255.0, 0.92),
             heading: oklcha(0.16, 0.012, 255.0, 1.0),
             accent,
-            accent_soft: accent.alpha(0.16),
             divider: Color::BLACK.alpha(0.10),
             track_off: oklcha(0.79, 0.008, 255.0, 1.0),
             track_on: accent,

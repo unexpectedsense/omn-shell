@@ -12,6 +12,8 @@ const TITLE: TextStyle = TextStyle::new(16.0, 700.0).family(Family::Named("Inter
 const PAGE_TITLE: TextStyle = TextStyle::new(21.0, 700.0).family(Family::Named("Inter"));
 const SECTION: TextStyle = TextStyle::new(11.0, 600.0).family(Family::Named("Inter"));
 const LABEL: TextStyle = TextStyle::new(12.0, 500.0).family(Family::Named("Inter"));
+/// Inactive sidebar rows: about 20% smaller than the selected row's `LABEL` size.
+const NAV_IDLE: TextStyle = TextStyle::new(9.6, 500.0).family(Family::Named("Inter"));
 const VALUE: TextStyle = TextStyle::new(11.5, 400.0).family(Family::Named("Inter"));
 const SMALL: TextStyle = TextStyle::new(10.5, 400.0).family(Family::Named("Inter"));
 const HINT: TextStyle = TextStyle::new(11.0, 400.0).family(Family::Named("Inter"));
@@ -43,9 +45,9 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
         .key("settings-sidebar")
         .w(SIDEBAR_W)
         .h_full()
-        .px(12.0)
+        .px(4.0)
         .py(14.0)
-        .gap(4.0)
+        .gap(2.0)
         .corners([theme::OUTER_RADIUS, 0.0, 0.0, theme::OUTER_RADIUS])
         .fill(c.sidebar_fill)
         .gradient(c.sidebar_sheen, Color::TRANSPARENT)
@@ -108,9 +110,6 @@ fn header(s: &App, c: &Colors) -> El {
         .radius(theme::CONTROL_RADIUS)
         .items_center()
         .justify_center()
-        .fill(c.tile_fill)
-        .border(1.0, c.tile_border)
-        .hover(c.row_hover)
         .hit()
         .cursor(Cursor::Pointer)
         .focusable(true)
@@ -135,10 +134,10 @@ fn nav_row(s: &App, c: &Colors, page: Page, label: &str, key: &str) -> El {
     let mut item = row()
         .key(key)
         .w_full()
-        .h(34.0)
+        .h(30.0)
         .px(10.0)
         .items_center()
-        .radius(theme::CONTROL_RADIUS)
+        .radius(theme::NAV_RADIUS)
         .hit()
         .cursor(Cursor::Pointer)
         .focusable(true)
@@ -148,15 +147,13 @@ fn nav_row(s: &App, c: &Colors, page: Page, label: &str, key: &str) -> El {
         .checked(active)
         .on_press(move |state: &mut App| state.set_page(page));
     if active {
-        item = item
-            .fill(c.row_selected)
-            .border(1.0, c.accent_soft);
+        item = item.fill(c.row_selected);
     } else {
         item = item.hover(c.row_hover);
     }
     item.child(
         text(label)
-            .font(LABEL)
+            .font(if active { LABEL } else { NAV_IDLE })
             .color(if active { c.heading } else { c.text }),
     )
 }
@@ -183,7 +180,7 @@ fn dock_page(s: &App, c: &Colors) -> El {
     let mode_tile = tile(
         col()
             .w_full()
-            .gap(4.0)
+            .gap(2.0)
             .child(choice_row(
                 "monitors-all",
                 "All monitors",
@@ -253,11 +250,11 @@ fn choice_row(
     let mut item = row()
         .key(key)
         .w_full()
-        .h(34.0)
+        .h(30.0)
         .px(10.0)
         .items_center()
         .gap(8.0)
-        .radius(theme::CONTROL_RADIUS)
+        .radius(theme::NAV_RADIUS)
         .hit()
         .cursor(Cursor::Pointer)
         .focusable(true)
@@ -267,7 +264,7 @@ fn choice_row(
         .checked(checked)
         .on_press(action);
     if checked {
-        item = item.fill(c.row_selected).border(1.0, c.accent_soft);
+        item = item.fill(c.row_selected);
     } else {
         item = item.hover(c.row_hover);
     }
@@ -281,8 +278,11 @@ fn choice_row(
     } else {
         dot
     };
-    item.child(dot)
-        .child(text(label).font(LABEL).color(if checked { c.heading } else { c.text }))
+    item.child(dot).child(
+        text(label)
+            .font(if checked { LABEL } else { NAV_IDLE })
+            .color(if checked { c.heading } else { c.text }),
+    )
 }
 
 fn monitor_row(index: usize, info: &MonitorRow, c: &Colors) -> El {
@@ -290,11 +290,11 @@ fn monitor_row(index: usize, info: &MonitorRow, c: &Colors) -> El {
     let mut item = row()
         .key(format!("monitor-row-{index}"))
         .w_full()
-        .h(34.0)
+        .h(30.0)
         .px(10.0)
         .items_center()
         .justify_between()
-        .radius(theme::CONTROL_RADIUS)
+        .radius(theme::NAV_RADIUS)
         .role("checkbox")
         .label(label.clone())
         .checked(info.checked);
@@ -342,8 +342,10 @@ fn monitor_row(index: usize, info: &MonitorRow, c: &Colors) -> El {
                         text("").font(SMALL)
                     }),
             )
-            .child(text(label).font(LABEL).color(if info.unnamed {
+            .child(text(label).font(if info.checked { LABEL } else { NAV_IDLE }).color(if info.unnamed {
                 c.muted
+            } else if info.checked {
+                c.heading
             } else {
                 c.text
             })),
@@ -418,11 +420,11 @@ fn language_row(choice: LangChoice, c: &Colors) -> El {
     let mut item = row()
         .key(format!("language-{}", choice.code))
         .w_full()
-        .h(32.0)
+        .h(30.0)
         .px(10.0)
         .items_center()
         .justify_between()
-        .radius(theme::CONTROL_RADIUS)
+        .radius(theme::NAV_RADIUS)
         .role("radio")
         .label(label.clone())
         .checked(choice.checked);
@@ -438,7 +440,7 @@ fn language_row(choice: LangChoice, c: &Colors) -> El {
         item = item.disabled(true);
     }
     if choice.checked {
-        item = item.fill(c.row_selected).border(1.0, c.accent_soft);
+        item = item.fill(c.row_selected);
     }
     let mut right = row().gap(8.0).items_center();
     if !choice.available {
@@ -456,11 +458,23 @@ fn language_row(choice: LangChoice, c: &Colors) -> El {
                 el()
             }),
     );
-    item.child(text(label).font(if choice.available { LABEL } else { VALUE }).color(if choice.available {
-        c.text
-    } else {
-        c.muted
-    }))
+    item.child(
+        text(label)
+            .font(if choice.checked {
+                LABEL
+            } else if choice.available {
+                NAV_IDLE
+            } else {
+                VALUE
+            })
+            .color(if !choice.available {
+                c.muted
+            } else if choice.checked {
+                c.heading
+            } else {
+                c.text
+            }),
+    )
     .child(right)
 }
 
