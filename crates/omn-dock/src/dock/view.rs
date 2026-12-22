@@ -403,8 +403,14 @@ fn hover_label(s: &Dock, i: usize) -> Option<El> {
     let centre = g.item_center(i);
     let max_w = (g.surface_w() * 0.6).min(2.0 * centre.min(g.surface_w() - centre));
     let x = centre - max_w / 2.0;
-    let y =
-        g.window_h() - (g.pad_bottom + g.peak() + g.rise_max() + TOOLTIP_TIP_GAP + TOOLTIP_BOX_H);
+    // With Ctrl held the row rests, so the label floats one tip gap above the rest icon rather
+    // than reserving the height of a magnified peak that is not drawn.
+    let icon_top = if s.magnify_frozen {
+        g.pad_bottom + g.icon
+    } else {
+        g.pad_bottom + g.peak() + g.rise_max()
+    };
+    let y = g.window_h() - (icon_top + TOOLTIP_TIP_GAP + TOOLTIP_BOX_H);
     let fill = theme::pill(false, s.theme);
     let border = theme::border(false, s.theme);
 

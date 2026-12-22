@@ -2111,6 +2111,34 @@ fn the_hover_label_is_one_ring_that_points_at_its_icon() {
     );
 }
 
+/// Holding Ctrl keeps the row at rest and pulls the hover label down to the rest icon, instead of
+/// leaving it where a magnified peak would have reached.
+#[test]
+fn the_frozen_hover_label_sits_on_the_rest_icon_not_the_peak() {
+    let g = Geometry::from_icon_size(24.0, EXPANSION)
+        .with_items(3)
+        .with_tooltip(true);
+    let mut dock = Dock::new(g, Magnify::Full).with_apps(apps::fixtures::apps(3));
+    dock.load_icons_blocking();
+    let mut rt = runtime(dock);
+    rt.frame(0.0);
+    let y = g.headroom() + g.pill_h() / 2.0;
+    hold_ctrl(&mut rt, true);
+    rt.pointer_move(g.item_center(1), y);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.magnify_frozen, "Ctrl freezes magnification");
+    let card = rt.presented("dock-tooltip").expect("the label").0;
+    let icon = rt.presented("dock-item-1").expect("the icon").0;
+    assert!(close(icon[2], g.icon), "the icon rests under Ctrl");
+    let tip_bottom = card[1] + TOOLTIP_BOX_H;
+    assert!(
+        (tip_bottom - (icon[1] - TOOLTIP_TIP_GAP)).abs() < 0.25,
+        "the tip {tip_bottom} must land one tip gap above the rest top {}",
+        icon[1]
+    );
+    assert!(inside(card, g.surface_w(), g.window_h()));
+}
+
 /// The card owns the air above its icon: while the row is frozen the label stays hidden, and the
 /// magnified pose survives the pointer leaving for the card.
 #[test]
