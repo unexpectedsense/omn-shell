@@ -79,6 +79,12 @@ fn scene_bar_unavailable(s: &mut App) {
     s.language = "fr".to_owned();
 }
 
+fn scene_bar_open(s: &mut App) {
+    s.page = Page::Bar;
+    s.language = "es".to_owned();
+    s.language_open = true;
+}
+
 fn scene_dock_error(s: &mut App) {
     s.error = Some(
         "Could not save /home/you/.config/omynix/apps/omn-dock/dock.jsonc: malformed JSONC"
@@ -96,4 +102,5 @@ pub(crate) const SCENES: &[(&str, fn(&mut App))] = &[
     ("settings-dock-error", scene_dock_error),
     ("settings-bar", scene_bar),
     ("settings-bar-unavailable", scene_bar_unavailable),
+    ("settings-bar-open", scene_bar_open),
 ];

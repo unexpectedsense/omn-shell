@@ -36,6 +36,10 @@ const CHECKBOX_UNCHECKED: &str =
     "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z";
 const CHECKBOX_CHECKED: &str = "M20 6 9 17l-5-5";
 const RADIO_UNCHECKED: &str = "M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0Z";
+const CHEVRON_SLOT: f32 = 14.0;
+const CHEVRON_STROKE: f32 = 2.0 * CHEVRON_SLOT / GRID;
+const CHEVRON_DOWN: &str = "m6 9 6 6 6-6";
+const CHEVRON_UP: &str = "m18 15-6-6-6 6";
 const CLOSE_SLOT: f32 = 18.0;
 const CLOSE_STROKE: f32 = 2.0 * CLOSE_SLOT / GRID;
 const CLOSE_A: &str = "M18 6 6 18";
@@ -89,6 +93,12 @@ pub(crate) fn radio(checked: bool, color: Color) -> El {
     glyph(path, CHECKBOX_SLOT, CHECKBOX_STROKE, color)
 }
 
+/// The combobox chevron: Lucide's `chevron-down`, or `chevron-up` while the list is open.
+pub(crate) fn chevron(open: bool, color: Color) -> El {
+    let path = if open { CHEVRON_UP } else { CHEVRON_DOWN };
+    glyph(path, CHEVRON_SLOT, CHEVRON_STROKE, color)
+}
+
 /// The close button's Lucide `x`, drawn in an 18 pt slot.
 pub(crate) fn close(color: Color) -> El {
     let shape = Shape::new()
@@ -124,5 +134,17 @@ mod tests {
                 .view_box(GRID, GRID);
             assert!(!shape.is_empty(), "path {path:?} drew nothing");
         }
+    }
+
+    #[test]
+    fn both_chevron_states_draw_something() {
+        for path in [CHEVRON_DOWN, CHEVRON_UP] {
+            let shape = Shape::new()
+                .stroke_svg(path, CHEVRON_STROKE, LineCap::Round, Color::WHITE)
+                .view_box(GRID, GRID);
+            assert!(!shape.is_empty(), "path {path:?} drew nothing");
+        }
+        let _ = chevron(false, Color::WHITE);
+        let _ = chevron(true, Color::WHITE);
     }
 }

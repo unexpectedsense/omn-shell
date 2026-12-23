@@ -70,7 +70,7 @@ pub(crate) struct MonitorRow {
     pub(crate) checked: bool,
 }
 
-/// One row of the language selector.
+/// One choice in the language dropdown.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LangChoice {
     pub(crate) code: String,
@@ -89,6 +89,8 @@ pub(crate) struct App {
     /// The displayed bar preferences.
     pub(crate) thick_borders: bool,
     pub(crate) language: String,
+    /// Whether the language dropdown list is open.
+    pub(crate) language_open: bool,
     /// The displayed dock preferences.
     pub(crate) dots: bool,
     pub(crate) tooltip: bool,
@@ -132,6 +134,7 @@ impl App {
             thick_borders,
             saved_language: language.clone(),
             language,
+            language_open: false,
             dots: true,
             tooltip: true,
             saved_dots: true,
@@ -191,6 +194,28 @@ impl App {
     /// Switch the visible page.
     pub(crate) fn set_page(&mut self, page: Page) {
         self.page = page;
+        self.language_open = false;
+    }
+
+    /// Open the language dropdown.
+    pub(crate) fn open_language(&mut self) {
+        self.language_open = true;
+    }
+
+    /// Close the language dropdown without changing the saved value.
+    pub(crate) fn close_language(&mut self) {
+        self.language_open = false;
+    }
+
+    /// Open or close the language dropdown.
+    pub(crate) fn toggle_language(&mut self) {
+        self.language_open = !self.language_open;
+    }
+
+    /// Choose a language from the open dropdown and close it.
+    pub(crate) fn select_language(&mut self, code: &str) {
+        self.choose_language(code);
+        self.close_language();
     }
 
     /// Choose all or selected monitors. Choosing `all` keeps the remembered list untouched.
@@ -445,8 +470,8 @@ impl App {
             })
     }
 
-    /// The language selector rows: `Automatic` first, then every catalog, and an unavailable row
-    /// when the saved code names no catalog.
+    /// The language dropdown choices: `Automatic` first, then every catalog, and an unavailable
+    /// row when the saved code names no catalog.
     pub(crate) fn language_choices(&self) -> Vec<LangChoice> {
         let mut rows = vec![LangChoice {
             code: "auto".to_owned(),
@@ -884,6 +909,56 @@ mod tests {
         assert_eq!(state.language, "es");
         state.choose_language("auto");
         assert_eq!(state.language, "auto");
+    }
+
+    #[test]
+    fn language_list_starts_closed_and_toggles_without_rewriting() {
+        let mut state = app();
+        assert!(!state.language_open);
+        state.toggle_language();
+        assert!(state.language_open);
+        assert_eq!(state.language, "auto");
+        assert_eq!(state.saved_language, "auto");
+        state.toggle_language();
+        assert!(!state.language_open);
+        assert_eq!(state.language, "auto");
+    }
+
+    #[test]
+    fn closing_the_language_list_keeps_the_value() {
+        let mut state = app();
+        state.language = "es".to_owned();
+        state.open_language();
+        assert!(state.language_open);
+        state.close_language();
+        assert!(!state.language_open);
+        assert_eq!(state.language, "es");
+        assert_eq!(state.saved_language, "auto");
+    }
+
+    #[test]
+    fn selecting_a_language_closes_the_list_and_ignores_unknown_codes() {
+        let mut state = app();
+        state.open_language();
+        state.select_language("es");
+        assert_eq!(state.language, "es");
+        assert!(!state.language_open);
+        state.open_language();
+        state.select_language("fr");
+        assert_eq!(state.language, "es", "an unavailable code is never applied");
+    }
+
+    #[test]
+    fn switching_pages_closes_the_language_list() {
+        let mut state = app();
+        state.page = Page::Bar;
+        state.open_language();
+        state.set_page(Page::Bar);
+        assert!(!state.language_open);
+        state.open_language();
+        state.set_page(Page::Dock);
+        assert_eq!(state.page, Page::Dock);
+        assert!(!state.language_open);
     }
 
     #[test]

@@ -101,6 +101,9 @@ pub(crate) struct Colors {
     pub(crate) sidebar_border: Color,
     pub(crate) tile_fill: Color,
     pub(crate) tile_border: Color,
+    /// The dropdown listbox's raised fill and border, opaque enough to stay legible over content.
+    pub(crate) menu_fill: Color,
+    pub(crate) menu_border: Color,
     pub(crate) row_hover: Color,
     pub(crate) row_selected: Color,
     pub(crate) text: Color,
@@ -145,6 +148,8 @@ pub(crate) fn colors(dark: bool, blur: bool, palette: &Palette) -> Colors {
             sidebar_border: oklcha(0.42, 0.014, 255.0, 0.28),
             tile_fill: oklcha(0.27, 0.012, 255.0, 0.72),
             tile_border: oklcha(0.46, 0.014, 252.0, 0.36),
+            menu_fill: oklcha(0.235, 0.012, 255.0, 0.98),
+            menu_border: oklcha(0.50, 0.014, 252.0, 0.50),
             row_hover: Color::WHITE.alpha(0.04),
             row_selected: accent.alpha(0.07),
             text: oklcha(0.96, 0.005, 255.0, 1.0),
@@ -181,6 +186,8 @@ pub(crate) fn colors(dark: bool, blur: bool, palette: &Palette) -> Colors {
             sidebar_border: oklcha(0.66, 0.008, 255.0, 0.30),
             tile_fill: oklcha(1.0, 0.0, 255.0, 0.85),
             tile_border: oklcha(0.74, 0.008, 255.0, 0.40),
+            menu_fill: oklcha(0.995, 0.002, 255.0, 0.98),
+            menu_border: oklcha(0.72, 0.008, 255.0, 0.45),
             row_hover: Color::BLACK.alpha(0.03),
             row_selected: accent.alpha(0.055),
             text: oklcha(0.22, 0.012, 255.0, 1.0),
@@ -295,5 +302,24 @@ mod tests {
             palette_from_json(r##"{ "future_key": "#ffffff" }"##).expect("valid JSON");
         assert!(warnings.is_empty());
         assert_eq!(palette, Palette::default());
+    }
+
+    #[test]
+    fn the_dropdown_surface_is_nearly_opaque_in_both_modes() {
+        for dark in [true, false] {
+            for blur in [true, false] {
+                let c = colors(dark, blur, &Palette::default());
+                assert!(
+                    c.menu_fill.a >= 0.9,
+                    "dark={dark} blur={blur} menu fill alpha {}",
+                    c.menu_fill.a
+                );
+                assert!(
+                    c.menu_border.a > 0.0,
+                    "dark={dark} blur={blur} menu border alpha {}",
+                    c.menu_border.a
+                );
+            }
+        }
     }
 }

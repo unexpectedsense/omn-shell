@@ -167,10 +167,11 @@ unknown verbs). Without a runtime folder the window still opens and the failure 
   `settings.jsonc`, preflighting both from the documented defaults when a file is missing. If
   either file is malformed or an edit fails, neither is written and the inline error names the
   failing path; a failed second rename restores the first file best-effort.
-- **Bar page**: the `Thick borders` switch writes `thick_borders` and the `Language` selector
-  writes `language` in the bar's `settings.jsonc` with the same targeted edit. The selector lists
-  `Automatic` plus every discovered catalog; a saved code with no catalog stays visible as an
-  unavailable choice until another is selected.
+- **Bar page**: the `Thick borders` switch writes `thick_borders` and the `Language` dropdown
+  writes `language` in the bar's `settings.jsonc` with the same targeted edit. The closed
+  combobox shows the current choice; opening it lists `Automatic` plus every discovered catalog
+  in an anchored, height-capped scrollable list. A saved code with no catalog stays visible as a
+  disabled, unavailable choice until another is selected.
 
 Saving never happens on the UI thread: one worker drains generation-numbered jobs in order, a
 2 s watcher picks up external edits (pausing while a save is in flight), and stale completions

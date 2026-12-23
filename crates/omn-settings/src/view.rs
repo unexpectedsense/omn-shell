@@ -2,7 +2,8 @@
 
 use omn_config::Mode;
 use rune::{
-    Color, Cursor, Cx, El, Family, SystemMaterial, TextStyle, WindowBackdrop, col, el, row, text,
+    Align, Color, Cursor, Cx, El, Family, HasPopup, Key, KeyEvent, Mods, ScrollSpec, Side, Spring,
+    SystemMaterial, TextStyle, Tx, WindowBackdrop, col, el, row, text,
 };
 
 use crate::app::{App, LangChoice, MonitorRow, Page, SIDEBAR_W};
@@ -33,6 +34,15 @@ const SHADOW_PAD: f32 = 24.0;
 /// the halo reads as a defined edge instead of a wide, banded haze.
 const SHADOW_OFFSET_Y: f32 = 3.0;
 const SHADOW_BLUR: f32 = 14.0;
+/// The open language listbox matches the combobox trigger's width.
+const LANGUAGE_MENU_W: f32 =
+    crate::app::WIDTH - 2.0 * SHADOW_PAD - SIDEBAR_W - 2.0 * 18.0;
+/// Dropdown row height, spacing and padding.
+const LANGUAGE_ROW_H: f32 = 28.0;
+const LANGUAGE_ROW_GAP: f32 = 2.0;
+const LANGUAGE_LIST_PAD: f32 = 4.0;
+/// The open listbox's maximum height: six rows and a hint of the next.
+const LANGUAGE_LIST_MAX_H: f32 = 180.0;
 
 pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     let dark = cx.system_dark();
@@ -100,12 +110,24 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
         .border(1.0, c.outer_border);
 
     card = card.child(sidebar).child(content).child(outline);
-    col()
-        .key("settings-root")
+    let base = col()
+        .key("settings-base")
         .w_full()
         .h_full()
         .padding(SHADOW_PAD)
-        .child(card)
+        .child(card);
+
+    let mut overlays = Vec::new();
+    if s.language_open {
+        overlays.push(language_scrim());
+        overlays.push(language_listbox(s, &c));
+    }
+    el()
+        .key("settings-root")
+        .w_full()
+        .h_full()
+        .child(base)
+        .children(overlays)
 }
 
 fn header(s: &App, c: &Colors) -> El {
@@ -421,16 +443,6 @@ fn bar_page(s: &App, c: &Colors) -> El {
         c,
     );
 
-    let mut languages = col()
-        .key("language-selector")
-        .w_full()
-        .gap(2.0)
-        .role("radiogroup")
-        .label("Language");
-    for choice in s.language_choices() {
-        languages = languages.child(language_row(choice, c));
-    }
-
     col()
         .key("bar-page")
         .w_full()
@@ -439,7 +451,12 @@ fn bar_page(s: &App, c: &Colors) -> El {
         .child(section_label("Popup borders", c))
         .child(thick_tile)
         .child(section_label("Language", c))
-        .child(tile(languages, c))
+        .child(
+            col()
+                .key("language-selector")
+                .w_full()
+                .child(language_trigger(s, c)),
+        )
 }
 
 fn switch(
@@ -501,28 +518,154 @@ fn switch(
     track
 }
 
-fn language_row(choice: LangChoice, c: &Colors) -> El {
+/// The full-window transparent scrim under the open language list: a press outside closes it.
+fn language_scrim() -> El {
+    el()
+        .key("language-scrim")
+        .role("none")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .on_press_tx(|state: &mut App, _| state.close_language())
+        .on_secondary_press(|state: &mut App, _, _| state.close_language())
+}
+
+/// The Bar page's language combobox trigger, showing the current choice and the chevron.
+fn language_trigger(s: &App, c: &Colors) -> El {
+    let choices = s.language_choices();
+    let current = choices.iter().find(|choice| choice.checked);
+    let label = current
+        .map(|choice| choice.label.clone())
+        .unwrap_or_else(|| "Automatic".to_owned());
+    let available = current.is_some_and(|choice| choice.available);
+    let ink = if available { c.text } else { c.muted };
+    let font = if s.language_open { LABEL } else { NAV_IDLE };
+    let mut trigger = row()
+        .key("language-trigger")
+        .w_full()
+        .h(42.0)
+        .px(16.0)
+        .items_center()
+        .justify_between()
+        .hit()
+        .cursor(Cursor::Pointer)
+        // The open trigger shares the listbox surface: its fill and border switch at once, not
+        // through a crossfade that would briefly show two different surfaces.
+        .motion(Spring::NONE)
+        .focusable(true)
+        .focus_ring(1.5, 1.0, c.accent)
+        .role("combobox")
+        .label("Language")
+        .has_popup(HasPopup::Listbox)
+        .controls("language-listbox")
+        .expanded(s.language_open)
+        .a11y_value(label.clone())
+        .on_press(|state: &mut App| state.toggle_language())
+        .on_key(|state: &mut App, event: &KeyEvent, _: &mut Tx| {
+            language_trigger_key(state, event)
+        })
+        .child(text(label).font(font).color(ink).a11y_hidden())
+        .child(icons::chevron(s.language_open, c.text.alpha(0.7)).a11y_hidden());
+    if s.language_open {
+        trigger = trigger
+            .corners([theme::TILE_RADIUS, theme::TILE_RADIUS, 0.0, 0.0])
+            .fill(c.menu_fill)
+            .border_sides([1.0, 1.0, 0.0, 1.0], c.menu_border);
+    } else {
+        trigger = trigger
+            .radius(theme::TILE_RADIUS)
+            .fill(c.tile_fill)
+            .border(1.0, c.tile_border)
+            .hover(c.row_hover);
+    }
+    trigger
+}
+
+/// Enter, Space, Up, Down or Alt+Down open the closed combobox.
+fn language_trigger_key(state: &mut App, event: &KeyEvent) -> bool {
+    if state.language_open {
+        return false;
+    }
+    let plain = event.mods == Mods::default();
+    let alt_down = event.mods.alt
+        && !event.mods.ctrl
+        && !event.mods.cmd
+        && !event.mods.logo
+        && !event.mods.shift;
+    let space = matches!(&event.key, Key::Text(text) if text == " ");
+    let opens = (plain && (matches!(event.key, Key::Enter | Key::Up | Key::Down) || space))
+        || (alt_down && event.key == Key::Down);
+    if opens {
+        state.open_language();
+        true
+    } else {
+        false
+    }
+}
+
+/// The open language listbox: every choice, capped in height and vertically scrollable.
+fn language_listbox(s: &App, c: &Colors) -> El {
+    let choices = s.language_choices();
+    let total = choices.len();
+    let mut rows = col()
+        .key("language-options")
+        .w_full()
+        .padding(LANGUAGE_LIST_PAD)
+        .gap(LANGUAGE_ROW_GAP)
+        .items_stretch();
+    for (index, choice) in choices.into_iter().enumerate() {
+        rows = rows.child(language_option(choice, index, total, c));
+    }
+    let scroll = col()
+        .key("language-scroll")
+        .w_full()
+        .shrink()
+        .min_h(0.0)
+        .scroll(ScrollSpec { stick_bottom: false })
+        .scroll_edge_fade(12.0)
+        .scroll_margin(12.0)
+        .child(rows);
+    col()
+        .key("language-listbox")
+        .role("listbox")
+        .label("Language")
+        .focus_group()
+        .focus_return("language-trigger")
+        .max_h(LANGUAGE_LIST_MAX_H)
+        .min_h(0.0)
+        .shrink()
+        .w(LANGUAGE_MENU_W)
+        .corners([0.0, 0.0, theme::TILE_RADIUS, theme::TILE_RADIUS])
+        .fill(c.menu_fill)
+        .border_sides([0.0, 1.0, 1.0, 1.0], c.menu_border)
+        .child(scroll)
+        .modal_tx(true, |state: &mut App, _| state.close_language())
+        .anchored_fit("language-trigger", Side::Bottom, Align::Start, 0.0)
+}
+
+/// One option in the language listbox; the unavailable saved code stays dimmed and disabled.
+fn language_option(choice: LangChoice, index: usize, total: usize, c: &Colors) -> El {
     let label = choice.label.clone();
     let code = choice.code.clone();
     let mut item = row()
         .key(format!("language-{}", choice.code))
-        .w_full()
-        .h(30.0)
+        .role("option")
+        .label(label.clone())
+        .position_in_set(index + 1, total)
+        .focus_selected(choice.checked)
+        .h(LANGUAGE_ROW_H)
         .px(10.0)
         .items_center()
         .justify_between()
-        .radius(theme::NAV_RADIUS)
-        .role("radio")
-        .label(label.clone())
-        .checked(choice.checked);
+        .radius(theme::NAV_RADIUS);
     if choice.available {
         item = item
             .hit()
             .cursor(Cursor::Pointer)
             .hover(c.row_hover)
             .focusable(true)
-            .focus_ring(1.5, 1.0, c.accent)
-            .on_press(move |state: &mut App| state.choose_language(&code));
+            .focus_highlight(c.row_hover)
+            .on_press(move |state: &mut App| state.select_language(&code));
     } else {
         item = item.disabled(true);
     }
@@ -533,10 +676,13 @@ fn language_row(choice: LangChoice, c: &Colors) -> El {
     if !choice.available {
         right = right.child(text("Unavailable").font(SMALL).color(c.muted));
     }
-    right = right.child(icons::radio(
-        choice.checked,
-        if choice.checked { c.check_mark } else { c.track_border },
-    ));
+    right = right.child(
+        icons::radio(
+            choice.checked,
+            if choice.checked { c.check_mark } else { c.track_border },
+        )
+        .a11y_hidden(),
+    );
     item.child(
         text(label)
             .font(if choice.checked {
@@ -552,7 +698,8 @@ fn language_row(choice: LangChoice, c: &Colors) -> El {
                 c.heading
             } else {
                 c.text
-            }),
+            })
+            .a11y_hidden(),
     )
     .child(right)
 }
@@ -594,7 +741,7 @@ fn error_banner(message: &str, c: &Colors) -> El {
 mod tests {
     use omn_config::Monitors;
     use omn_config::lang::CatalogMeta;
-    use rune::{Env, Runtime};
+    use rune::{Env, Key, KeyEvent, Mods, Runtime, WheelEvent};
     use serde_json::Value;
 
     use super::*;
@@ -609,6 +756,12 @@ mod tests {
 
     fn catalogs() -> Vec<CatalogMeta> {
         vec![catalog("en", "English"), catalog("es", "Español")]
+    }
+
+    fn many_catalogs() -> Vec<CatalogMeta> {
+        (0..20)
+            .map(|index| catalog(&format!("c{index:02}"), &format!("Catalog {index:02}")))
+            .collect()
     }
 
     fn displays() -> Vec<DisplayInfo> {
@@ -662,9 +815,30 @@ mod tests {
     struct Node {
         role: String,
         name: Option<String>,
+        value: Option<String>,
         checked: Option<bool>,
+        selected: Option<bool>,
         disabled: bool,
+        focused: bool,
+        expanded: Option<bool>,
+        has_popup: Option<String>,
+        controls: Vec<String>,
+        position: Option<u64>,
         key: Option<String>,
+        bounds: Option<[f32; 4]>,
+        scroll: Option<[f32; 3]>,
+    }
+
+    fn f32_list<const N: usize>(value: Option<&Value>) -> Option<[f32; N]> {
+        let array = value.and_then(Value::as_array)?;
+        if array.len() != N {
+            return None;
+        }
+        let mut out = [0.0; N];
+        for (slot, item) in out.iter_mut().zip(array) {
+            *slot = item.as_f64()? as f32;
+        }
+        Some(out)
     }
 
     fn nodes(tree: &Value, out: &mut Vec<Node>) {
@@ -675,6 +849,10 @@ mod tests {
             .to_owned();
         let name = tree
             .get("name")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let value = tree
+            .get("value")
             .and_then(Value::as_str)
             .map(str::to_owned);
         let states = tree
@@ -694,17 +872,59 @@ mod tests {
         } else {
             None
         };
+        let selected = if states.contains(&"selected") {
+            Some(true)
+        } else if states.contains(&"unselected") {
+            Some(false)
+        } else {
+            None
+        };
+        let expanded = if states.contains(&"expanded") {
+            Some(true)
+        } else if states.contains(&"collapsed") {
+            Some(false)
+        } else {
+            None
+        };
         let disabled = states.contains(&"disabled");
+        let focused = states.contains(&"focused");
         let key = tree
             .get("key")
             .and_then(Value::as_str)
             .map(str::to_owned);
+        let has_popup = tree
+            .get("hasPopup")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let controls = tree
+            .get("controls")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let position = tree.get("position").and_then(Value::as_u64);
+        let bounds = f32_list::<4>(tree.get("bounds"));
+        let scroll = f32_list::<3>(tree.get("scroll"));
         out.push(Node {
             role,
             name,
+            value,
             checked,
+            selected,
             disabled,
+            focused,
+            expanded,
+            has_popup,
+            controls,
+            position,
             key,
+            bounds,
+            scroll,
         });
         if let Some(children) = tree.get("children").and_then(Value::as_array) {
             for child in children {
@@ -733,16 +953,72 @@ mod tests {
             .unwrap_or_else(|| panic!("no {role} named {name:?} in {nodes:#?}"))
     }
 
-    fn click(rt: &mut Runtime<App>, key: &str) {
+    fn by_key<'a>(nodes: &'a [Node], key: &str) -> &'a Node {
+        nodes
+            .iter()
+            .find(|node| node.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("no node with key {key:?} in {nodes:#?}"))
+    }
+
+    fn center(rt: &Runtime<App>, key: &str) -> (f32, f32) {
         let (rect, _) = rt
             .presented(key)
             .unwrap_or_else(|| panic!("no presented element with key {key:?}"));
-        let x = rect[0] + rect[2] / 2.0;
-        let y = rect[1] + rect[3] / 2.0;
+        (rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0)
+    }
+
+    fn click_at(rt: &mut Runtime<App>, x: f32, y: f32) {
         rt.pointer_move(x, y);
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.frame(1.0 / 60.0);
+    }
+
+    fn click(rt: &mut Runtime<App>, key: &str) {
+        let (x, y) = center(rt, key);
+        click_at(rt, x, y);
+    }
+
+    fn focused_key(rt: &Runtime<App>) -> Option<String> {
+        rt.elements()
+            .into_iter()
+            .find(|element| element.focused)
+            .and_then(|element| element.key)
+    }
+
+    fn key_press_with_mods(rt: &mut Runtime<App>, key: Key, mods: Mods) {
+        rt.key(KeyEvent { key, mods });
+        rt.frame(1.0 / 60.0);
+    }
+
+    fn key_press(rt: &mut Runtime<App>, key: Key) {
+        key_press_with_mods(rt, key, Mods::default());
+    }
+
+    fn bar_state() -> App {
+        let mut state = app();
+        state.page = Page::Bar;
+        state
+    }
+
+    fn open_language(rt: &mut Runtime<App>) {
+        if !rt.state.language_open {
+            click(rt, "language-trigger");
+        }
+        assert!(rt.state.language_open, "the trigger opens the language list");
+    }
+
+    fn tab_to_trigger(rt: &mut Runtime<App>) {
+        for _ in 0..24 {
+            if focused_key(rt).as_deref() == Some("language-trigger") {
+                return;
+            }
+            key_press(rt, Key::Tab);
+        }
+        panic!(
+            "Tab never reached language-trigger; focus = {:?}",
+            focused_key(rt)
+        );
     }
 
     #[test]
@@ -779,14 +1055,7 @@ mod tests {
         click(&mut rt, "nav-bar");
         assert_eq!(rt.state.page, Page::Bar);
         let nodes = tree(&rt);
-        for expected in [
-            "Popup borders",
-            "Thick borders",
-            "Language",
-            "Automatic",
-            "English",
-            "Español",
-        ] {
+        for expected in ["Popup borders", "Thick borders", "Language"] {
             assert!(
                 nodes
                     .iter()
@@ -796,18 +1065,40 @@ mod tests {
         }
         let thick = find(&nodes, "switch", "Thick borders");
         assert_eq!(thick.checked, Some(true));
-        assert_eq!(find(&nodes, "radio-button", "Automatic").checked, Some(true));
+        let trigger = find(&nodes, "combo-box", "Language");
+        assert_eq!(trigger.value.as_deref(), Some("Automatic"));
 
         click(&mut rt, "thick-borders-switch");
         assert!(!rt.state.thick_borders);
         let nodes = tree(&rt);
         assert_eq!(find(&nodes, "switch", "Thick borders").checked, Some(false));
 
+        open_language(&mut rt);
+        let nodes = tree(&rt);
+        for expected in ["Automatic", "English", "Español"] {
+            find(&nodes, "list-box-option", expected);
+        }
+        assert_eq!(
+            find(&nodes, "list-box-option", "Automatic").selected,
+            Some(true)
+        );
         click(&mut rt, "language-es");
         assert_eq!(rt.state.language, "es");
+        assert!(!rt.state.language_open);
         let nodes = tree(&rt);
-        assert_eq!(find(&nodes, "radio-button", "Español").checked, Some(true));
-        assert_eq!(find(&nodes, "radio-button", "Automatic").checked, Some(false));
+        let trigger = find(&nodes, "combo-box", "Language");
+        assert_eq!(trigger.value.as_deref(), Some("Español"));
+        open_language(&mut rt);
+        let nodes = tree(&rt);
+        assert_eq!(
+            find(&nodes, "list-box-option", "Español").selected,
+            Some(true)
+        );
+        assert_eq!(
+            find(&nodes, "list-box-option", "Automatic").selected,
+            Some(false)
+        );
+        key_press(&mut rt, Key::Escape);
 
         click(&mut rt, "nav-dock");
         assert_eq!(rt.state.page, Page::Dock);
@@ -924,16 +1215,408 @@ mod tests {
 
     #[test]
     fn an_unavailable_saved_language_is_shown_checked_and_disabled() {
-        let mut state = app();
-        state.page = Page::Bar;
+        let mut state = bar_state();
         state.language = "fr".to_owned();
+        let mut rt = runtime(state);
+        let nodes = tree(&rt);
+        let trigger = find(&nodes, "combo-box", "Language");
+        assert_eq!(trigger.value.as_deref(), Some("fr (unavailable)"));
+        assert_eq!(rt.state.language, "fr", "opening did not rewrite the value");
+
+        open_language(&mut rt);
+        let nodes = tree(&rt);
+        let unavailable = find(&nodes, "list-box-option", "fr (unavailable)");
+        assert_eq!(unavailable.selected, Some(true));
+        assert!(unavailable.disabled);
+        assert_eq!(unavailable.key.as_deref(), Some("language-fr"));
+        assert!(nodes.iter().any(|node| node.name.as_deref() == Some("Unavailable")));
+
+        let (x, y) = center(&rt, "language-fr");
+        click_at(&mut rt, x, y);
+        assert_eq!(rt.state.language, "fr", "clicking the disabled row chooses nothing");
+
+        let mut rt = runtime({
+            let mut state = bar_state();
+            state.language = "fr".to_owned();
+            state
+        });
+        tab_to_trigger(&mut rt);
+        key_press(&mut rt, Key::Down);
+        assert!(rt.state.language_open);
+        assert_eq!(focused_key(&rt).as_deref(), Some("language-auto"));
+        key_press(&mut rt, Key::Up);
+        assert_eq!(
+            focused_key(&rt).as_deref(),
+            Some("language-es"),
+            "Up wraps past the disabled unavailable row to the last enabled option"
+        );
+        assert_ne!(focused_key(&rt).as_deref(), Some("language-fr"));
+        assert_eq!(rt.state.language, "fr");
+        assert_eq!(
+            find(&tree(&rt), "combo-box", "Language").value.as_deref(),
+            Some("fr (unavailable)")
+        );
+    }
+
+    #[test]
+    fn bar_page_shows_a_language_combobox_trigger() {
+        let mut rt = runtime(bar_state());
+        let nodes = tree(&rt);
+        let trigger = find(&nodes, "combo-box", "Language");
+        assert_eq!(trigger.key.as_deref(), Some("language-trigger"));
+        assert_eq!(trigger.value.as_deref(), Some("Automatic"));
+        assert_eq!(trigger.expanded, Some(false));
+        assert_eq!(trigger.has_popup.as_deref(), Some("listbox"));
+        assert!(!trigger.focused);
+        assert!(nodes.iter().all(|node| node.role != "list-box"));
+        assert!(nodes.iter().all(|node| node.role != "list-box-option"));
+        let all = names(&rt);
+        for hidden in ["Automatic", "English", "Español"] {
+            assert!(!all.iter().any(|name| name == hidden), "closed list shows {hidden}: {all:?}");
+        }
+        assert!(nodes.iter().any(|node| node.role == "switch" && node.name.as_deref() == Some("Thick borders")));
+
+        tab_to_trigger(&mut rt);
+        let nodes = tree(&rt);
+        assert!(find(&nodes, "combo-box", "Language").focused);
+    }
+
+    #[test]
+    fn opening_the_language_list_shows_all_options_anchored_below() {
+        let mut rt = runtime(bar_state());
+        open_language(&mut rt);
+        let nodes = tree(&rt);
+        let trigger = find(&nodes, "combo-box", "Language");
+        assert_eq!(trigger.expanded, Some(true));
+        assert!(
+            trigger.controls.iter().any(|key| key == "language-listbox"),
+            "controls = {:?}",
+            trigger.controls
+        );
+        let list = find(&nodes, "list-box", "Language");
+        assert_eq!(list.key.as_deref(), Some("language-listbox"));
+
+        let options: Vec<&Node> = nodes
+            .iter()
+            .filter(|node| node.role == "list-box-option")
+            .collect();
+        assert_eq!(
+            options
+                .iter()
+                .map(|node| node.name.as_deref().unwrap_or(""))
+                .collect::<Vec<_>>(),
+            ["Automatic", "English", "Español"]
+        );
+        for (index, option) in options.iter().enumerate() {
+            assert_eq!(option.position, Some(index as u64 + 1));
+        }
+        assert_eq!(options[0].selected, Some(true));
+        assert_eq!(options[1].selected, Some(false));
+        assert_eq!(options[2].selected, Some(false));
+
+        let (trigger_rect, _) = rt.presented("language-trigger").unwrap();
+        let (list_rect, _) = rt.presented("language-listbox").unwrap();
+        let trigger_bottom = trigger_rect[1] + trigger_rect[3];
+        assert!(
+            list_rect[1] >= trigger_bottom - 0.5,
+            "listbox top {} sits above trigger bottom {trigger_bottom}",
+            list_rect[1]
+        );
+        assert!(list_rect[0] >= -0.5);
+        assert!(list_rect[1] >= -0.5);
+        assert!(list_rect[0] + list_rect[2] <= crate::app::WIDTH + 0.5);
+        assert!(list_rect[1] + list_rect[3] <= crate::app::HEIGHT + 0.5);
+        let bounds = list.bounds.expect("listbox reports accessibility bounds");
+        assert!(bounds[1] + bounds[3] <= crate::app::HEIGHT + 0.5);
+    }
+
+    #[test]
+    fn the_open_language_list_continues_the_trigger_surface() {
+        let mut rt = runtime(bar_state());
+        open_language(&mut rt);
+        let (trigger_rect, _) = rt.presented("language-trigger").unwrap();
+        let (list_rect, _) = rt.presented("language-listbox").unwrap();
+        let trigger_bottom = trigger_rect[1] + trigger_rect[3];
+        assert!(
+            (list_rect[1] - trigger_bottom).abs() <= 0.5,
+            "listbox top {} should sit flush on trigger bottom {trigger_bottom}",
+            list_rect[1]
+        );
+        assert!(
+            (list_rect[0] - trigger_rect[0]).abs() <= 0.5,
+            "listbox left {} should align with trigger left {}",
+            list_rect[0],
+            trigger_rect[0]
+        );
+        assert!(
+            (list_rect[2] - trigger_rect[2]).abs() <= 0.5,
+            "listbox width {} should match trigger width {}",
+            list_rect[2],
+            trigger_rect[2]
+        );
+
+        let elements = rt.elements();
+        let trigger = elements
+            .iter()
+            .find(|element| element.key.as_deref() == Some("language-trigger"))
+            .expect("trigger element");
+        let list = elements
+            .iter()
+            .find(|element| element.key.as_deref() == Some("language-listbox"))
+            .expect("listbox element");
+        assert_eq!(
+            trigger.fill, list.fill,
+            "the open trigger and listbox share one surface fill"
+        );
+        assert_ne!(trigger.fill, Color::TRANSPARENT);
+        assert_eq!(
+            trigger.border_color, list.border_color,
+            "the trigger and listbox share one border colour"
+        );
+        assert_eq!(
+            list.radius, 0.0,
+            "the listbox top corners are square so the dropdown does not read as a card"
+        );
+    }
+
+    #[test]
+    fn choosing_a_language_from_the_list_closes_it_and_updates_the_value() {
+        let mut rt = runtime(bar_state());
+        open_language(&mut rt);
+        click(&mut rt, "language-es");
+        assert_eq!(rt.state.language, "es");
+        assert!(!rt.state.language_open);
+        let nodes = tree(&rt);
+        assert!(nodes.iter().all(|node| node.role != "list-box"));
+        let trigger = find(&nodes, "combo-box", "Language");
+        assert_eq!(trigger.value.as_deref(), Some("Español"));
+        assert_eq!(trigger.expanded, Some(false));
+
+        open_language(&mut rt);
+        let nodes = tree(&rt);
+        let selected: Vec<_> = nodes
+            .iter()
+            .filter(|node| node.role == "list-box-option" && node.selected == Some(true))
+            .filter_map(|node| node.name.clone())
+            .collect();
+        assert_eq!(selected, ["Español"]);
+    }
+
+    #[test]
+    fn escape_and_outside_press_close_the_list_and_return_focus() {
+        let mut rt = runtime(bar_state());
+        rt.on_key = Some(crate::app::on_key);
+        tab_to_trigger(&mut rt);
+        key_press(&mut rt, Key::Enter);
+        assert!(rt.state.language_open);
+        assert_eq!(focused_key(&rt).as_deref(), Some("language-auto"));
+
+        key_press(&mut rt, Key::Escape);
+        assert!(!rt.state.language_open);
+        assert_eq!(rt.state.language, "auto");
+        assert_eq!(focused_key(&rt).as_deref(), Some("language-trigger"));
+        assert!(tree(&rt).iter().all(|node| node.role != "list-box"));
+
+        key_press(&mut rt, Key::Enter);
+        assert!(rt.state.language_open);
+        click_at(&mut rt, 4.0, 4.0);
+        assert!(!rt.state.language_open, "an outside press closes the list");
+        assert_eq!(rt.state.language, "auto");
+        assert_eq!(focused_key(&rt).as_deref(), Some("language-trigger"));
+
+        rt.update(|state, tx| {
+            let event = KeyEvent {
+                key: Key::Escape,
+                mods: Mods::default(),
+            };
+            assert!(
+                crate::app::on_key(state, &event, tx),
+                "Escape with the list closed still reaches the window handler"
+            );
+        });
+    }
+
+    #[test]
+    fn keyboard_navigation_chooses_with_enter_or_space() {
+        let mut rt = runtime(bar_state());
+        tab_to_trigger(&mut rt);
+
+        key_press(&mut rt, Key::Text(" ".into()));
+        assert!(rt.state.language_open);
+        assert_eq!(focused_key(&rt).as_deref(), Some("language-auto"));
+        key_press(&mut rt, Key::Down);
+        assert_eq!(focused_key(&rt).as_deref(), Some("language-en"));
+        key_press(&mut rt, Key::Up);
+        assert_eq!(focused_key(&rt).as_deref(), Some("language-auto"));
+        key_press(&mut rt, Key::Up);
+        assert_eq!(
+            focused_key(&rt).as_deref(),
+            Some("language-es"),
+            "Up wraps from the first option to the last"
+        );
+        key_press(&mut rt, Key::Down);
+        assert_eq!(focused_key(&rt).as_deref(), Some("language-auto"));
+        key_press(&mut rt, Key::End);
+        assert_eq!(focused_key(&rt).as_deref(), Some("language-es"));
+        key_press(&mut rt, Key::Home);
+        assert_eq!(focused_key(&rt).as_deref(), Some("language-auto"));
+
+        key_press(&mut rt, Key::Tab);
+        assert!(rt.state.language_open, "Tab stays inside the open list");
+        let focused = focused_key(&rt).expect("an option keeps focus");
+        assert!(
+            ["language-auto", "language-en", "language-es"].contains(&focused.as_str()),
+            "Tab moved focus inside the listbox, not to {focused:?}"
+        );
+        key_press(&mut rt, Key::Home);
+        key_press(&mut rt, Key::Down);
+        assert_eq!(focused_key(&rt).as_deref(), Some("language-en"));
+        key_press(&mut rt, Key::Enter);
+        assert_eq!(rt.state.language, "en");
+        assert!(!rt.state.language_open);
+        assert_eq!(focused_key(&rt).as_deref(), Some("language-trigger"));
+        assert_eq!(
+            find(&tree(&rt), "combo-box", "Language").value.as_deref(),
+            Some("English")
+        );
+
+        key_press(&mut rt, Key::Text(" ".into()));
+        assert!(rt.state.language_open);
+        assert_eq!(focused_key(&rt).as_deref(), Some("language-en"));
+        key_press(&mut rt, Key::Down);
+        assert_eq!(focused_key(&rt).as_deref(), Some("language-es"));
+        key_press(&mut rt, Key::Text(" ".into()));
+        assert_eq!(rt.state.language, "es");
+        assert!(!rt.state.language_open);
+        assert_eq!(focused_key(&rt).as_deref(), Some("language-trigger"));
+        assert_eq!(
+            find(&tree(&rt), "combo-box", "Language").value.as_deref(),
+            Some("Español")
+        );
+
+        key_press(&mut rt, Key::Enter);
+        assert!(rt.state.language_open);
+        key_press(&mut rt, Key::Escape);
+        assert!(!rt.state.language_open);
+        assert_eq!(rt.state.language, "es", "Escape chooses nothing");
+
+        key_press(&mut rt, Key::Down);
+        assert!(rt.state.language_open, "Down opens a closed combobox");
+        key_press(&mut rt, Key::Escape);
+        key_press_with_mods(
+            &mut rt,
+            Key::Down,
+            Mods {
+                alt: true,
+                ..Mods::default()
+            },
+        );
+        assert!(rt.state.language_open, "Alt+Down opens a closed combobox");
+        key_press(&mut rt, Key::Escape);
+        assert!(!rt.state.language_open);
+    }
+
+    #[test]
+    fn many_catalogs_scroll_inside_the_capped_list() {
+        let mut state = bar_state();
+        state.catalogs = many_catalogs();
+        state.language = "fr".to_owned();
+        let mut rt = runtime(state);
+        tab_to_trigger(&mut rt);
+        key_press(&mut rt, Key::Down);
+        assert!(rt.state.language_open);
+        assert_eq!(focused_key(&rt).as_deref(), Some("language-auto"));
+
+        let (list_rect, _) = rt.presented("language-listbox").unwrap();
+        assert!(
+            list_rect[3] <= LANGUAGE_LIST_MAX_H + 0.5,
+            "listbox height {} exceeds the cap",
+            list_rect[3]
+        );
+        let (scroll_rect, _) = rt.presented("language-scroll").unwrap();
+        let (rows_rect, _) = rt.presented("language-options").unwrap();
+        assert!(
+            rows_rect[3] > scroll_rect[3],
+            "rows {} should be taller than viewport {}",
+            rows_rect[3],
+            scroll_rect[3]
+        );
+        let nodes = tree(&rt);
+        let unavailable = by_key(&nodes, "language-fr");
+        assert!(unavailable.disabled);
+        assert_eq!(unavailable.role, "list-box-option");
+        assert_eq!(
+            nodes
+                .iter()
+                .filter(|node| node.role == "list-box-option")
+                .count(),
+            22
+        );
+
+        key_press(&mut rt, Key::End);
+        assert_eq!(focused_key(&rt).as_deref(), Some("language-c19"));
+        for _ in 0..90 {
+            rt.frame(1.0 / 60.0);
+        }
+        let (list_rect, _) = rt.presented("language-listbox").unwrap();
+        let (option_rect, _) = rt.presented("language-c19").unwrap();
+        assert!(
+            option_rect[1] >= list_rect[1] - 0.5,
+            "last option {option_rect:?} sits above listbox {list_rect:?}"
+        );
+        assert!(
+            option_rect[1] + option_rect[3] <= list_rect[1] + list_rect[3] + 0.5,
+            "last option {option_rect:?} sits below listbox {list_rect:?}"
+        );
+
+        let nodes = tree(&rt);
+        let scroll_before = by_key(&nodes, "language-scroll")
+            .scroll
+            .expect("scroll viewport reports [x, y, max]");
+        assert!(scroll_before[2] > 0.0);
+        let (x, y) = (
+            list_rect[0] + list_rect[2] / 2.0,
+            list_rect[1] + list_rect[3] / 2.0,
+        );
+        for _ in 0..10 {
+            rt.wheel_event(WheelEvent::new(0.0, 24.0).precise(true).at(x, y));
+            rt.frame(1.0 / 60.0);
+        }
+        for _ in 0..60 {
+            rt.frame(1.0 / 60.0);
+        }
+        let nodes = tree(&rt);
+        let scroll_after = by_key(&nodes, "language-scroll")
+            .scroll
+            .expect("scroll viewport reports [x, y, max]");
+        assert!(
+            scroll_after[1] != scroll_before[1],
+            "wheel should change the scroll offset: before {scroll_before:?} after {scroll_after:?}"
+        );
+    }
+
+    #[test]
+    fn the_open_dropdown_preview_scene_renders_the_listbox() {
+        let scene = crate::previews::SCENES
+            .iter()
+            .find(|(name, _)| *name == "settings-bar-open")
+            .expect("settings-bar-open scene is registered");
+        let mut state = crate::previews::preview_init();
+        state.catalogs = catalogs();
+        (scene.1)(&mut state);
+        assert_eq!(state.page, Page::Bar);
+        assert_eq!(state.language, "es");
+        assert!(state.language_open);
         let rt = runtime(state);
         let nodes = tree(&rt);
-        let unavailable = find(&nodes, "radio-button", "fr (unavailable)");
-        assert_eq!(unavailable.checked, Some(true));
-        assert!(unavailable.disabled);
-        assert!(nodes.iter().any(|node| node.name.as_deref() == Some("Unavailable")));
-        assert_eq!(rt.state.language, "fr", "opening did not rewrite the value");
+        assert_eq!(
+            find(&nodes, "list-box", "Language").key.as_deref(),
+            Some("language-listbox")
+        );
+        assert_eq!(
+            find(&nodes, "list-box-option", "Español").selected,
+            Some(true)
+        );
     }
 
     #[test]

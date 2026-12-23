@@ -2,7 +2,7 @@
 //!
 //! Running with no arguments opens one centred, floating, borderless glass window around
 //! 720 × 480 pt, starting on the Dock page (the shared monitor selection). The Bar page carries
-//! the popup border switch and the language selector. Every change applies immediately through a
+//! the popup border switch and the language dropdown. Every change applies immediately through a
 //! save worker; no frame or press reads or writes a file.
 //!
 //! A second invocation sends `focus` over the short-lived activation socket at
