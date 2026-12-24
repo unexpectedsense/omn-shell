@@ -45,7 +45,7 @@ const LANGUAGE_LIST_PAD: f32 = 4.0;
 const LANGUAGE_LIST_MAX_H: f32 = 180.0;
 
 pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
-    let dark = cx.system_dark();
+    let dark = !s.light_theme;
     let blur = cx.window_backdrop_supported(WindowBackdrop::Blur);
     let c = theme::colors(dark, blur, &s.palette);
 
@@ -964,6 +964,14 @@ mod tests {
             .collect()
     }
 
+    fn fill_of(rt: &Runtime<App>, key: &str) -> Color {
+        rt.elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("no element with key {key:?}"))
+            .fill
+    }
+
     fn find<'a>(nodes: &'a [Node], role: &str, name: &str) -> &'a Node {
         nodes
             .iter()
@@ -1162,6 +1170,32 @@ mod tests {
     }
 
     #[test]
+    fn the_light_theme_switch_recolours_the_settings_window() {
+        let mut rt = runtime(app());
+        let dark_content = fill_of(&rt, "settings-content");
+        let dark_sidebar = fill_of(&rt, "settings-sidebar");
+        let blur = dark_content.a < 0.9;
+        let dark = crate::theme::colors(true, blur, &crate::theme::Palette::default());
+        let light = crate::theme::colors(false, blur, &crate::theme::Palette::default());
+        assert_eq!(dark_content, dark.outer_fill);
+        assert_eq!(dark_sidebar, dark.sidebar_fill);
+
+        click(&mut rt, "light-theme-switch");
+        assert!(rt.state.light_theme);
+        rt.settle_all();
+        rt.frame(0.0);
+        assert_eq!(fill_of(&rt, "settings-content"), light.outer_fill);
+        assert_eq!(fill_of(&rt, "settings-sidebar"), light.sidebar_fill);
+
+        click(&mut rt, "light-theme-switch");
+        assert!(!rt.state.light_theme);
+        rt.settle_all();
+        rt.frame(0.0);
+        assert_eq!(fill_of(&rt, "settings-content"), dark.outer_fill);
+        assert_eq!(fill_of(&rt, "settings-sidebar"), dark.sidebar_fill);
+    }
+
+    #[test]
     fn the_four_dock_appearance_preview_scenes_render_their_switches() {
         for (name, light, glass) in [
             ("settings-dock", false, false),
@@ -1188,6 +1222,15 @@ mod tests {
             assert_eq!(
                 find(&nodes, "switch", "Glass").checked,
                 Some(glass),
+                "{name}"
+            );
+            let content = fill_of(&rt, "settings-content");
+            let blur = content.a < 0.9;
+            let expected = crate::theme::colors(!light, blur, &crate::theme::Palette::default());
+            assert_eq!(content, expected.outer_fill, "{name}");
+            assert_eq!(
+                fill_of(&rt, "settings-sidebar"),
+                expected.sidebar_fill,
                 "{name}"
             );
         }

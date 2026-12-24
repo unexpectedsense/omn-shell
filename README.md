@@ -150,8 +150,9 @@ cargo run -p omn-settings     # or omn-settings, or ./result/bin/omn-settings
 omn-settings focus            # focus the running window through its activation socket
 ```
 
-It opens one centred, floating, borderless glass window (about 720 × 480 pt) following the system
-light/dark mode, with a `Bar` and a `Dock` page; it starts on `Dock`. A second `omn-settings`
+It opens one centred, floating, borderless glass window (about 720 × 480 pt) with a `Bar` and a
+`Dock` page; it starts on `Dock`. Its dark/light palette follows the dock's `theme` value read from
+`dock.jsonc` and switches live with the `Light theme` toggle. A second `omn-settings`
 invocation sends `focus` over `$OMN_SETTINGS_SOCKET`, else
 `$XDG_RUNTIME_DIR/omn-settings.sock`; when the running window answers the new process exits `0`
 and the first focuses its window (`omn-settings focus` exits `1` when no window answers and `2` for
@@ -164,7 +165,8 @@ unknown verbs). Without a runtime folder the window still opens and the failure 
   that the bar and dock will be hidden. The `Show dots` and `Show tooltip` switches edit
   `dots.show` and `tooltip.enabled` in `dock.jsonc`. The `Light theme` and `Glass` switches edit
   `theme` (`"light"`/`"dark"`) and `style.glass`; they are independent, giving dark, light, dark
-  glass and light glass variants, and both axes style the dock pill, the hover tooltip and the
+  glass and light glass variants. `theme` also changes the settings window's own dark/light
+  palette live, and both axes style the dock pill, the hover tooltip and the
   right-click window menu. Turning `Glass` off also clears `style.blur`, since blur implies
   glass. Every press updates the window immediately
   and queues a save; the save worker edits only the changed leaves in `dock.jsonc` and/or
