@@ -174,7 +174,7 @@ pub(crate) fn colors(dark: bool, blur: bool, palette: &Palette) -> Colors {
                 0.975,
                 0.003,
                 255.0,
-                if blur { 0.86 } else { 0.98 },
+                if blur { 0.68 } else { 0.98 },
             ),
             outer_border: oklcha(0.66, 0.008, 255.0, 0.48),
             sidebar_fill,
@@ -215,7 +215,7 @@ fn sidebar_tint(palette: &Palette, dark: bool, blur: bool) -> Color {
     let alpha = match (dark, blur) {
         (true, true) => 0.65,
         (true, false) => 0.97,
-        (false, true) => 0.70,
+        (false, true) => 0.58,
         (false, false) => 0.98,
     };
     // The sidebar is the outer tint shifted slightly cooler and lighter so the two panes stay
@@ -268,8 +268,40 @@ mod tests {
         );
         assert_eq!(
             colors(false, true, &palette).sidebar_fill,
-            custom.alpha(0.70)
+            custom.alpha(0.58)
         );
+    }
+
+    #[test]
+    fn light_glass_is_translucent_and_keeps_the_opaque_fallback() {
+        let light = colors(false, true, &Palette::default());
+        let dark = colors(true, true, &Palette::default());
+        let opaque_light = colors(false, false, &Palette::default());
+        assert!(
+            (light.outer_fill.a - 0.68).abs() < 1e-6,
+            "{}",
+            light.outer_fill.a
+        );
+        assert!(
+            (light.sidebar_fill.a - 0.58).abs() < 1e-6,
+            "{}",
+            light.sidebar_fill.a
+        );
+        assert!(
+            (dark.outer_fill.a - 0.78).abs() < 1e-6,
+            "{}",
+            dark.outer_fill.a
+        );
+        assert!(
+            (dark.sidebar_fill.a - 0.65).abs() < 1e-6,
+            "{}",
+            dark.sidebar_fill.a
+        );
+        assert!((opaque_light.outer_fill.a - 0.98).abs() < 1e-6);
+        assert!((opaque_light.sidebar_fill.a - 0.98).abs() < 1e-6);
+        assert!(light.sidebar_sheen.a > 0.0);
+        assert!(light.outer_fill.a < dark.outer_fill.a);
+        assert!(light.sidebar_fill.a < dark.sidebar_fill.a);
     }
 
     #[test]

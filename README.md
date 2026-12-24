@@ -188,10 +188,10 @@ The window's sidebar glass tint is themeable through an optional
 `~/.config/omynix/apps/omn-settings/colors.jsonc` (or `$OMN_SETTINGS_COLORS`), read at start-up.
 Its key is `sidebar_fill`, a `#rgb`, `#rrggbb` or `#rrggbbaa` colour; a value without alpha takes
 the sidebar's own glass alpha for the current mode. Missing keys, a missing file or an invalid
-value keep the built-in defaults (dark `#3a494f` at 65% over blur, light `#d8dfe4` at 70%). The
-sidebar sits translucently over the card's per-element backdrop blur with a subtle top sheen, so
-the wallpaper shows through as in Nautilus; `design/2026-12-21-window-shadow-and-blur.md` records
-how the effect is put together.
+value keep the built-in defaults (dark `#3a494f` at 65% over blur, light `#d8dfe4` at 58%; the
+light blurred content pane uses 68% alpha). The sidebar sits translucently over the card's
+per-element backdrop blur with a subtle top sheen, so the wallpaper shows through as in Nautilus;
+`design/2026-12-21-window-shadow-and-blur.md` records how the effect is put together.
 
 ## Requirements
 

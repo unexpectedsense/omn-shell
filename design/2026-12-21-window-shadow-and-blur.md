@@ -99,8 +99,9 @@ How `omn-settings` reproduces it:
 3. **Give the sidebar the translucent slate tint.** Dark+blur uses OKLCH `0.395 0.021 224` (hex
    `#3a494f`) at alpha `0.65`; over a dark wallpaper that composites to the screenshot's
    `rgb(44, 55, 60)`, and over a bright bottom it warms naturally. Light+blur uses `#d8dfe4` at
-   `0.70`. Without blur the fallback is nearly opaque (`#101419` at `0.97` dark, `#eceff2` at `0.98`
-   light) so the panel stays readable when no compositor blur exists.
+   `0.58`, and the light blurred content pane uses 68 % alpha so the backdrop blur shows through
+   both panes. Without blur the fallback is nearly opaque (`#101419` at `0.97` dark, `#eceff2` at
+   `0.98` light) so the panel stays readable when no compositor blur exists.
 4. **Add a subtle sheen for flat wallpapers.** The sidebar also paints
    `.gradient(white.alpha(0.055), Color::TRANSPARENT)` (light: white at `0.18`) in dark+blur. It is
    a gentle top-to-bottom light falloff in the sidebar itself, so the panel still has depth when
