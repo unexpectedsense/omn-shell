@@ -11,7 +11,9 @@ A frosted top bar for niri: one `wlr-layer-shell` surface per display, anchored 
 and full width, reserving its height so maximized windows and tiled columns start below it
 instead of underneath. It draws the workspaces, the focused window's title, a clock, two inset
 CPU and RAM wheels, the Wi-Fi fan and the battery, plus whatever items `items.jsonc` adds, with a
-translucent tint over compositor blur where the compositor offers it.
+translucent tint over compositor blur where the compositor offers it, or a dense solid tint when
+`style.glass` is off. Its dark/light theme and glass style live in `settings.jsonc` and apply to
+the bar and all three popup cards.
 
 ## omn-dock
 
@@ -179,11 +181,13 @@ unknown verbs). Without a runtime folder the window still opens and the failure 
   `settings.jsonc`, preflighting both from the documented defaults when a file is missing. If
   either file is malformed or an edit fails, neither is written and the inline error names the
   failing path; a failed second rename restores the first file best-effort.
-- **Bar page**: the `Thick borders` switch writes `thick_borders` and the `Language` dropdown
-  writes `language` in the bar's `settings.jsonc` with the same targeted edit. The closed
-  combobox shows the current choice; opening it lists `Automatic` plus every discovered catalog
-  in an anchored, height-capped scrollable list. A saved code with no catalog stays visible as a
-  disabled, unavailable choice until another is selected.
+- **Bar page**: the `Appearance` section adds `Light theme` and `Glass` switches writing `theme`
+  and `style.glass` in the bar's `settings.jsonc` (independent of the dock's switches; defaults
+  are dark and glass on), alongside the `Thick borders` switch (`thick_borders`) and the
+  `Language` dropdown (`language`) with the same targeted edit. The closed combobox shows the
+  current choice; opening it lists `Automatic` plus every discovered catalog in an anchored,
+  height-capped scrollable list. A saved code with no catalog stays visible as a disabled,
+  unavailable choice until another is selected.
 
 Saving never happens on the UI thread: one worker drains generation-numbered jobs in order, a
 2 s watcher picks up external edits (pausing while a save is in flight), and stale completions
@@ -231,8 +235,9 @@ from the host system. On systems where adapter detection needs help, set `VK_ICD
 
 `scripts/verify-snapshots.sh` renders every capture in `crates/omn-bar/snapshots/` with the
 commands below, checks them against `crates/omn-bar/snapshots/SHA256SUMS` and exits non-zero on
-any diff. Run it inside `nix develop` after a visual change; it finds the repository root, so it
-works from the root and from `crates/omn-bar`.
+any diff. After an intended visual change run `UPDATE=1 scripts/verify-snapshots.sh` to rewrite
+the list; run the plain script inside `nix develop` to verify a committed tree. It finds the
+repository root, so it works from the root and from `crates/omn-bar`.
 
 ## Run
 
@@ -342,6 +347,11 @@ for s in list secret connecting error scanning details details-portal details-cu
     --snap "crates/omn-bar/snapshots/panel-$s.png" --size 270x540 \
     --scale 2 --at 1.0
 done
+for s in panel-light panel-light-solid; do
+  cargo run -p omn-bar -- --window omn-bar-panel --scene "$s" \
+    --snap "crates/omn-bar/snapshots/$s.png" --size 270x540 \
+    --scale 2 --at 1.0
+done
 ```
 
 Limitations: there is no secret agent, so a new protected network is typed in the panel; the
@@ -404,8 +414,10 @@ Mod+comma { spawn "omn-settings"; }
 
 ## Control centre
 
-The switch icon right of the battery opens a small card. It holds a `Look & feel` switch for
-thick popup borders and a `Language` selector. The selector shows `Automatic` (follow the system
+The switch icon right of the battery opens a small card. Its `Look & feel` section has switches
+for thick popup borders, `Light theme` and `Glass`, and a `Language` selector. The theme and glass
+switches share the bar's `settings.jsonc` handle with the Wi-Fi, sound and control-centre cards, so
+a change repaints every bar surface at once. The selector shows `Automatic` (follow the system
 locale) or one catalog's `<name> (<abbr>)`, and pressing it drops a row per language in `lang/`;
 opening the card rescans that folder. A choice is saved in `settings.jsonc` and applies to the
 bar and both panels at once. Escape, a primary press outside the card, or the icon again closes
@@ -415,12 +427,17 @@ and the reverse works too. Its snapshots regenerate with:
 ```sh
 for s in off on; do
   cargo run -p omn-bar -- --window omn-bar-controls --scene "controls-$s" \
-    --snap "crates/omn-bar/snapshots/controls-dark-$s.png" --size 220x180 \
+    --snap "crates/omn-bar/snapshots/controls-dark-$s.png" --size 220x252 \
     --scale 2 --theme dark --at 1.0
 done
 cargo run -p omn-bar -- --window omn-bar-controls --scene controls-language \
-  --snap "crates/omn-bar/snapshots/controls-dark-language.png" --size 220x270 \
+  --snap "crates/omn-bar/snapshots/controls-dark-language.png" --size 220x342 \
   --scale 2 --theme dark --at 1.0
+for s in controls-light controls-solid controls-light-solid; do
+  cargo run -p omn-bar -- --window omn-bar-controls --scene "$s" \
+    --snap "crates/omn-bar/snapshots/$s.png" --size 220x252 \
+    --scale 2 --theme dark --at 1.0
+done
 ```
 
 The switch itself has its own preview, one scene per mode; the scene picks the mode, so the
@@ -497,6 +514,11 @@ Its snapshots regenerate with:
 for s in "" "-muted" "-input-muted"; do
   cargo run -p omn-bar -- --window omn-bar-sound --scene "panel-sound$s" \
     --snap "crates/omn-bar/snapshots/panel-sound-dark$s.png" --size 320x360 \
+    --scale 2 --theme dark --at 1.0
+done
+for s in panel-sound-light panel-sound-light-solid; do
+  cargo run -p omn-bar -- --window omn-bar-sound --scene "$s" \
+    --snap "crates/omn-bar/snapshots/$s.png" --size 320x360 \
     --scale 2 --theme dark --at 1.0
 done
 for t in dark light; do
@@ -582,13 +604,16 @@ for s in dark-0 dark-7 dark-63 dark-63-5 dark-64 dark-100; do
 done
 cargo run -p omn-bar -- --window omn-bar-wheel --scene wheel-light-63 \
   --snap crates/omn-bar/snapshots/wheel-light-63.png --size 56x45 --scale 4 --theme light --at 1.0
-cargo run -p omn-bar -- --window omn-bar --scene bar-dark \
-  --snap crates/omn-bar/snapshots/bar-dark.png --size 1280x33 --scale 2 --theme dark --at 1.0
+for s in bar-dark bar-light bar-solid bar-light-solid; do
+  cargo run -p omn-bar -- --window omn-bar --scene "$s" \
+    --snap "crates/omn-bar/snapshots/$s.png" --size 1280x33 --scale 2 --theme dark --at 1.0
+done
 ```
 
 `wheel-dark-63-5` is the halfway point of the real `63 → 64` spin. `bar-dark` is the whole bar with
 every live value pinned: the clock stays at `TUE DEC 01 11:41` as literal English strings, and the
-CPU and RAM wheels rest at 63 and 88. It reads no clock, time zone, language or sampler, so it is
+CPU and RAM wheels rest at 63 and 88. `bar-light`, `bar-solid` and `bar-light-solid` pin the
+configured light and glass-off appearances. It reads no clock, time zone, language or sampler, so it is
 byte-identical across runs and is checked by `crates/omn-bar/snapshots/SHA256SUMS` like the other
 captures.
 
@@ -605,22 +630,38 @@ key where it sits.
 
 ```jsonc
 {
-  // The bar's glass tint; without alpha it takes the glass alpha (0.42 with blur, 0.78 without).
+  // Top-level keys are the dark theme's overrides. For light, add an optional "light" object with
+  // the same keys; omitted keys keep the built-in light colours, and top-level keys never change
+  // light.
+  // The bar's glass tint; without alpha it takes the glass alpha for the mode (dark 0.42 with
+  // blur, 0.78 without; light 0.50 / 0.86). With style.glass false the tint is opaque.
   "background": "#151619",
   "base": "#eff0f2",
   "accent": "#4392f7",
   "variant": "#a2a5aa",
-  "heading": "#becdd4"
+  "heading": "#becdd4",
+  // Optional example of the light overrides; same keys and formats as above.
+  // "light": {
+  //   "background": "#f4f6f8",
+  //   "base": "#1f2933",
+  //   "accent": "#2f6fed",
+  //   "variant": "#5c6672",
+  //   "heading": "#1f2933"
+  // }
 }
 ```
 
-`#rgb`, `#rrggbb` and `#rrggbbaa` all parse. A `background` without alpha takes the glass alpha for
-the current mode, so the blur still shows through; an `#rrggbbaa` one keeps its own. `heading` is
-optional and falls back to `base`; the centre date and, unless `app_ink` overrides it, the window
-title draw with it. A missing key or a colour that does not parse keeps that part's built-in colour
-and prints one warning. A palette generator (matugen, pywal) can write the file from the desktop's
-theme and the bar follows without a rebuild. The battery picks its colours by token name in
-[`battery.jsonc`](#battery-signals), not here.
+`#rgb`, `#rrggbb` and `#rrggbbaa` all parse. The top-level keys are the legacy **dark** overrides;
+a `"light"` object accepts the same keys for the light theme (including `clock_fill`,
+`clock_border`, the `app_*` pill/title tokens and their `_alone`/`_empty` states). If `"light"` is
+missing or omits a key, light uses the built-in light colour, so an existing dark palette file
+never leaks into light. A `background` without alpha takes the glass alpha for the current mode
+when glass is on; an `#rrggbbaa` one keeps its own alpha; with `style.glass: false` the tint is
+opaque. `heading` is optional and falls back to `base`; the centre date and, unless `app_ink`
+overrides it, the window title draw with it. A missing key or a colour that does not parse keeps
+that part's built-in colour and prints one warning. A palette generator (matugen, pywal) can write
+the file from the desktop's theme and the bar follows without a rebuild. The battery picks its
+colours by token name in [`battery.jsonc`](#battery-signals), not here.
 
 ### Battery signals
 
@@ -696,6 +737,15 @@ weight, the language and the shared monitor selection:
   "thick_borders": true,
   // "auto" follows the system locale; any code in lang/ selects that catalog.
   "language": "auto",
+  // The bar's appearance: "dark" (the default slate) or "light". Applies live to the bar and its
+  // Wi-Fi, sound and control-centre cards.
+  "theme": "dark",
+  // The frosted glass treatment. true draws the translucent tint and asks the compositor for
+  // behind-window blur when available; false skips the blur material and uses a dense solid
+  // tint.
+  "style": {
+    "glass": true
+  },
   // Which displays draw the bar. "all" draws every display; "selected" draws only the listed
   // connector names (Display.name, e.g. "DP-1"). A newly connected display needs a restart.
   "monitors": {
@@ -705,12 +755,14 @@ weight, the language and the shared monitor selection:
 }
 ```
 
-A missing key keeps its default, an unknown key is ignored, and a value of the wrong type warns
-and keeps the default. The switch and the selector edit only their own leaf in the file, keeping
-comments, key order and unknown keys; the settings window edits the monitor block in both this
-file and `dock.jsonc` as one preflighted transaction. External edits are picked up by the
-watchers: `thick_borders` is remembered by the bar's control card, `language` reloads the
-catalogs and `monitors` masks the displays live. Deleting the file brings back the defaults.
+A missing key keeps its default (`thick_borders: true`, `language: "auto"`, `theme: "dark"`,
+`style.glass: true`), an unknown key is ignored, and a value of the wrong type warns and keeps the
+default. The switches and the selector edit only their own leaf in the file, keeping comments, key
+order and unknown keys; the settings window edits the monitor block in both this file and
+`dock.jsonc` as one preflighted transaction. External edits are picked up by the watchers:
+`thick_borders`, `theme` and `style.glass` are remembered by the bar's shared settings handle,
+`language` reloads the catalogs and `monitors` masks the displays live. Deleting the file brings
+back the defaults.
 The settings file's display precedence in `omn-settings` is a valid `monitors` in `dock.jsonc`,
 then a valid one here, then `all`.
 

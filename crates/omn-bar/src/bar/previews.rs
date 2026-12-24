@@ -71,6 +71,7 @@ fn scene_network_unavailable(s: &mut Bar) {
 /// wheels. The clock strings are literals rather than [`Clock::from`] so the capture reads no
 /// time zone and no catalog, and the wheels skip the sampler.
 fn scene_bar_dark(s: &mut Bar) {
+    s.borders = settings::Borders::detached_with(true, false, true);
     s.clock = Clock {
         // The scene's own fixed value: `poll` must not replace it with the wall clock.
         pinned: true,
@@ -86,6 +87,21 @@ fn scene_bar_dark(s: &mut Bar) {
         cpu: Some(63),
         ram: Some(88),
     };
+}
+
+fn scene_bar_light(s: &mut Bar) {
+    scene_bar_dark(s);
+    s.borders = settings::Borders::detached_with(true, true, true);
+}
+
+fn scene_bar_solid(s: &mut Bar) {
+    scene_bar_dark(s);
+    s.borders = settings::Borders::detached_with(true, false, false);
+}
+
+fn scene_bar_light_solid(s: &mut Bar) {
+    scene_bar_dark(s);
+    s.borders = settings::Borders::detached_with(true, true, false);
 }
 
 /// The control card's headless preview; `--window omn-bar-controls` renders it.
@@ -110,11 +126,26 @@ fn scene_controls_language(state: &mut control_center::State) {
     state.language_open = true;
 }
 
+fn scene_controls_light(state: &mut control_center::State) {
+    state.borders = settings::Borders::detached_with(true, true, true);
+}
+
+fn scene_controls_solid(state: &mut control_center::State) {
+    state.borders = settings::Borders::detached_with(true, false, false);
+}
+
+fn scene_controls_light_solid(state: &mut control_center::State) {
+    state.borders = settings::Borders::detached_with(true, true, false);
+}
+
 /// The control card's headless scenes; `--window omn-bar-controls --scene controls-*`.
 pub(crate) const CONTROL_SCENES: &[(&str, fn(&mut control_center::State))] = &[
     ("controls-off", scene_controls_off),
     ("controls-on", scene_controls_on),
     ("controls-language", scene_controls_language),
+    ("controls-light", scene_controls_light),
+    ("controls-solid", scene_controls_solid),
+    ("controls-light-solid", scene_controls_light_solid),
 ];
 
 /// The headless states `--scene battery-*` and `--scene network-*` render; `--crop` keeps one
@@ -122,6 +153,9 @@ pub(crate) const CONTROL_SCENES: &[(&str, fn(&mut control_center::State))] = &[
 #[allow(clippy::type_complexity)]
 pub(crate) const SCENES: &[(&str, fn(&mut Bar))] = &[
     ("bar-dark", scene_bar_dark),
+    ("bar-light", scene_bar_light),
+    ("bar-solid", scene_bar_solid),
+    ("bar-light-solid", scene_bar_light_solid),
     ("battery-85", scene_battery_85),
     ("battery-15", scene_battery_15),
     ("battery-5", scene_battery_5),

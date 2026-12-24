@@ -13,7 +13,11 @@
 //!
 //! ```jsonc
 //! {
-//!   // Without alpha the tint takes the glass alpha (0.42 with blur, 0.78 without).
+//!   // Top-level keys are the dark theme's overrides. For light, add an optional "light" object
+//!   // with the same keys; omitted keys keep the built-in light colours, and top-level keys
+//!   // never change light.
+//!   // Without alpha the tint takes the glass alpha (0.42 with blur, 0.78 without; light 0.50 /
+//!   // 0.86). With settings.jsonc `style.glass: false` the tint is opaque and ignores that alpha.
 //!   "background": "#151619",
 //!   "base": "#eff0f2",
 //!   "accent": "#4392f7",
@@ -66,8 +70,9 @@ use crate::jsonc;
 
 /// The file the first run writes, the theme's colours as hex, with a note on where each key shows.
 const FIRST_RUN: &str = r##"{
-  // The bar's glass tint. A value without alpha takes the glass alpha for the current
-  // mode (0.42 with blur, 0.78 without); an #rrggbbaa value keeps its own.
+  // The bar's glass tint for the dark theme. A value without alpha takes the glass alpha for the
+  // current mode (0.42 with blur, 0.78 without); an #rrggbbaa value keeps its own. With
+  // settings.jsonc "style.glass": false the tint is opaque and that alpha is not used.
   "background": "#151619",
 
   // Primary ink: the clock, the menu and Walker icons, and items that name no other ink.
@@ -107,6 +112,30 @@ const FIRST_RUN: &str = r##"{
   "app_fill_empty": "#ffffff",
   "app_border_empty": "#ffffff",
   "app_ink_empty": "#000000"
+
+  // Optional light-theme overrides. Every top-level key above is accepted here with the same
+  // format. Without this object (or for keys it omits), the bar uses its built-in light
+  // palette; top-level keys above apply only to dark. A six-digit "background" takes the light
+  // glass alpha (0.50 with blur, 0.86 without); an eight-digit value keeps its own alpha unless
+  // settings.jsonc "style.glass": false makes the bar opaque.
+  // "light": {
+  //   "background": "#f4f6f8",
+  //   "base": "#1f2933",
+  //   "accent": "#2f6fed",
+  //   "variant": "#5c6672",
+  //   "heading": "#1f2933",
+  //   "clock_fill": "#eef1f4",
+  //   "clock_border": "#93a0ad",
+  //   "app_fill": "#e1e8ee",
+  //   "app_border": "#93a0ad",
+  //   "app_ink": "#1f2933",
+  //   "app_fill_alone": "#c7d2db",
+  //   "app_border_alone": "#8d99a5",
+  //   "app_ink_alone": "#000000",
+  //   "app_fill_empty": "#ffffff",
+  //   "app_border_empty": "#ffffff",
+  //   "app_ink_empty": "#000000"
+  // }
 }
 "##;
 
@@ -127,8 +156,37 @@ const APP_BORDER_EMPTY: &str = "#ffffff";
 /// Black ink for the two light title states, so the name stays readable on their fills.
 const APP_INK_ALONE: &str = "#000000";
 const APP_INK_EMPTY: &str = "#000000";
+/// Built-in light-theme pill colours; used when the palette has no `"light"` override.
+const LIGHT_CLOCK_FILL: &str = "#eef1f4";
+const LIGHT_CLOCK_BORDER: &str = "#93a0ad";
+const LIGHT_APP_FILL: &str = "#e1e8ee";
+const LIGHT_APP_BORDER: &str = "#93a0ad";
+const LIGHT_APP_FILL_ALONE: &str = "#c7d2db";
+const LIGHT_APP_BORDER_ALONE: &str = "#8d99a5";
 
-/// The colours the file sets; a `None` keeps the theme's own.
+/// One theme's optional colour overrides: a `None` keeps that theme's built-in colour.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Tone {
+    pub background: Option<Color>,
+    pub base: Option<Color>,
+    pub accent: Option<Color>,
+    pub variant: Option<Color>,
+    pub heading: Option<Color>,
+    pub clock_fill: Option<Color>,
+    pub clock_border: Option<Color>,
+    pub app_fill: Option<Color>,
+    pub app_border: Option<Color>,
+    pub app_ink: Option<Color>,
+    pub app_fill_alone: Option<Color>,
+    pub app_border_alone: Option<Color>,
+    pub app_ink_alone: Option<Color>,
+    pub app_fill_empty: Option<Color>,
+    pub app_border_empty: Option<Color>,
+    pub app_ink_empty: Option<Color>,
+}
+
+/// The colours the file sets; top-level fields are the legacy **dark** overrides and
+/// [`Self::light`] holds the optional light overrides.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Palette {
     pub background: Option<Color>,
@@ -152,6 +210,8 @@ pub struct Palette {
     pub app_fill_empty: Option<Color>,
     pub app_border_empty: Option<Color>,
     pub app_ink_empty: Option<Color>,
+    /// Optional overrides for the light theme; top-level keys above apply only to dark.
+    pub light: Tone,
 }
 
 /// The colours the view draws with: the file's values where it has them, the theme's where it
@@ -188,17 +248,68 @@ pub struct Colors {
 }
 
 impl Palette {
-    /// The bar's fill: the file's colour, keeping an eight-digit alpha, giving a six-digit one
-    /// the glass alpha for this mode, or the built-in tint when the file sets none.
-    pub fn tint(&self, dark: bool, blur: bool) -> Color {
-        let fallback = if dark {
-            oklcha(0.2, 0.006, 265.0, if blur { 0.42 } else { 0.78 })
+    /// The override set for `dark`: legacy top-level keys for dark, or the optional `"light"`
+    /// section for light.
+    fn tone(&self, dark: bool) -> Tone {
+        if dark {
+            Tone {
+                background: self.background,
+                base: self.base,
+                accent: self.accent,
+                variant: self.variant,
+                heading: self.heading,
+                clock_fill: self.clock_fill,
+                clock_border: self.clock_border,
+                app_fill: self.app_fill,
+                app_border: self.app_border,
+                app_ink: self.app_ink,
+                app_fill_alone: self.app_fill_alone,
+                app_border_alone: self.app_border_alone,
+                app_ink_alone: self.app_ink_alone,
+                app_fill_empty: self.app_fill_empty,
+                app_border_empty: self.app_border_empty,
+                app_ink_empty: self.app_ink_empty,
+            }
         } else {
-            oklcha(0.985, 0.003, 265.0, if blur { 0.5 } else { 0.86 })
+            self.light
+        }
+    }
+
+    /// The bar's fill: the selected theme's colour, keeping an eight-digit alpha, giving a
+    /// six-digit one the glass alpha for this mode, or the built-in tint when unset.
+    pub fn tint(&self, dark: bool, blur: bool) -> Color {
+        let alpha = match (dark, blur) {
+            (true, true) => 0.42,
+            (true, false) => 0.78,
+            (false, true) => 0.50,
+            (false, false) => 0.86,
         };
-        match self.background {
+        let fallback = if dark {
+            oklcha(0.2, 0.006, 265.0, alpha)
+        } else {
+            oklcha(0.985, 0.003, 265.0, alpha)
+        };
+        match self.tone(dark).background {
             Some(color) if color.a < 1.0 => color,
-            Some(color) => color.alpha(if blur { 0.42 } else { 0.78 }),
+            Some(color) => color.alpha(alpha),
+            None => fallback,
+        }
+    }
+
+    /// The bar's fill with the frosted glass switch: when `glass` is false the surface is fully
+    /// opaque (an eight-digit background alpha is overridden too), with no blur and no material;
+    /// when true it uses [`Self::tint`] with the compositor `blur` flag.
+    pub fn tint_with_glass(&self, dark: bool, glass: bool, blur: bool) -> Color {
+        if glass {
+            return self.tint(dark, blur);
+        }
+        let fallback = if dark {
+            oklcha(0.2, 0.006, 265.0, 1.0)
+        } else {
+            oklcha(0.985, 0.003, 265.0, 1.0)
+        };
+        match self.tone(dark).background {
+            Some(color) => color.alpha(1.0),
             None => fallback,
         }
     }
@@ -206,49 +317,63 @@ impl Palette {
     /// This palette's colours over the light or dark theme.
     pub fn colors(&self, dark: bool) -> Colors {
         let t = tok::theme(dark);
-        let heading = self
+        let o = self.tone(dark);
+        let heading = o
             .heading
-            .or(self.base)
-            .or_else(|| rune::color::hex(HEADING_INK))
+            .or(o.base)
+            .or_else(|| {
+                if dark {
+                    rune::color::hex(HEADING_INK)
+                } else {
+                    None
+                }
+            })
             .unwrap_or(t.text);
-        let app_border = self
+        let app_border = o
             .app_border
-            .unwrap_or_else(|| hex_or(APP_BORDER, t.separator));
-        let base = self.base.unwrap_or(t.text);
-        let clock_fill = self
-            .clock_fill
-            .unwrap_or_else(|| hex_or(CLOCK_FILL, t.text));
+            .unwrap_or_else(|| hex_or(if dark { APP_BORDER } else { LIGHT_APP_BORDER }, t.separator));
+        let base = o.base.unwrap_or(t.text);
+        let clock_fill = o.clock_fill.unwrap_or_else(|| {
+            hex_or(if dark { CLOCK_FILL } else { LIGHT_CLOCK_FILL }, t.text)
+        });
+        let clock_border = o.clock_border.unwrap_or_else(|| {
+            hex_or(if dark { CLOCK_BORDER } else { LIGHT_CLOCK_BORDER }, t.separator)
+        });
         Colors {
-            background: self.background,
+            background: o.background,
             base,
-            accent: self.accent.unwrap_or_else(|| tok::accent(0, dark)),
-            variant: self.variant.unwrap_or(t.text_secondary),
-            divider: self.variant.map_or(t.separator, |c| c.alpha(0.35)),
+            accent: o.accent.unwrap_or_else(|| tok::accent(0, dark)),
+            variant: o.variant.unwrap_or(t.text_secondary),
+            divider: o.variant.map_or(t.separator, |c| c.alpha(0.35)),
             heading,
             clock_fill,
-            clock_border: self
-                .clock_border
-                .unwrap_or_else(|| hex_or(CLOCK_BORDER, t.separator)),
-            app_fill: self
-                .app_fill
-                .unwrap_or_else(|| hex_or(APP_FILL, t.text)),
+            clock_border,
+            app_fill: o.app_fill.unwrap_or_else(|| {
+                hex_or(if dark { APP_FILL } else { LIGHT_APP_FILL }, t.text)
+            }),
             app_border,
-            app_ink: self.app_ink.unwrap_or(heading),
-            app_fill_alone: self
-                .app_fill_alone
-                .unwrap_or_else(|| hex_or(APP_FILL_ALONE, heading)),
-            app_border_alone: self.app_border_alone.unwrap_or(app_border),
-            app_ink_alone: self
+            app_ink: o.app_ink.unwrap_or(heading),
+            app_fill_alone: o.app_fill_alone.unwrap_or_else(|| {
+                hex_or(if dark { APP_FILL_ALONE } else { LIGHT_APP_FILL_ALONE }, heading)
+            }),
+            app_border_alone: o.app_border_alone.unwrap_or_else(|| {
+                if dark {
+                    app_border
+                } else {
+                    hex_or(LIGHT_APP_BORDER_ALONE, app_border)
+                }
+            }),
+            app_ink_alone: o
                 .app_ink_alone
                 .unwrap_or_else(|| hex_or(APP_INK_ALONE, Color::BLACK)),
-            app_fill_empty: self
+            app_fill_empty: o
                 .app_fill_empty
                 .unwrap_or_else(|| hex_or(APP_FILL_EMPTY, Color::WHITE)),
-            app_border_empty: self
+            app_border_empty: o
                 .app_border_empty
-                .or(self.app_border)
+                .or(o.app_border)
                 .unwrap_or_else(|| hex_or(APP_BORDER_EMPTY, Color::WHITE)),
-            app_ink_empty: self
+            app_ink_empty: o
                 .app_ink_empty
                 .unwrap_or_else(|| hex_or(APP_INK_EMPTY, Color::BLACK)),
         }
@@ -334,40 +459,79 @@ fn from_json(text: &str) -> Result<(Palette, Vec<String>), String> {
     let Some(object) = value.as_object() else {
         return Err("the top level is not an object; keeping the last colours".to_owned());
     };
-    let mut palette = Palette::default();
     let mut warnings = Vec::new();
+    let dark = read_tone(object, "", &mut warnings);
+    let mut palette = Palette {
+        background: dark.background,
+        base: dark.base,
+        accent: dark.accent,
+        variant: dark.variant,
+        heading: dark.heading,
+        clock_fill: dark.clock_fill,
+        clock_border: dark.clock_border,
+        app_fill: dark.app_fill,
+        app_border: dark.app_border,
+        app_ink: dark.app_ink,
+        app_fill_alone: dark.app_fill_alone,
+        app_border_alone: dark.app_border_alone,
+        app_ink_alone: dark.app_ink_alone,
+        app_fill_empty: dark.app_fill_empty,
+        app_border_empty: dark.app_border_empty,
+        app_ink_empty: dark.app_ink_empty,
+        light: Tone::default(),
+    };
+    if let Some(value) = object.get("light") {
+        match value.as_object() {
+            Some(light) => palette.light = read_tone(light, "light.", &mut warnings),
+            None => warnings.push(
+                "`light` is not an object; keeping the built-in light colours".to_owned(),
+            ),
+        }
+    }
+    Ok((palette, warnings))
+}
+
+/// Reads one theme's colour overrides; `prefix` is empty for top-level dark keys and `light.`
+/// for the nested light object.
+fn read_tone(
+    object: &serde_json::Map<String, Value>,
+    prefix: &str,
+    warnings: &mut Vec<String>,
+) -> Tone {
+    let mut tone = Tone::default();
     let mut read = |key: &str, slot: &mut Option<Color>| {
         let Some(value) = object.get(key) else {
             return;
         };
+        let path = format!("{prefix}{key}");
         let Some(text) = value.as_str() else {
-            warnings.push(format!("`{key}` is not a string; keeping the built-in colour"));
+            warnings.push(format!("`{path}` is not a string; keeping the built-in colour"));
             return;
         };
         match rune::color::hex(text) {
             Some(color) => *slot = Some(color),
             None => warnings.push(format!(
-                "`{key}`: `{text}` is not #rgb, #rrggbb or #rrggbbaa; keeping the built-in colour"
+                "`{path}`: `{text}` is not #rgb, #rrggbb or #rrggbbaa; keeping the built-in colour"
             )),
         }
     };
-    read("background", &mut palette.background);
-    read("base", &mut palette.base);
-    read("accent", &mut palette.accent);
-    read("variant", &mut palette.variant);
-    read("heading", &mut palette.heading);
-    read("clock_fill", &mut palette.clock_fill);
-    read("clock_border", &mut palette.clock_border);
-    read("app_fill", &mut palette.app_fill);
-    read("app_border", &mut palette.app_border);
-    read("app_ink", &mut palette.app_ink);
-    read("app_fill_alone", &mut palette.app_fill_alone);
-    read("app_border_alone", &mut palette.app_border_alone);
-    read("app_ink_alone", &mut palette.app_ink_alone);
-    read("app_fill_empty", &mut palette.app_fill_empty);
-    read("app_border_empty", &mut palette.app_border_empty);
-    read("app_ink_empty", &mut palette.app_ink_empty);
-    Ok((palette, warnings))
+    read("background", &mut tone.background);
+    read("base", &mut tone.base);
+    read("accent", &mut tone.accent);
+    read("variant", &mut tone.variant);
+    read("heading", &mut tone.heading);
+    read("clock_fill", &mut tone.clock_fill);
+    read("clock_border", &mut tone.clock_border);
+    read("app_fill", &mut tone.app_fill);
+    read("app_border", &mut tone.app_border);
+    read("app_ink", &mut tone.app_ink);
+    read("app_fill_alone", &mut tone.app_fill_alone);
+    read("app_border_alone", &mut tone.app_border_alone);
+    read("app_ink_alone", &mut tone.app_ink_alone);
+    read("app_fill_empty", &mut tone.app_fill_empty);
+    read("app_border_empty", &mut tone.app_border_empty);
+    read("app_ink_empty", &mut tone.app_ink_empty);
+    tone
 }
 
 #[cfg(test)]
@@ -492,8 +656,88 @@ mod tests {
 
     #[test]
     fn an_eight_digit_background_keeps_its_alpha() {
-        let (palette, _) = from_json(r##"{"background":"#10141880"}"##).expect("valid JSON");
+        let (palette, _) = from_json(
+            r##"{"background":"#10141880","light":{"background":"#f4f6f880"}}"##,
+        )
+        .expect("valid JSON");
+        assert!((palette.tint(true, true).a - 0x80 as f32 / 255.0).abs() < 1e-6);
         assert!((palette.tint(false, true).a - 0x80 as f32 / 255.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn legacy_top_level_keys_only_change_dark_and_light_overrides_only_light() {
+        let (palette, warnings) = from_json(
+            r##"{"base":"#e6edf3","light":{"base":"#101820"}}"##,
+        )
+        .expect("valid JSON");
+        assert!(warnings.is_empty());
+        assert_eq!(palette.colors(true).base, rune::color::hex("#e6edf3").unwrap());
+        assert_eq!(palette.colors(false).base, rune::color::hex("#101820").unwrap());
+
+        let (palette, warnings) = from_json(r##"{"base":"#e6edf3"}"##).expect("valid JSON");
+        assert!(warnings.is_empty());
+        assert_eq!(palette.colors(true).base, rune::color::hex("#e6edf3").unwrap());
+        assert_eq!(palette.colors(false).base, tok::theme(false).text);
+        assert_ne!(palette.colors(false).base, rune::color::hex("#e6edf3").unwrap());
+    }
+
+    #[test]
+    fn the_builtin_light_palette_is_light_and_distinct_from_dark() {
+        let dark = Palette::default().colors(true);
+        let light = Palette::default().colors(false);
+        assert_ne!(dark.base, light.base);
+        assert_ne!(dark.app_fill, light.app_fill);
+        assert_ne!(dark.clock_fill, light.clock_fill);
+        assert_eq!(light.app_fill, rune::color::hex(LIGHT_APP_FILL).unwrap());
+        assert_eq!(light.clock_fill, rune::color::hex(LIGHT_CLOCK_FILL).unwrap());
+        assert!(
+            light.clock_fill.luminance() > dark.clock_fill.luminance(),
+            "light clock pill is lighter than dark"
+        );
+        assert!(
+            light.app_ink.luminance() < light.app_fill.luminance(),
+            "light title ink is darker than its fill"
+        );
+    }
+
+    #[test]
+    fn glass_off_paints_an_opaque_solid_tint_and_ignores_custom_alpha() {
+        let palette = Palette::default();
+        assert_eq!(palette.tint_with_glass(true, false, true).a, 1.0);
+        assert_eq!(palette.tint_with_glass(false, false, true).a, 1.0);
+        assert_eq!(palette.tint_with_glass(true, true, true).a, 0.42);
+        assert_eq!(palette.tint_with_glass(false, true, false).a, 0.86);
+        let (custom, _) = from_json(r##"{"background":"#10141880"}"##).expect("valid JSON");
+        assert_eq!(custom.tint_with_glass(true, false, true).a, 1.0);
+        assert_eq!(
+            custom.tint_with_glass(true, true, true).a,
+            0x80 as f32 / 255.0
+        );
+    }
+
+    #[test]
+    fn light_tint_alphas_follow_glass_and_mode() {
+        let palette = Palette::default();
+        assert!((palette.tint(false, true).a - 0.50).abs() < 1e-6);
+        assert!((palette.tint(false, false).a - 0.86).abs() < 1e-6);
+        let (custom, _) = from_json(r##"{"light":{"background":"#f4f6f8"}}"##).expect("valid");
+        assert!((custom.tint(false, true).a - 0.50).abs() < 1e-6);
+        assert!((custom.tint(false, false).a - 0.86).abs() < 1e-6);
+        assert!((custom.tint(true, true).a - 0.42).abs() < 1e-6);
+    }
+
+    #[test]
+    fn an_invalid_light_object_or_field_warns_and_keeps_the_light_default() {
+        let (palette, warnings) = from_json(r##"{"light":"#ffffff"}"##).expect("valid JSON");
+        assert!(palette.light == Tone::default());
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("`light`"), "{warnings:?}");
+        let (palette, warnings) =
+            from_json(r##"{"light":{"base":"teal","accent":42}}"##).expect("valid JSON");
+        assert!(palette.light.base.is_none() && palette.light.accent.is_none());
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert!(warnings[0].contains("`light.base`"), "{warnings:?}");
+        assert!(warnings[1].contains("`light.accent`"), "{warnings:?}");
     }
 
     #[test]

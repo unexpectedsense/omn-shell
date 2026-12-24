@@ -2,7 +2,8 @@
 //! `$OMN_BAR_SETTINGS`.
 //!
 //! The file holds the popup border weight (the control card's `Thick borders` switch), the
-//! language (`"auto"` or a catalog code) and the monitor selection:
+//! language (`"auto"` or a catalog code), the bar's theme and glass style, and the monitor
+//! selection:
 //!
 //! ```jsonc
 //! {
@@ -10,6 +11,14 @@
 //!   "thick_borders": true,
 //!   // "auto" follows the system locale; any code in lang/ selects that catalog.
 //!   "language": "auto",
+//!   // The bar's appearance: "dark" (the default slate) or "light".
+//!   "theme": "dark",
+//!   // The frosted glass treatment. true draws the translucent tint and asks the compositor for
+//!   // behind-window blur when available; false skips the blur material and uses a dense solid
+//!   // tint. Applies live to the bar and its Wi-Fi, sound and control-centre cards.
+//!   "style": {
+//!     "glass": true
+//!   },
 //!   // Which displays draw the bar. "all" draws every display; "selected" draws only the listed
 //!   // connector names (Display.name, e.g. "DP-1"). A newly connected display needs a restart.
 //!   "monitors": {
@@ -30,7 +39,7 @@ use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 use omn_config::{Monitors, defaults, read_or_default, set_path, write_atomic};
 use serde_json::Value;
@@ -45,13 +54,39 @@ pub const THIN_WIDTH: f32 = 1.0;
 const DEFAULT_THICK: bool = true;
 /// Following the system locale is the default language setting.
 pub const DEFAULT_LANGUAGE: &str = "auto";
+/// The default appearance is dark, matching the dock and the shipped snapshots.
+pub const DEFAULT_LIGHT_THEME: bool = false;
+/// The default keeps the bar's frosted glass treatment.
+pub const DEFAULT_GLASS: bool = true;
 
 /// The values read from `settings.jsonc`.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Saved {
     pub(crate) thick: bool,
     pub(crate) language: String,
+    pub(crate) light_theme: bool,
+    pub(crate) glass: bool,
     pub(crate) monitors: Monitors,
+}
+
+type AppearanceHook = Arc<dyn Fn() + Send + Sync>;
+
+/// The runtime's repaint callback for live appearance changes, installed once at start-up.
+static APPEARANCE_HOOK: Mutex<Option<AppearanceHook>> = Mutex::new(None);
+
+/// Registers the callback the theme and glass setters use to repaint every bar surface.
+pub fn on_appearance_change(hook: AppearanceHook) {
+    if let Ok(mut guard) = APPEARANCE_HOOK.lock() {
+        *guard = Some(hook);
+    }
+}
+
+fn notify_appearance() {
+    if let Ok(guard) = APPEARANCE_HOOK.lock()
+        && let Some(hook) = guard.as_ref()
+    {
+        hook();
+    }
 }
 
 /// The shared border preference: one value for every display and both popup cards.
@@ -62,6 +97,10 @@ pub struct Borders {
     language: Arc<RwLock<String>>,
     /// The monitor selection shared with the runtime's per-display mask.
     monitors: Arc<RwLock<Monitors>>,
+    /// Whether the light theme is selected.
+    light: Arc<AtomicBool>,
+    /// Whether the frosted glass treatment is on.
+    glass: Arc<AtomicBool>,
     /// Where [`Borders::flip`] and [`Language::set`] save; `None` for previews and tests.
     path: Option<PathBuf>,
 }
@@ -69,12 +108,38 @@ pub struct Borders {
 impl Borders {
     /// A handle with no file behind it, for previews and tests.
     pub fn detached(thick: bool) -> Borders {
-        Borders::with_state(None, thick, DEFAULT_LANGUAGE, Monitors::default())
+        Borders::with_state(
+            None,
+            thick,
+            DEFAULT_LANGUAGE,
+            Monitors::default(),
+            DEFAULT_LIGHT_THEME,
+            DEFAULT_GLASS,
+        )
+    }
+
+    /// A detached handle with explicit appearance values, for preview scenes and tests.
+    pub fn detached_with(thick: bool, light_theme: bool, glass: bool) -> Borders {
+        Borders::with_state(
+            None,
+            thick,
+            DEFAULT_LANGUAGE,
+            Monitors::default(),
+            light_theme,
+            glass,
+        )
     }
 
     #[cfg(test)]
     fn with_path(path: Option<PathBuf>, thick: bool, language: &str) -> Borders {
-        Borders::with_state(path, thick, language, Monitors::default())
+        Borders::with_state(
+            path,
+            thick,
+            language,
+            Monitors::default(),
+            DEFAULT_LIGHT_THEME,
+            DEFAULT_GLASS,
+        )
     }
 
     fn with_state(
@@ -82,11 +147,15 @@ impl Borders {
         thick: bool,
         language: &str,
         monitors: Monitors,
+        light_theme: bool,
+        glass: bool,
     ) -> Borders {
         Borders {
             thick: Arc::new(AtomicBool::new(thick)),
             language: Arc::new(RwLock::new(language.to_owned())),
             monitors: Arc::new(RwLock::new(monitors)),
+            light: Arc::new(AtomicBool::new(light_theme)),
+            glass: Arc::new(AtomicBool::new(glass)),
             path,
         }
     }
@@ -110,6 +179,70 @@ impl Borders {
     /// Whether the cards draw the thick border.
     pub fn thick(&self) -> bool {
         self.thick.load(Ordering::Relaxed)
+    }
+
+    /// Whether the dark theme is selected.
+    pub fn dark(&self) -> bool {
+        !self.light.load(Ordering::Relaxed)
+    }
+
+    /// Whether the light theme is selected.
+    pub fn light(&self) -> bool {
+        self.light.load(Ordering::Relaxed)
+    }
+
+    /// Whether the frosted glass treatment is on.
+    pub fn glass(&self) -> bool {
+        self.glass.load(Ordering::Relaxed)
+    }
+
+    /// Select light or dark, save the leaf when attached, and repaint every surface.
+    pub fn set_light(&self, light: bool) {
+        if self.light.load(Ordering::Relaxed) == light {
+            return;
+        }
+        self.light.store(light, Ordering::Relaxed);
+        let text = if light { "light" } else { "dark" };
+        self.save("theme", &Value::String(text.to_owned()));
+        notify_appearance();
+    }
+
+    /// Turn the frosted glass treatment on or off, save the leaf when attached, and repaint.
+    pub fn set_glass(&self, glass: bool) {
+        if self.glass.load(Ordering::Relaxed) == glass {
+            return;
+        }
+        self.glass.store(glass, Ordering::Relaxed);
+        self.save("style.glass", &Value::Bool(glass));
+        notify_appearance();
+    }
+
+    fn save(&self, key: &str, value: &Value) {
+        if let Some(path) = &self.path
+            && let Err(err) = edit_file(path, key, value)
+        {
+            eprintln!("omn-bar: settings: {}: {err}", path.display());
+        }
+    }
+
+    /// Takes light/dark read from disk; returns whether it changed and repaints on a change.
+    pub fn remember_light(&self, light: bool) -> bool {
+        if self.light.swap(light, Ordering::Relaxed) != light {
+            notify_appearance();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Takes the glass flag read from disk; returns whether it changed and repaints on a change.
+    pub fn remember_glass(&self, glass: bool) -> bool {
+        if self.glass.swap(glass, Ordering::Relaxed) != glass {
+            notify_appearance();
+            true
+        } else {
+            false
+        }
     }
 
     /// The card border width this preference asks for.
@@ -233,6 +366,8 @@ pub fn load() -> (Borders, Vec<String>) {
                 saved.thick,
                 &saved.language,
                 saved.monitors,
+                saved.light_theme,
+                saved.glass,
             ),
             warnings,
         ),
@@ -242,6 +377,8 @@ pub fn load() -> (Borders, Vec<String>) {
                 DEFAULT_THICK,
                 DEFAULT_LANGUAGE,
                 Monitors::default(),
+                DEFAULT_LIGHT_THEME,
+                DEFAULT_GLASS,
             );
             match write_default(&path) {
                 Ok(()) => (
@@ -257,6 +394,8 @@ pub fn load() -> (Borders, Vec<String>) {
                 DEFAULT_THICK,
                 DEFAULT_LANGUAGE,
                 Monitors::default(),
+                DEFAULT_LIGHT_THEME,
+                DEFAULT_GLASS,
             ),
             vec![err.to_string()],
         ),
@@ -352,11 +491,43 @@ fn parse(text: &str) -> Result<(Saved, Vec<String>), String> {
             DEFAULT_LANGUAGE.to_owned()
         }
     };
+    let light_theme = match object.get("theme") {
+        None => DEFAULT_LIGHT_THEME,
+        Some(Value::String(text)) if text == "light" => true,
+        Some(Value::String(text)) if text == "dark" => false,
+        Some(Value::String(text)) => {
+            warnings.push(format!(
+                "`theme`: `{text}` is not \"dark\" or \"light\"; keeping \"dark\""
+            ));
+            DEFAULT_LIGHT_THEME
+        }
+        Some(_) => {
+            warnings.push("`theme` is not a string; keeping \"dark\"".to_owned());
+            DEFAULT_LIGHT_THEME
+        }
+    };
+    let glass = match object.get("style") {
+        None => DEFAULT_GLASS,
+        Some(Value::Object(style)) => match style.get("glass") {
+            None => DEFAULT_GLASS,
+            Some(Value::Bool(value)) => *value,
+            Some(_) => {
+                warnings.push("`style.glass` is not a boolean; keeping glass on".to_owned());
+                DEFAULT_GLASS
+            }
+        },
+        Some(_) => {
+            warnings.push("`style` is not an object; keeping glass on".to_owned());
+            DEFAULT_GLASS
+        }
+    };
     let monitors = Monitors::from_object(object, &mut warnings);
     Ok((
         Saved {
             thick,
             language,
+            light_theme,
+            glass,
             monitors,
         },
         warnings,
@@ -656,4 +827,74 @@ mod tests {
             fallback.display()
         );
     }
+    #[test]
+    fn theme_and_glass_default_to_dark_and_glass_on() {
+        let (saved, warnings) = parse("{}").expect("valid JSON");
+        assert!(warnings.is_empty());
+        assert!(!saved.light_theme);
+        assert!(saved.glass);
+        let (saved, warnings) =
+            parse(r##"{"theme":"light","style":{"glass":false}}"##).expect("valid JSON");
+        assert!(warnings.is_empty());
+        assert!(saved.light_theme);
+        assert!(!saved.glass);
+    }
+
+    #[test]
+    fn invalid_theme_and_glass_warn_and_keep_the_defaults() {
+        let (saved, warnings) =
+            parse(r##"{"theme":"sepia","style":{"glass":"yes"}}"##).expect("valid JSON");
+        assert!(!saved.light_theme);
+        assert!(saved.glass);
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert!(warnings.iter().any(|w| w.contains("theme")));
+        assert!(warnings.iter().any(|w| w.contains("style.glass")));
+        let (saved, warnings) = parse(r##"{"theme":3,"style":"glass"}"##).expect("valid JSON");
+        assert!(!saved.light_theme && saved.glass);
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+    }
+
+    #[test]
+    fn setting_theme_and_glass_writes_only_their_leaves_and_preserves_comments() {
+        let path = std::env::temp_dir().join(format!(
+            "omn-bar-settings-appearance-{}.jsonc",
+            std::process::id()
+        ));
+        let original = r##"{
+  // keep this comment
+  "future_key": { "anything": [1] },
+  "thick_borders": true,
+  "language": "auto"
+}
+"##;
+        std::fs::write(&path, original).expect("a temporary file");
+        let borders = Borders::with_path(Some(path.clone()), true, DEFAULT_LANGUAGE);
+        assert!(borders.dark() && borders.glass());
+        borders.set_light(true);
+        borders.set_glass(false);
+        assert!(borders.light() && !borders.dark() && !borders.glass());
+        let text = std::fs::read_to_string(&path).expect("saved");
+        assert!(text.contains("// keep this comment"), "{text}");
+        assert!(text.contains("\"future_key\""), "{text}");
+        let (saved, warnings) = read_from(&path).expect("saved parses");
+        assert!(warnings.is_empty());
+        assert!(saved.light_theme && !saved.glass && saved.thick);
+        borders.set_light(false);
+        borders.set_glass(true);
+        let (saved, _) = read_from(&path).expect("saved parses");
+        assert!(!saved.light_theme && saved.glass);
+        drop(std::fs::remove_file(&path));
+    }
+
+    #[test]
+    fn remember_light_and_glass_update_without_touching_the_file() {
+        let borders = Borders::detached(true);
+        assert!(!borders.light() && borders.glass());
+        assert!(borders.remember_light(true));
+        assert!(!borders.remember_light(true), "a repeat reports no change");
+        assert!(borders.remember_glass(false));
+        assert!(!borders.remember_glass(false));
+        assert!(borders.light() && !borders.glass());
+    }
+
 }

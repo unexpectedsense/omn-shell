@@ -454,21 +454,24 @@ pub fn open_settings(state: &mut State) -> bool {
 /// body scrolls once the card has reached its display's cap, so `Input` can grow the card
 /// without ever pushing the footer off the screen.
 pub fn view(state: &State, cx: &mut Cx<State>) -> El {
-    let dark = cx.system_dark();
+    let dark = state.borders.dark();
+    let glass = state.borders.glass();
     let colors = state.palette.colors(dark);
     let t = tok::theme(dark);
     let sc = slider::slider_colors(dark, colors.accent);
-    let blur = cx.window_backdrop_supported(WindowBackdrop::Blur);
+    let blur = glass && cx.window_backdrop_supported(WindowBackdrop::Blur);
     let mut card = col()
         .w(PANEL_W)
         .padding(CARD_PAD)
         .gap(CARD_GAP)
         .on_layout(|state: &mut State, rect| state.card_layout(rect))
-        .fill(state.palette.tint(dark, blur))
-        .system_material(SystemMaterial::Glass)
+        .fill(state.palette.tint_with_glass(dark, glass, blur))
         .radius(6.0)
         .border(state.borders.width(), colors.divider)
         .child(title_row(state, &colors));
+    if glass {
+        card = card.system_material(SystemMaterial::Glass);
+    }
     if !state.available {
         return card.child(unavailable_row(&colors, &t));
     }

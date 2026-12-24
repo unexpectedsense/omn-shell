@@ -16,12 +16,14 @@ use super::widgets::{bluetooth_button, control_button, icon_button, item_cluster
 
 /// The bar as this display draws it.
 pub(crate) fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
-    let dark = cx.system_dark();
+    let dark = s.borders.dark();
+    let glass = s.borders.glass();
     let t = tok::theme(dark);
     let colors = s.palette.colors(dark);
-    // Without compositor blur the tint alone has to hold the text, so it goes denser.
-    let blur = cx.window_backdrop_supported(WindowBackdrop::Blur);
-    let tint = s.palette.tint(dark, blur);
+    // Without compositor blur the tint alone has to hold the text, so it goes denser; glass off
+    // skips both the blur request and the material and uses that dense tint.
+    let blur = glass && cx.window_backdrop_supported(WindowBackdrop::Blur);
+    let tint = s.palette.tint_with_glass(dark, glass, blur);
     let hairline = if dark {
         Color::WHITE.alpha(0.10)
     } else {
@@ -33,7 +35,7 @@ pub(crate) fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
     let left = left(s, &colors, &t, dark);
     let (center, group) = centre(s, &colors, &t);
     let right = right(s, &colors, &t, dark, cx);
-    chrome(s, left, center, group, right, tint, hairline)
+    chrome(s, left, center, group, right, tint, hairline, glass)
 }
 
 /// The menu, the workspace lines, Walker and the configured left items.
@@ -254,20 +256,20 @@ fn chrome(
     right: El,
     tint: Color,
     hairline: Color,
+    glass: bool,
 ) -> El {
     // The tooltip tail below rides along, invisible, and the glass fades with the tint (a fully
     // transparent material is not drawn), so no blur patch is left behind.
+    let mut bar = col().key("bar").w_full().h(SURFACE).fill(tint);
+    if glass {
+        bar = bar.system_material(SystemMaterial::Glass);
+    }
     el().w_full()
         .h_full()
         .live_offset(s.slide.smooth_with(motion::anim()))
         .live_opacity(s.fade.smooth_with(motion::anim()))
         .child(
-            col()
-                .key("bar")
-                .w_full()
-                .h(SURFACE)
-                .fill(tint)
-                .system_material(SystemMaterial::Glass)
+            bar
                 .child(
                     row()
                         .w_full()

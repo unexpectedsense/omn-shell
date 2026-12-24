@@ -234,6 +234,16 @@ fn scene_panel_details_custom(state: &mut PanelState) {
     state.dns_custom = rune::TextEdit::new("1.1.1.1, 1.0.0.1");
 }
 
+fn scene_panel_light(state: &mut PanelState) {
+    state.data = panel_demo();
+    state.borders = settings::Borders::detached_with(true, true, true);
+}
+
+fn scene_panel_light_solid(state: &mut PanelState) {
+    state.data = panel_demo();
+    state.borders = settings::Borders::detached_with(true, true, false);
+}
+
 /// The panel's headless scenes; `--window omn-bar-panel --scene panel-*` renders one.
 pub(crate) const PANEL_SCENES: &[(&str, fn(&mut PanelState))] = &[
     ("panel-list", scene_panel_list),
@@ -244,4 +254,6 @@ pub(crate) const PANEL_SCENES: &[(&str, fn(&mut PanelState))] = &[
     ("panel-details", scene_panel_details),
     ("panel-details-portal", scene_panel_details_portal),
     ("panel-details-custom", scene_panel_details_custom),
+    ("panel-light", scene_panel_light),
+    ("panel-light-solid", scene_panel_light_solid),
 ];

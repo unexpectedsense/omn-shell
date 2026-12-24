@@ -81,6 +81,8 @@ pub(crate) fn watch_config(
                     }
                     borders.remember(saved.thick);
                     language.remember(&saved.language);
+                    borders.remember_light(saved.light_theme);
+                    borders.remember_glass(saved.glass);
                     if borders.remember_monitors(saved.monitors.clone()) {
                         group.apply(&saved.monitors);
                     }

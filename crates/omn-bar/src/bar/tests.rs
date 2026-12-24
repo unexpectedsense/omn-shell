@@ -580,3 +580,38 @@ fn opening_one_popup_closes_the_other_two() {
     assert!(Popup::Wifi.is_closed_by(Popup::Sound));
     assert!(Popup::Sound.is_closed_by(Popup::Wifi));
 }
+
+#[test]
+fn the_bar_view_follows_the_configured_theme_and_glass() {
+    let render = |light: bool, glass: bool| {
+        let mut bar = init();
+        bar.borders = settings::Borders::detached_with(true, light, glass);
+        let mut rt = rune::Runtime::new(
+            bar,
+            view,
+            (1280.0, WINDOW_H),
+            rune::Env::new(true, 1.0),
+        );
+        rt.set_window_backdrop_supported(rune::WindowBackdrop::Blur, true);
+        rt.frame(0.0);
+        rt.elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some("bar"))
+            .expect("the bar element renders")
+            .fill
+    };
+    let dark_glass = render(false, true);
+    let dark_solid = render(false, false);
+    let light_glass = render(true, true);
+    let light_solid = render(true, false);
+    let palette = palette::Palette::default();
+    assert_eq!(dark_glass, palette.tint_with_glass(true, true, true));
+    assert_eq!(dark_solid, palette.tint_with_glass(true, false, true));
+    assert_eq!(light_glass, palette.tint_with_glass(false, true, true));
+    assert_eq!(light_solid, palette.tint_with_glass(false, false, true));
+    assert!(!dark_solid.a.is_nan() && dark_solid.a == 1.0);
+    assert_eq!(light_solid.a, 1.0, "glass off is an opaque solid");
+    assert!(dark_glass.a < dark_solid.a, "glass is more translucent");
+    assert!(light_glass.a < light_solid.a, "light glass is more translucent");
+    assert!(light_solid.r > dark_solid.r, "light theme paints the light tint");
+}

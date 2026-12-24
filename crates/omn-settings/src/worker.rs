@@ -31,6 +31,8 @@ pub(crate) enum JobKind {
     Tooltip,
     Theme,
     Glass,
+    BarTheme,
+    BarGlass,
 }
 
 /// One save request, carrying the generation it was queued at.
@@ -66,6 +68,16 @@ pub(crate) enum Job {
         generation: u64,
         value: bool,
     },
+    /// true selects the bar's `"theme": "light"`, false `"dark"`.
+    BarTheme {
+        generation: u64,
+        value: bool,
+    },
+    /// Saves the bar's `style.glass` leaf in `settings.jsonc`.
+    BarGlass {
+        generation: u64,
+        value: bool,
+    },
 }
 
 impl Job {
@@ -77,7 +89,9 @@ impl Job {
             | Job::Dots { generation, .. }
             | Job::Tooltip { generation, .. }
             | Job::Theme { generation, .. }
-            | Job::Glass { generation, .. } => *generation,
+            | Job::Glass { generation, .. }
+            | Job::BarTheme { generation, .. }
+            | Job::BarGlass { generation, .. } => *generation,
         }
     }
 }
@@ -93,6 +107,8 @@ pub(crate) enum Saved {
     Tooltip(bool),
     Theme(bool),
     Glass(bool),
+    BarTheme(bool),
+    BarGlass(bool),
 }
 
 /// What the worker reports for one job.
@@ -396,6 +412,32 @@ fn run_job_with(
                 )),
             };
             (JobKind::Glass, result)
+        }
+        Job::BarTheme { value, .. } => {
+            let text = if value { "light" } else { "dark" };
+            let result = match bar {
+                Some(bar) => save_bar_key_with(
+                    fs,
+                    bar,
+                    "theme",
+                    &Value::String(text.to_owned()),
+                )
+                .map(|()| Saved::BarTheme(value)),
+                None => Err(SaveError::plain(
+                    "no settings paths available (HOME is not set)",
+                )),
+            };
+            (JobKind::BarTheme, result)
+        }
+        Job::BarGlass { value, .. } => {
+            let result = match bar {
+                Some(bar) => save_bar_key_with(fs, bar, "style.glass", &Value::Bool(value))
+                    .map(|()| Saved::BarGlass(value)),
+                None => Err(SaveError::plain(
+                    "no settings paths available (HOME is not set)",
+                )),
+            };
+            (JobKind::BarGlass, result)
         }
     };
     let outcome = match result {
@@ -1075,8 +1117,10 @@ mod tests {
         state.toggle_tooltip();
         state.toggle_light_theme();
         state.toggle_glass();
+        state.toggle_bar_light_theme();
+        state.toggle_bar_glass();
         let jobs: Vec<Job> = receiver.try_iter().collect();
-        assert_eq!(jobs.len(), 7);
+        assert_eq!(jobs.len(), 9);
         for (index, job) in jobs.iter().enumerate() {
             assert_eq!(job.generation(), index as u64 + 1);
         }
@@ -1087,6 +1131,8 @@ mod tests {
         assert!(matches!(jobs[4], Job::Tooltip { value: false, .. }));
         assert!(matches!(jobs[5], Job::Theme { value: true, .. }));
         assert!(matches!(jobs[6], Job::Glass { value: true, .. }));
+        assert!(matches!(jobs[7], Job::BarTheme { value: true, .. }));
+        assert!(matches!(jobs[8], Job::BarGlass { value: false, .. }));
     }
 
     #[test]
@@ -1122,6 +1168,89 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap_or(());
     }
 
+
+    #[test]
+    fn bar_theme_and_glass_jobs_write_bar_keys_and_preserve_comments() {
+        let dir = temp_dir("barthemeworker");
+        let dock = dir.join("dock.jsonc");
+        let bar = dir.join("settings.jsonc");
+        std::fs::write(
+            &bar,
+            r##"{
+  // keep this bar comment
+  "thick_borders": true,
+  "language": "auto",
+  "theme": "dark",
+  "style": {
+    // glass comment
+    "glass": true
+  },
+  "future": 7
+}
+"##,
+        )
+        .unwrap();
+        let theme = run_job_with(
+            &RealFs,
+            Some(&dock),
+            Some(&bar),
+            Job::BarTheme {
+                generation: 1,
+                value: true,
+            },
+        );
+        assert_eq!(theme.outcome, Outcome::Saved(Saved::BarTheme(true)));
+        let glass = run_job_with(
+            &RealFs,
+            Some(&dock),
+            Some(&bar),
+            Job::BarGlass {
+                generation: 2,
+                value: false,
+            },
+        );
+        assert_eq!(glass.outcome, Outcome::Saved(Saved::BarGlass(false)));
+        let text = std::fs::read_to_string(&bar).unwrap();
+        assert!(text.contains("// keep this bar comment"));
+        assert!(text.contains("// glass comment"));
+        assert!(text.contains("\"theme\": \"light\""));
+        assert!(text.contains("\"glass\": false"));
+        assert!(text.contains("\"future\": 7"));
+
+        let legacy = dir.join("legacy.jsonc");
+        std::fs::write(&legacy, r#"{"language":"auto"}"#).unwrap();
+        let inserted = run_job_with(
+            &RealFs,
+            Some(&dock),
+            Some(&legacy),
+            Job::BarGlass {
+                generation: 3,
+                value: false,
+            },
+        );
+        assert_eq!(inserted.outcome, Outcome::Saved(Saved::BarGlass(false)));
+        let value: Value =
+            serde_json::from_str(&jsonc::normalize(&std::fs::read_to_string(&legacy).unwrap()))
+                .unwrap();
+        assert_eq!(value["style"]["glass"], Value::Bool(false));
+
+        let fresh = dir.join("fresh.jsonc");
+        let fresh_job = run_job_with(
+            &RealFs,
+            Some(&dock),
+            Some(&fresh),
+            Job::BarTheme {
+                generation: 4,
+                value: true,
+            },
+        );
+        assert_eq!(fresh_job.outcome, Outcome::Saved(Saved::BarTheme(true)));
+        let fresh_text = std::fs::read_to_string(&fresh).unwrap();
+        assert!(fresh_text.contains("\"theme\": \"light\""));
+        assert!(fresh_text.contains("\"thick_borders\""));
+        std::fs::remove_dir_all(&dir).unwrap_or(());
+    }
+
     #[test]
     fn external_refresh_keeps_a_newer_local_generation_and_updates_an_idle_window() {
         let mut state = app();
@@ -1135,6 +1264,8 @@ mod tests {
             tooltip: false,
             light_theme: true,
             glass: true,
+            bar_light_theme: true,
+            bar_glass: false,
             warnings: Vec::new(),
         };
         // A watcher read from before the press (generation 0) must not clobber the local choice.
@@ -1148,6 +1279,8 @@ mod tests {
         assert_eq!(state.language, "es");
         assert!(state.light_theme && state.glass);
         assert!(state.saved_light_theme && state.saved_glass);
+        assert!(state.bar_light_theme && !state.bar_glass);
+        assert!(state.saved_bar_light_theme && !state.saved_bar_glass);
         assert!(state.error.is_none());
     }
 

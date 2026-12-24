@@ -98,6 +98,10 @@ pub(crate) struct App {
     pub(crate) light_theme: bool,
     /// The dock's effective glass style (`style.glass || style.blur`).
     pub(crate) glass: bool,
+    /// The bar's palette mode: true selects `"theme": "light"`, false `"dark"`.
+    pub(crate) bar_light_theme: bool,
+    /// The bar's frosted glass style (`style.glass`, default true).
+    pub(crate) bar_glass: bool,
     /// Discovered catalog metadata (code and display name), in the bar's order.
     pub(crate) catalogs: Vec<CatalogMeta>,
     /// The optional colour overrides from `colors.jsonc`; empty keeps the built-in palette.
@@ -110,6 +114,8 @@ pub(crate) struct App {
     pub(crate) saved_tooltip: bool,
     pub(crate) saved_light_theme: bool,
     pub(crate) saved_glass: bool,
+    pub(crate) saved_bar_light_theme: bool,
+    pub(crate) saved_bar_glass: bool,
     /// Inline save error, naming the failing path when there is one.
     pub(crate) error: Option<String>,
     /// Monotonic save generation; stale worker completions are ignored.
@@ -145,10 +151,14 @@ impl App {
             tooltip: true,
             light_theme: false,
             glass: false,
+            bar_light_theme: false,
+            bar_glass: true,
             saved_dots: true,
             saved_tooltip: true,
             saved_light_theme: false,
             saved_glass: false,
+            saved_bar_light_theme: false,
+            saved_bar_glass: true,
             catalogs,
             palette: Palette::default(),
             error: None,
@@ -202,6 +212,10 @@ impl App {
         app.saved_light_theme = disk.light_theme;
         app.glass = disk.glass;
         app.saved_glass = disk.glass;
+        app.bar_light_theme = disk.bar_light_theme;
+        app.saved_bar_light_theme = disk.bar_light_theme;
+        app.bar_glass = disk.bar_glass;
+        app.saved_bar_glass = disk.bar_glass;
         (app, warnings)
     }
 
@@ -288,6 +302,18 @@ impl App {
         self.queue_job(JobKind::Glass);
     }
 
+    /// Flip the bar's palette between dark and light.
+    pub(crate) fn toggle_bar_light_theme(&mut self) {
+        self.bar_light_theme = !self.bar_light_theme;
+        self.queue_job(JobKind::BarTheme);
+    }
+
+    /// Flip the bar's translucent glass style.
+    pub(crate) fn toggle_bar_glass(&mut self) {
+        self.bar_glass = !self.bar_glass;
+        self.queue_job(JobKind::BarGlass);
+    }
+
     /// Choose one language catalog (or `auto`).
     pub(crate) fn choose_language(&mut self, code: &str) {
         if (code == "auto" || self.catalogs.iter().any(|meta| meta.code == code))
@@ -339,6 +365,14 @@ impl App {
                 generation,
                 value: self.glass,
             },
+            JobKind::BarTheme => Job::BarTheme {
+                generation,
+                value: self.bar_light_theme,
+            },
+            JobKind::BarGlass => Job::BarGlass {
+                generation,
+                value: self.bar_glass,
+            },
         };
         if sender.send(job).is_err() {
             eprintln!("omn-settings: the save worker is not running");
@@ -359,6 +393,8 @@ impl App {
                         Saved::Tooltip(value) => self.saved_tooltip = value,
                         Saved::Theme(value) => self.saved_light_theme = value,
                         Saved::Glass(value) => self.saved_glass = value,
+                        Saved::BarTheme(value) => self.saved_bar_light_theme = value,
+                        Saved::BarGlass(value) => self.saved_bar_glass = value,
                     }
                     self.saved_generation = completion.generation;
                 }
@@ -390,6 +426,12 @@ impl App {
                     }
                     JobKind::Glass => {
                         self.glass = self.saved_glass;
+                    }
+                    JobKind::BarTheme => {
+                        self.bar_light_theme = self.saved_bar_light_theme;
+                    }
+                    JobKind::BarGlass => {
+                        self.bar_glass = self.saved_bar_glass;
                     }
                 }
                 self.error = Some(error);
@@ -441,6 +483,18 @@ impl App {
         if self.glass != state.glass || self.saved_glass != state.glass {
             self.glass = state.glass;
             self.saved_glass = state.glass;
+            changed = true;
+        }
+        if self.bar_light_theme != state.bar_light_theme
+            || self.saved_bar_light_theme != state.bar_light_theme
+        {
+            self.bar_light_theme = state.bar_light_theme;
+            self.saved_bar_light_theme = state.bar_light_theme;
+            changed = true;
+        }
+        if self.bar_glass != state.bar_glass || self.saved_bar_glass != state.bar_glass {
+            self.bar_glass = state.bar_glass;
+            self.saved_bar_glass = state.bar_glass;
             changed = true;
         }
         if changed && self.error.take().is_some() {
@@ -674,6 +728,8 @@ pub(crate) struct DiskState {
     pub(crate) tooltip: bool,
     pub(crate) light_theme: bool,
     pub(crate) glass: bool,
+    pub(crate) bar_light_theme: bool,
+    pub(crate) bar_glass: bool,
     pub(crate) warnings: Vec<String>,
 }
 
@@ -692,6 +748,8 @@ pub(crate) fn read_disk_from_paths(dock_path: Option<&Path>, bar_path: Option<&P
         tooltip: dock.tooltip,
         light_theme: dock.light_theme,
         glass: dock.glass,
+        bar_light_theme: bar.light_theme,
+        bar_glass: bar.glass,
         warnings,
     }
 }
@@ -817,10 +875,11 @@ fn nested_bool(
     }
 }
 
-#[derive(Default)]
 struct BarSettings {
     thick: bool,
     language: String,
+    light_theme: bool,
+    glass: bool,
     monitors: Option<Monitors>,
 }
 
@@ -828,6 +887,8 @@ fn read_bar_settings(path: Option<&Path>, warnings: &mut Vec<String>) -> BarSett
     let defaults = || BarSettings {
         thick: true,
         language: "auto".to_owned(),
+        light_theme: false,
+        glass: true,
         monitors: None,
     };
     let Some(path) = path else {
@@ -867,6 +928,36 @@ fn read_bar_settings(path: Option<&Path>, warnings: &mut Vec<String>) -> BarSett
         Some(_) => {
             warnings.push("\"language\" is not a non-empty string; using \"auto\"".to_owned());
             "auto".to_owned()
+        }
+    };
+    settings.light_theme = match object.get("theme") {
+        None => false,
+        Some(Value::String(text)) if text == "light" => true,
+        Some(Value::String(text)) if text == "dark" => false,
+        Some(Value::String(text)) => {
+            warnings.push(format!(
+                "`theme`: `{text}` is not \"dark\" or \"light\"; keeping \"dark\""
+            ));
+            false
+        }
+        Some(_) => {
+            warnings.push("`theme` is not a string; keeping \"dark\"".to_owned());
+            false
+        }
+    };
+    settings.glass = match object.get("style") {
+        None => true,
+        Some(Value::Object(style)) => match style.get("glass") {
+            None => true,
+            Some(Value::Bool(value)) => *value,
+            Some(_) => {
+                warnings.push("`style.glass` is not a boolean; keeping glass on".to_owned());
+                true
+            }
+        },
+        Some(_) => {
+            warnings.push("`style` is not an object; keeping glass on".to_owned());
+            true
         }
     };
     if let Some(value) = object.get("monitors") {
@@ -1260,6 +1351,8 @@ mod tests {
         let mut settings = BarSettings {
             thick: true,
             language: "auto".to_owned(),
+            light_theme: false,
+            glass: true,
             monitors: None,
         };
         settings.thick = match object.get("thick_borders") {
@@ -1343,6 +1436,90 @@ mod tests {
         assert!(state.thick_borders);
         assert_eq!(state.language, "auto");
         std::fs::remove_dir_all(&dir).unwrap_or(());
+    }
+
+    #[test]
+    fn bar_theme_and_glass_toggle_independently_and_queue_their_jobs() {
+        let mut state = app();
+        assert!(!state.bar_light_theme && state.bar_glass);
+        assert!(!state.saved_bar_light_theme && state.saved_bar_glass);
+        let (sender, receiver) = mpsc::channel();
+        state.attach_worker(sender);
+        state.toggle_bar_light_theme();
+        assert!(state.bar_light_theme);
+        assert!(state.bar_glass, "bar theme does not touch bar glass");
+        state.toggle_bar_glass();
+        assert!(!state.bar_glass);
+        assert!(state.bar_light_theme, "bar glass does not touch bar theme");
+        assert!(!state.saved_bar_light_theme && state.saved_bar_glass);
+        let jobs: Vec<Job> = receiver.try_iter().collect();
+        assert_eq!(jobs.len(), 2);
+        assert!(matches!(jobs[0], Job::BarTheme { value: true, generation: 1 }));
+        assert!(matches!(jobs[1], Job::BarGlass { value: false, generation: 2 }));
+        state.apply_completion(Completion {
+            generation: 1,
+            outcome: Outcome::Saved(Saved::BarTheme(true)),
+        });
+        state.apply_completion(Completion {
+            generation: 2,
+            outcome: Outcome::Saved(Saved::BarGlass(false)),
+        });
+        assert!(state.saved_bar_light_theme && !state.saved_bar_glass);
+    }
+
+    #[test]
+    fn bar_theme_and_glass_are_read_with_defaults_and_warnings() {
+        let dir = temp_dir("bartheme");
+        let dock = dir.join("dock.jsonc");
+        let bar = dir.join("settings.jsonc");
+        std::fs::write(&bar, r#"{"theme":"light","style":{"glass":false}}"#).unwrap();
+        let (state, warnings) = App::load_from_paths(displays(), Some(&dock), Some(&bar), None);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(state.bar_light_theme && !state.bar_glass);
+        assert!(state.bar_light_theme, "bar theme is independent of dock");
+        assert!(!state.light_theme && !state.glass, "dock defaults stay dark/solid");
+
+        std::fs::write(&bar, r#"{"theme":"sepia","style":{"glass":"yes"}}"#).unwrap();
+        let (state, warnings) = App::load_from_paths(displays(), Some(&dock), Some(&bar), None);
+        assert!(!state.bar_light_theme);
+        assert!(state.bar_glass, "bar glass defaults on");
+        assert!(warnings.iter().any(|w| w.contains("theme")), "{warnings:?}");
+        assert!(
+            warnings.iter().any(|w| w.contains("style.glass")),
+            "{warnings:?}"
+        );
+
+        std::fs::remove_file(&bar).unwrap();
+        let (state, warnings) = App::load_from_paths(displays(), Some(&dock), Some(&bar), None);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(!state.bar_light_theme && state.bar_glass);
+        std::fs::remove_dir_all(&dir).unwrap_or(());
+    }
+
+    #[test]
+    fn failing_bar_theme_or_glass_restores_only_that_field() {
+        let mut state = app();
+        state.toggle_bar_light_theme();
+        state.toggle_bar_glass();
+        assert!(state.bar_light_theme && !state.bar_glass);
+        state.apply_completion(Completion {
+            generation: state.generation,
+            outcome: Outcome::Failed {
+                kind: JobKind::BarGlass,
+                error: "settings.jsonc: malformed".to_owned(),
+            },
+        });
+        assert!(state.bar_light_theme, "bar theme stays as chosen");
+        assert!(state.bar_glass, "bar glass restores its last saved value");
+        state.toggle_bar_light_theme();
+        state.apply_completion(Completion {
+            generation: state.generation,
+            outcome: Outcome::Failed {
+                kind: JobKind::BarTheme,
+                error: "settings.jsonc: malformed".to_owned(),
+            },
+        });
+        assert!(!state.bar_light_theme);
     }
 
 }

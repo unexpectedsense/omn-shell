@@ -15,8 +15,9 @@ synthetic separator, cog settings icon and message, and the unpinned running app
 with monitor masking, manual visibility and clock-driven auto-hide. `omn-settings` is the shared
 settings window: the
 `Dock` page edits the monitor selection in both files and `dots.show`/`tooltip.enabled`/
-`theme`/`style.glass` in `dock.jsonc`, the `Bar` page edits `thick_borders` and `language`, and a
-single save worker preflights and rewrites the files atomically.
+`theme`/`style.glass` in `dock.jsonc`; the `Bar` page edits `thick_borders`, `language`,
+`theme` and `style.glass` in `settings.jsonc` (also in the bar's control centre); and a single
+save worker preflights and rewrites the files atomically.
 
 - Rust 2024; `rust-toolchain.toml` pins 1.99.1.
 - Runtime dependencies are `rune`, `serde_json` and `zbus` (the bar additionally pulls in the
@@ -162,8 +163,9 @@ component.
   only delivers modifier state to the focused surface; `on_key` with `modifier_keys` handles
   Ctrl presses and releases without waiting for pointer motion.
 - The dock's separator is a synthetic slot between the pins and the dynamic running apps; it is
-  always present, never takes an app slot index. A Rune-drawn Lucide cog settings icon on a translucent rounded
-  tile sits immediately to its right as the first item after the rule, followed by `separator.label` (`OMN`
+  always present, never takes an app slot index. A Rune-drawn Lucide cog settings icon on a
+  translucent rounded tile sits immediately to its right as the first item after the rule,
+  followed by `separator.label` (`OMN`
   by default) when there are no dynamic apps. Plain and Ctrl presses on the icon and Ctrl+press
   on the message queue `omn-settings` through the launcher; the rule and a plain message press are
   inert. The settings icon magnifies like an app icon; the separator and message do not, and the
@@ -203,11 +205,16 @@ component.
 ## Configuration
 
 `~/.config/omynix/apps/omn-bar/*.jsonc`, overridable with `OMN_BAR_*`: colours, battery, network,
-sound, apps, items and `settings.jsonc` (`thick_borders`, `language`, `monitors`). JSONC; the first
-run writes defaults; most files reload while the bar runs (`sound.jsonc` is read at start-up).
-Invalid values warn and keep the default. `omn-settings` edits `thick_borders`/`language` and the
-monitor block in `settings.jsonc`, and the monitor block plus `dots.show`/`tooltip.enabled`/
-`theme`/`style.glass` in `dock.jsonc`, with targeted edits preserving comments and unknown keys.
+sound, apps, items and `settings.jsonc` (`thick_borders`, `language`, `theme` dark/light,
+`style.glass`, `monitors`). In `colors.jsonc`, top-level keys are the dark overrides and an
+optional `"light"` object holds the same keys for light; omitted light keys use built-in light
+colours. JSONC; the first run writes defaults; most files reload while the bar runs
+(`sound.jsonc` is read at start-up). Invalid values warn and keep the default. `omn-settings`
+edits `thick_borders`/`language`/`theme`/`style.glass` and the monitor block in `settings.jsonc`,
+and the monitor block plus `dots.show`/`tooltip.enabled`/`theme`/`style.glass` in `dock.jsonc`,
+with targeted edits preserving comments and unknown keys. The bar's control centre exposes the
+same border/theme/glass switches and language selector, sharing a settings handle with the bar
+and its Wi-Fi, sound and control-centre cards.
 
 `~/.config/omynix/apps/omn-dock/dock.jsonc`, overridable with `OMN_DOCK_CONFIG`: `pinnedApps`
 (ordered `{ id, cmd? }`, 0..=60; the dock hides only when there is neither a pin nor an open

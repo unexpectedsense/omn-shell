@@ -7,6 +7,14 @@ pub const BAR_SETTINGS: &str = r#"{
   "thick_borders": true,
   // "auto" follows the system locale; any code in lang/ selects that catalog.
   "language": "auto",
+  // The bar's appearance: "dark" (the default slate) or "light".
+  "theme": "dark",
+  // The frosted glass treatment. true draws the translucent tint and asks the compositor for
+  // behind-window blur when available; false skips the blur material and uses a dense solid
+  // tint. Applies live to the bar and its Wi-Fi, sound and control-centre cards.
+  "style": {
+    "glass": true
+  },
   // Which displays draw the bar. "all" draws every display; "selected" draws only the listed
   // connector names (Display.name, e.g. "DP-1"). A newly connected display needs a restart.
   "monitors": {

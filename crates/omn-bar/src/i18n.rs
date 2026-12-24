@@ -74,6 +74,8 @@ pub struct Choice {
 pub struct Registry {
     languages: BTreeMap<String, Lang>,
     fallback: Lang,
+    /// The embedded English catalog, the last fallback for keys missing from an older user file.
+    embedded: Lang,
     warnings: Vec<String>,
 }
 
@@ -109,7 +111,8 @@ impl Registry {
         languages.insert(es.meta.code.clone(), es);
         Registry {
             languages,
-            fallback: en,
+            fallback: en.clone(),
+            embedded: en,
             warnings: Vec::new(),
         }
     }
@@ -124,6 +127,7 @@ impl Registry {
         let discovered = omn_config::lang::catalogs(Some(dir), &mut discovery);
         warnings.extend(discovery);
         let (en, es) = embedded_pair();
+        let embedded = en.clone();
         let mut languages = BTreeMap::new();
         languages.insert(en.meta.code.clone(), en);
         languages.insert(es.meta.code.clone(), es);
@@ -175,10 +179,11 @@ impl Registry {
         let fallback = languages
             .get("en")
             .cloned()
-            .unwrap_or_else(|| embedded_pair().0);
+            .unwrap_or_else(|| embedded.clone());
         Registry {
             languages,
             fallback,
+            embedded,
             warnings,
         }
     }
@@ -219,6 +224,7 @@ impl Registry {
             .get(code)
             .and_then(|lang| lang.string(key))
             .or_else(|| self.fallback.string(key))
+            .or_else(|| self.embedded.string(key))
     }
 
     /// The text for `key` in `code` with no placeholders, for the fallback test.
@@ -633,6 +639,8 @@ pub enum Msg {
     ControlTitle,
     ControlLookAndFeel,
     ControlThickBorders,
+    ControlLightTheme,
+    ControlGlass,
     ControlLanguage,
     ControlLanguageAuto,
 }
@@ -722,6 +730,8 @@ impl Msg {
         Msg::ControlTitle,
         Msg::ControlLookAndFeel,
         Msg::ControlThickBorders,
+        Msg::ControlLightTheme,
+        Msg::ControlGlass,
         Msg::ControlLanguage,
         Msg::ControlLanguageAuto,
     ];
@@ -810,6 +820,8 @@ impl Msg {
             Msg::ControlTitle => "control.title",
             Msg::ControlLookAndFeel => "control.look_and_feel",
             Msg::ControlThickBorders => "control.thick_borders",
+            Msg::ControlLightTheme => "control.light_theme",
+            Msg::ControlGlass => "control.glass",
             Msg::ControlLanguage => "control.language",
             Msg::ControlLanguageAuto => "control.language_auto",
         }

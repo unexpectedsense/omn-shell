@@ -87,6 +87,22 @@ fn scene_bar(s: &mut App) {
     s.language = "es".to_owned();
 }
 
+fn scene_bar_light(s: &mut App) {
+    scene_bar(s);
+    s.bar_light_theme = true;
+}
+
+fn scene_bar_solid(s: &mut App) {
+    scene_bar(s);
+    s.bar_glass = false;
+}
+
+fn scene_bar_light_solid(s: &mut App) {
+    scene_bar(s);
+    s.bar_light_theme = true;
+    s.bar_glass = false;
+}
+
 fn scene_bar_unavailable(s: &mut App) {
     s.page = Page::Bar;
     s.language = "fr".to_owned();
@@ -117,6 +133,9 @@ pub(crate) const SCENES: &[(&str, fn(&mut App))] = &[
     ("settings-dock-unnamed", scene_dock_unnamed),
     ("settings-dock-error", scene_dock_error),
     ("settings-bar", scene_bar),
+    ("settings-bar-light", scene_bar_light),
+    ("settings-bar-solid", scene_bar_solid),
+    ("settings-bar-light-solid", scene_bar_light_solid),
     ("settings-bar-unavailable", scene_bar_unavailable),
     ("settings-bar-open", scene_bar_open),
 ];

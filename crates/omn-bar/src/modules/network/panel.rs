@@ -616,19 +616,22 @@ pub fn launch(config: &crate::modules::network::config::Config) -> bool {
 
 /// The panel's view; the headless `omn-bar-panel` window uses the same one.
 pub fn view(state: &State, cx: &mut Cx<State>) -> El {
-    let dark = cx.system_dark();
+    let dark = state.borders.dark();
+    let glass = state.borders.glass();
     let t = tok::theme(dark);
     let colors = state.palette.colors(dark);
-    let blur = cx.window_backdrop_supported(WindowBackdrop::Blur);
-    let card = col()
+    let blur = glass && cx.window_backdrop_supported(WindowBackdrop::Blur);
+    let mut card = col()
         .w(PANEL_W)
         .padding(12.0)
         .gap(6.0)
         .on_layout(|state: &mut State, rect| state.card_layout(rect))
-        .fill(state.palette.tint(dark, blur))
-        .system_material(SystemMaterial::Glass)
+        .fill(state.palette.tint_with_glass(dark, glass, blur))
         .radius(6.0)
         .border(state.borders.width(), colors.divider);
+    if glass {
+        card = card.system_material(SystemMaterial::Glass);
+    }
 
     match state.view {
         PanelView::Main => main_view(card, state, &colors, &t, cx.is_reduced_motion()),

@@ -99,7 +99,7 @@ fn sound_preview_sources() -> Vec<Source> {
 }
 
 pub(crate) fn sound_preview(state: &State, cx: &mut Cx<State>) -> El {
-    let dark = cx.system_dark();
+    let dark = state.borders.dark();
     let bg = if dark { "#0b1620" } else { "#f2f2f4" };
     col()
         .w_full()
@@ -111,9 +111,23 @@ pub(crate) fn sound_preview(state: &State, cx: &mut Cx<State>) -> El {
         .child(sound_view(state, cx))
 }
 
+fn scene_sound_light(state: &mut State) {
+    state.volume = DEFAULT_VOLUME;
+    state.muted = false;
+    state.borders = settings::Borders::detached_with(true, true, true);
+}
+
+fn scene_sound_light_solid(state: &mut State) {
+    state.volume = DEFAULT_VOLUME;
+    state.muted = false;
+    state.borders = settings::Borders::detached_with(true, true, false);
+}
+
 /// The sound card's headless scenes; `--window omn-bar-sound --scene panel-sound*`.
 pub(crate) const SOUND_SCENES: &[(&str, fn(&mut State))] = &[
     ("panel-sound", scene_sound),
     ("panel-sound-muted", scene_sound_muted),
     ("panel-sound-input-muted", scene_sound_input_muted),
+    ("panel-sound-light", scene_sound_light),
+    ("panel-sound-light-solid", scene_sound_light_solid),
 ];

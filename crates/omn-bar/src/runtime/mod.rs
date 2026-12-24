@@ -126,6 +126,7 @@ pub(crate) fn run() {
                 width,
                 scale: display.scale as f32,
                 palette,
+                borders: borders.clone(),
                 names: names.clone(),
                 specs: specs.clone(),
                 battery_config: battery_config.clone(),
@@ -166,6 +167,24 @@ pub(crate) fn run() {
                 control.update(|_, _| {});
             }
             for sound in &sounds_for_language {
+                sound.update(|_, _| {});
+            }
+        }));
+        let bars_for_appearance = bars.clone();
+        let panels_for_appearance = panels.clone();
+        let controls_for_appearance = controls.clone();
+        let sounds_for_appearance = sounds.clone();
+        settings::on_appearance_change(Arc::new(move || {
+            for bar in &bars_for_appearance {
+                bar.update(|_, _| {});
+            }
+            for panel in &panels_for_appearance {
+                panel.update(|_, _| {});
+            }
+            for control in &controls_for_appearance {
+                control.update(|_, _| {});
+            }
+            for sound in &sounds_for_appearance {
                 sound.update(|_, _| {});
             }
         }));

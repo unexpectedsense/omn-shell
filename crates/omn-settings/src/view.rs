@@ -461,11 +461,34 @@ fn bar_page(s: &App, c: &Colors) -> El {
         c,
     );
 
+    let words = s.switch_words();
     col()
         .key("bar-page")
         .w_full()
         .grow(1.0)
         .gap(8.0)
+        .child(section_label("Appearance", c))
+        .child(
+            col()
+                .w_full()
+                .gap(0.0)
+                .child(switch_row(
+                    "bar-light-theme-switch",
+                    "Light theme",
+                    s.bar_light_theme,
+                    words,
+                    c,
+                    |state| state.toggle_bar_light_theme(),
+                ))
+                .child(switch_row(
+                    "bar-glass-switch",
+                    "Glass",
+                    s.bar_glass,
+                    words,
+                    c,
+                    |state| state.toggle_bar_glass(),
+                )),
+        )
         .child(section_label("Popup borders", c))
         .child(thick_tile)
         .child(section_label("Language", c))
@@ -1382,6 +1405,72 @@ mod tests {
             find(&tree(&rt), "combo-box", "Language").value.as_deref(),
             Some("fr (unavailable)")
         );
+    }
+
+
+    #[test]
+    fn bar_page_shows_light_theme_and_glass_switches() {
+        let mut rt = runtime(bar_state());
+        let nodes = tree(&rt);
+        let light = find(&nodes, "switch", "Light theme");
+        let glass = find(&nodes, "switch", "Glass");
+        assert_eq!(light.key.as_deref(), Some("bar-light-theme-switch"));
+        assert_eq!(glass.key.as_deref(), Some("bar-glass-switch"));
+        assert_eq!(light.checked, Some(false));
+        assert_eq!(glass.checked, Some(true));
+
+        click(&mut rt, "bar-light-theme-switch");
+        assert!(rt.state.bar_light_theme);
+        assert!(rt.state.bar_glass, "bar theme does not change bar glass");
+        let nodes = tree(&rt);
+        assert_eq!(find(&nodes, "switch", "Light theme").checked, Some(true));
+        assert_eq!(find(&nodes, "switch", "Glass").checked, Some(true));
+
+        click(&mut rt, "bar-glass-switch");
+        assert!(!rt.state.bar_glass);
+        assert!(rt.state.bar_light_theme);
+        let nodes = tree(&rt);
+        assert_eq!(find(&nodes, "switch", "Glass").checked, Some(false));
+        assert_eq!(find(&nodes, "switch", "Light theme").checked, Some(true));
+
+        click(&mut rt, "bar-light-theme-switch");
+        assert!(!rt.state.bar_light_theme);
+        assert!(!rt.state.bar_glass);
+        let nodes = tree(&rt);
+        assert_eq!(find(&nodes, "switch", "Light theme").checked, Some(false));
+        assert_eq!(find(&nodes, "switch", "Glass").checked, Some(false));
+    }
+
+    #[test]
+    fn the_four_bar_appearance_preview_scenes_render_their_switches() {
+        for (name, light, glass) in [
+            ("settings-bar", false, true),
+            ("settings-bar-light", true, true),
+            ("settings-bar-solid", false, false),
+            ("settings-bar-light-solid", true, false),
+        ] {
+            let scene = crate::previews::SCENES
+                .iter()
+                .find(|(scene_name, _)| *scene_name == name)
+                .unwrap_or_else(|| panic!("{name} scene is registered"));
+            let mut state = crate::previews::preview_init();
+            (scene.1)(&mut state);
+            assert_eq!(state.page, Page::Bar);
+            assert_eq!(state.bar_light_theme, light, "{name}");
+            assert_eq!(state.bar_glass, glass, "{name}");
+            let rt = runtime(state);
+            let nodes = tree(&rt);
+            assert_eq!(
+                find(&nodes, "switch", "Light theme").checked,
+                Some(light),
+                "{name}"
+            );
+            assert_eq!(
+                find(&nodes, "switch", "Glass").checked,
+                Some(glass),
+                "{name}"
+            );
+        }
     }
 
     #[test]

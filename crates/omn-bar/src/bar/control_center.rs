@@ -180,9 +180,19 @@ pub fn outside_press(state: &mut State, button: PointerButton, tx: &mut Tx) {
     }
 }
 
-/// The card's only switch: the shared popup border weight, saved when it flips.
+/// The shared popup border weight, saved when it flips.
 pub fn flip_switch(state: &mut State) {
     state.borders.flip();
+}
+
+/// Toggles the shared light/dark theme, saving it and repainting every surface.
+pub fn flip_theme_switch(state: &mut State) {
+    state.borders.set_light(!state.borders.light());
+}
+
+/// Toggles the shared frosted glass treatment, saving it and repainting every surface.
+pub fn flip_glass_switch(state: &mut State) {
+    state.borders.set_glass(!state.borders.glass());
 }
 
 /// The selector's rows: `Automatic` first, then one per catalog.
@@ -298,20 +308,46 @@ fn language_section(state: &State, colors: &palette::Colors, t: &tok::Theme) -> 
     section
 }
 
-/// The card: a title, one section label and the Toggle it names.
+/// One label + switch row in the Look & feel section.
+fn look_switch(
+    label: String,
+    on: bool,
+    colors: &palette::Colors,
+    switches: &toggle::ToggleColors,
+    action: fn(&mut State),
+) -> El {
+    row()
+        .w_full()
+        .h(28.0)
+        .items_center()
+        .justify_between()
+        .px(6.0)
+        .child(text(label.clone()).font(LABEL).color(colors.base))
+        .child(
+            toggle::view(on, switches)
+                .hit()
+                .cursor(Cursor::Pointer)
+                .role("switch")
+                .label(label)
+                .checked(on)
+                .on_press(action),
+        )
+}
+
+/// The card: a title, its Look & feel switches and the language selector.
 pub fn view(state: &State, cx: &mut Cx<State>) -> El {
-    let dark = cx.system_dark();
+    let dark = state.borders.dark();
+    let glass = state.borders.glass();
     let colors = state.palette.colors(dark);
-    let blur = cx.window_backdrop_supported(WindowBackdrop::Blur);
+    let blur = glass && cx.window_backdrop_supported(WindowBackdrop::Blur);
     let switches = toggle::toggle_colors(dark, colors.accent);
     let t = tok::theme(dark);
-    col()
+    let mut card = col()
         .w(PANEL_W)
         .padding(12.0)
         .gap(6.0)
         .on_layout(|state: &mut State, rect| state.card_layout(rect))
-        .fill(state.palette.tint(dark, blur))
-        .system_material(SystemMaterial::Glass)
+        .fill(state.palette.tint_with_glass(dark, glass, blur))
         .radius(6.0)
         .border(state.borders.width(), colors.divider)
         .child(
@@ -337,30 +373,33 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
                         .pt(4.0)
                         .pb(2.0),
                 )
-                .child(
-                    row()
-                        .w_full()
-                        .h(28.0)
-                        .items_center()
-                        .justify_between()
-                        .px(6.0)
-                        .child(
-                            text(i18n::t(Msg::ControlThickBorders))
-                                .font(LABEL)
-                                .color(colors.base),
-                        )
-                        .child(
-                            toggle::view(state.borders.thick(), &switches)
-                                .hit()
-                                .cursor(Cursor::Pointer)
-                                .role("switch")
-                                .label(i18n::t(Msg::ControlThickBorders))
-                                .checked(state.borders.thick())
-                                .on_press(|state: &mut State| flip_switch(state)),
-                        ),
-                ),
+                .child(look_switch(
+                    i18n::t(Msg::ControlThickBorders),
+                    state.borders.thick(),
+                    &colors,
+                    &switches,
+                    flip_switch,
+                ))
+                .child(look_switch(
+                    i18n::t(Msg::ControlLightTheme),
+                    state.borders.light(),
+                    &colors,
+                    &switches,
+                    flip_theme_switch,
+                ))
+                .child(look_switch(
+                    i18n::t(Msg::ControlGlass),
+                    state.borders.glass(),
+                    &colors,
+                    &switches,
+                    flip_glass_switch,
+                )),
         )
-        .child(language_section(state, &colors, &t))
+        .child(language_section(state, &colors, &t));
+    if glass {
+        card = card.system_material(SystemMaterial::Glass);
+    }
+    card
 }
 
 #[cfg(test)]
@@ -636,4 +675,35 @@ mod tests {
         };
         assert!(!on_key(&mut state, &tab, &mut tx));
     }
+    #[test]
+    fn theme_and_glass_switches_flip_the_shared_handle() {
+        let mut state = state();
+        assert!(state.borders.dark() && state.borders.glass());
+        flip_theme_switch(&mut state);
+        assert!(state.borders.light() && !state.borders.dark());
+        flip_glass_switch(&mut state);
+        assert!(!state.borders.glass());
+        flip_theme_switch(&mut state);
+        flip_glass_switch(&mut state);
+        assert!(state.borders.dark() && state.borders.glass());
+    }
+
+    #[test]
+    fn the_card_lists_light_theme_and_glass_switches() {
+        let state = state();
+        let mut rt = rune::Runtime::new(
+            state,
+            view,
+            (PANEL_W, 300.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let tree = rt.accessibility_json();
+        let mut names = Vec::new();
+        accessibility_names(&tree, &mut names);
+        for name in ["Light theme", "Glass", "Thick borders"] {
+            assert!(names.iter().any(|name_| name_ == name), "{name} in {names:?}");
+        }
+    }
+
 }
