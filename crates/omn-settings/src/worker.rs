@@ -29,6 +29,8 @@ pub(crate) enum JobKind {
     Language,
     Dots,
     Tooltip,
+    Theme,
+    Glass,
 }
 
 /// One save request, carrying the generation it was queued at.
@@ -54,6 +56,16 @@ pub(crate) enum Job {
         generation: u64,
         value: bool,
     },
+    /// true selects `"theme": "light"`, false `"dark"`.
+    Theme {
+        generation: u64,
+        value: bool,
+    },
+    /// true turns `style.glass` on; false turns `style.glass` and `style.blur` off.
+    Glass {
+        generation: u64,
+        value: bool,
+    },
 }
 
 impl Job {
@@ -63,7 +75,9 @@ impl Job {
             | Job::ThickBorders { generation, .. }
             | Job::Language { generation, .. }
             | Job::Dots { generation, .. }
-            | Job::Tooltip { generation, .. } => *generation,
+            | Job::Tooltip { generation, .. }
+            | Job::Theme { generation, .. }
+            | Job::Glass { generation, .. } => *generation,
         }
     }
 }
@@ -77,6 +91,8 @@ pub(crate) enum Saved {
     Language(String),
     Dots(bool),
     Tooltip(bool),
+    Theme(bool),
+    Glass(bool),
 }
 
 /// What the worker reports for one job.
@@ -249,6 +265,28 @@ pub(crate) fn save_dock_key_with(
     save_key_with(fs, path, key, value, defaults::DOCK)
 }
 
+/// Save `style.glass`. Turning glass off also clears `style.blur`, because the dock parser lets
+/// blur imply glass and the switch must be able to return to the solid surface.
+pub(crate) fn save_dock_glass_with(
+    fs: &impl Fs,
+    path: &Path,
+    value: bool,
+) -> Result<(), SaveError> {
+    let previous = read_previous(fs, path)?;
+    let text = previous.as_deref().unwrap_or(defaults::DOCK);
+    let glass = set_path(text, "style.glass", &Value::Bool(value))
+        .ok_or_else(|| SaveError::at(path, "could not edit `style.glass`"))?;
+    let edited = if value {
+        glass
+    } else {
+        set_path(&glass, "style.blur", &Value::Bool(false))
+            .ok_or_else(|| SaveError::at(path, "could not edit `style.blur`"))?
+    };
+    validate_object(&edited, path)?;
+    fs.write_atomic(path, &edited)
+        .map_err(|err| SaveError::at(path, err.to_string()))
+}
+
 fn save_key_with(
     fs: &impl Fs,
     path: &Path,
@@ -332,6 +370,32 @@ fn run_job_with(
                 )),
             };
             (JobKind::Tooltip, result)
+        }
+        Job::Theme { value, .. } => {
+            let text = if value { "light" } else { "dark" };
+            let result = match dock {
+                Some(dock) => save_dock_key_with(
+                    fs,
+                    dock,
+                    "theme",
+                    &Value::String(text.to_owned()),
+                )
+                .map(|()| Saved::Theme(value)),
+                None => Err(SaveError::plain(
+                    "no settings paths available (HOME is not set)",
+                )),
+            };
+            (JobKind::Theme, result)
+        }
+        Job::Glass { value, .. } => {
+            let result = match dock {
+                Some(dock) => save_dock_glass_with(fs, dock, value)
+                    .map(|()| Saved::Glass(value)),
+                None => Err(SaveError::plain(
+                    "no settings paths available (HOME is not set)",
+                )),
+            };
+            (JobKind::Glass, result)
         }
     };
     let outcome = match result {
@@ -914,6 +978,92 @@ mod tests {
     }
 
     #[test]
+    fn theme_and_glass_jobs_write_dock_keys_and_preserve_comments() {
+        let dir = temp_dir("docktheme");
+        let dock = dir.join("dock.jsonc");
+        std::fs::write(
+            &dock,
+            r##"{
+  // keep this dock comment
+  "theme": "dark",
+  "style": {
+    // the style comment
+    "glass": false,
+    "blur": false
+  },
+  "future": 7
+}
+"##,
+        )
+        .unwrap();
+        let theme = run_job_with(
+            &RealFs,
+            Some(&dock),
+            None,
+            Job::Theme {
+                generation: 1,
+                value: true,
+            },
+        );
+        assert_eq!(theme.outcome, Outcome::Saved(Saved::Theme(true)));
+        let glass = run_job_with(
+            &RealFs,
+            Some(&dock),
+            None,
+            Job::Glass {
+                generation: 2,
+                value: true,
+            },
+        );
+        assert_eq!(glass.outcome, Outcome::Saved(Saved::Glass(true)));
+        let text = std::fs::read_to_string(&dock).unwrap();
+        assert!(text.contains("// keep this dock comment"));
+        assert!(text.contains("// the style comment"));
+        assert!(text.contains("\"theme\": \"light\""));
+        assert!(text.contains("\"glass\": true"));
+        assert!(text.contains("\"blur\": false"));
+        assert!(text.contains("\"future\": 7"));
+
+        let fresh = dir.join("fresh.jsonc");
+        let fresh_job = run_job_with(
+            &RealFs,
+            Some(&fresh),
+            None,
+            Job::Theme {
+                generation: 3,
+                value: false,
+            },
+        );
+        assert_eq!(fresh_job.outcome, Outcome::Saved(Saved::Theme(false)));
+        let fresh_text = std::fs::read_to_string(&fresh).unwrap();
+        assert!(fresh_text.contains("\"theme\": \"dark\""));
+        assert!(fresh_text.contains("\"pinnedApps\""));
+        std::fs::remove_dir_all(&dir).unwrap_or(());
+    }
+
+    #[test]
+    fn glass_off_also_clears_blur() {
+        let dir = temp_dir("dockglassoff");
+        let dock = dir.join("dock.jsonc");
+        std::fs::write(&dock, r#"{"style":{"glass":true,"blur":true}}"#).unwrap();
+        let job = run_job_with(
+            &RealFs,
+            Some(&dock),
+            None,
+            Job::Glass {
+                generation: 1,
+                value: false,
+            },
+        );
+        assert_eq!(job.outcome, Outcome::Saved(Saved::Glass(false)));
+        let text = std::fs::read_to_string(&dock).unwrap();
+        let value: Value = serde_json::from_str(&jsonc::normalize(&text)).unwrap();
+        assert_eq!(value["style"]["glass"], Value::Bool(false));
+        assert_eq!(value["style"]["blur"], Value::Bool(false));
+        std::fs::remove_dir_all(&dir).unwrap_or(());
+    }
+
+    #[test]
     fn queued_actions_send_one_generation_numbered_job_each() {
         let mut state = app();
         let (sender, receiver) = mpsc::channel();
@@ -923,18 +1073,20 @@ mod tests {
         state.choose_language("es");
         state.toggle_dots();
         state.toggle_tooltip();
+        state.toggle_light_theme();
+        state.toggle_glass();
         let jobs: Vec<Job> = receiver.try_iter().collect();
-        assert_eq!(jobs.len(), 5);
-        assert_eq!(jobs[0].generation(), 1);
-        assert_eq!(jobs[1].generation(), 2);
-        assert_eq!(jobs[2].generation(), 3);
-        assert_eq!(jobs[3].generation(), 4);
-        assert_eq!(jobs[4].generation(), 5);
+        assert_eq!(jobs.len(), 7);
+        for (index, job) in jobs.iter().enumerate() {
+            assert_eq!(job.generation(), index as u64 + 1);
+        }
         assert!(matches!(jobs[0], Job::Monitors { .. }));
         assert!(matches!(jobs[1], Job::ThickBorders { value: false, .. }));
         assert!(matches!(jobs[2], Job::Language { ref value, .. } if value == "es"));
         assert!(matches!(jobs[3], Job::Dots { value: false, .. }));
         assert!(matches!(jobs[4], Job::Tooltip { value: false, .. }));
+        assert!(matches!(jobs[5], Job::Theme { value: true, .. }));
+        assert!(matches!(jobs[6], Job::Glass { value: true, .. }));
     }
 
     #[test]
@@ -981,6 +1133,8 @@ mod tests {
             language: "es".to_owned(),
             dots: false,
             tooltip: false,
+            light_theme: true,
+            glass: true,
             warnings: Vec::new(),
         };
         // A watcher read from before the press (generation 0) must not clobber the local choice.
@@ -992,6 +1146,8 @@ mod tests {
         assert_eq!(state.monitors.selected, vec!["DP-9"]);
         assert!(!state.thick_borders);
         assert_eq!(state.language, "es");
+        assert!(state.light_theme && state.glass);
+        assert!(state.saved_light_theme && state.saved_glass);
         assert!(state.error.is_none());
     }
 

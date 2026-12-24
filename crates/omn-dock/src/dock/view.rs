@@ -31,7 +31,7 @@ pub(crate) fn view(s: &Dock, _cx: &mut Cx<Dock>) -> El {
     // takes no input (no `.hit()`) and clips whatever a magnified icon draws there.
     let mut root = el().w_full().h_full();
     if s.backdrop {
-        root = root.fill(theme::snapshot_backdrop());
+        root = root.fill(theme::snapshot_backdrop(s.theme));
     }
 
     // Auto-hidden keeps the surface mapped transparent and hit-testable only along the 6 pt
@@ -411,8 +411,8 @@ fn hover_label(s: &Dock, i: usize) -> Option<El> {
         g.pad_bottom + g.peak() + g.rise_max()
     };
     let y = g.window_h() - (icon_top + TOOLTIP_TIP_GAP + TOOLTIP_BOX_H);
-    let fill = theme::pill(false, s.theme);
-    let border = theme::border(false, s.theme);
+    let fill = theme::pill(s.style.glass, s.theme);
+    let border = theme::border(s.style.glass, s.theme);
 
     // One bubble, not a card with a tail stuck under it: the element hugs the name and keeps the
     // card's own box (so its shadow is cast from the card, not from the point), while

@@ -278,27 +278,45 @@ fn dock_page(s: &App, c: &Colors) -> El {
         }
     }
     let words = s.switch_words();
-    page = page.child(
-        col()
-            .w_full()
-            .gap(0.0)
-            .child(switch_row(
-                "dots-switch",
-                "Show dots",
-                s.dots,
-                words,
-                c,
-                |state| state.toggle_dots(),
-            ))
-            .child(switch_row(
-                "tooltip-switch",
-                "Show tooltip",
-                s.tooltip,
-                words,
-                c,
-                |state| state.toggle_tooltip(),
-            )),
-    );
+    page = page
+        .child(section_label("Appearance", c))
+        .child(
+            col()
+                .w_full()
+                .gap(0.0)
+                .child(switch_row(
+                    "light-theme-switch",
+                    "Light theme",
+                    s.light_theme,
+                    words,
+                    c,
+                    |state| state.toggle_light_theme(),
+                ))
+                .child(switch_row(
+                    "glass-switch",
+                    "Glass",
+                    s.glass,
+                    words,
+                    c,
+                    |state| state.toggle_glass(),
+                ))
+                .child(switch_row(
+                    "dots-switch",
+                    "Show dots",
+                    s.dots,
+                    words,
+                    c,
+                    |state| state.toggle_dots(),
+                ))
+                .child(switch_row(
+                    "tooltip-switch",
+                    "Show tooltip",
+                    s.tooltip,
+                    words,
+                    c,
+                    |state| state.toggle_tooltip(),
+                )),
+        );
     page
 }
 
@@ -1108,6 +1126,71 @@ mod tests {
         assert_eq!(rt.state.page, Page::Lens);
         let all = names(&rt);
         assert!(all.iter().any(|name| name == "coming soon"), "{all:?}");
+    }
+
+    #[test]
+    fn dock_page_shows_light_theme_and_glass_switches() {
+        let mut rt = runtime(app());
+        let nodes = tree(&rt);
+        let light = find(&nodes, "switch", "Light theme");
+        let glass = find(&nodes, "switch", "Glass");
+        assert_eq!(light.key.as_deref(), Some("light-theme-switch"));
+        assert_eq!(glass.key.as_deref(), Some("glass-switch"));
+        assert_eq!(light.checked, Some(false));
+        assert_eq!(glass.checked, Some(false));
+
+        click(&mut rt, "light-theme-switch");
+        assert!(rt.state.light_theme);
+        assert!(!rt.state.glass, "light theme does not change glass");
+        let nodes = tree(&rt);
+        assert_eq!(find(&nodes, "switch", "Light theme").checked, Some(true));
+        assert_eq!(find(&nodes, "switch", "Glass").checked, Some(false));
+
+        click(&mut rt, "glass-switch");
+        assert!(rt.state.glass);
+        assert!(rt.state.light_theme, "glass does not change the theme");
+        let nodes = tree(&rt);
+        assert_eq!(find(&nodes, "switch", "Glass").checked, Some(true));
+        assert_eq!(find(&nodes, "switch", "Light theme").checked, Some(true));
+
+        click(&mut rt, "light-theme-switch");
+        assert!(!rt.state.light_theme);
+        assert!(rt.state.glass);
+        let nodes = tree(&rt);
+        assert_eq!(find(&nodes, "switch", "Light theme").checked, Some(false));
+        assert_eq!(find(&nodes, "switch", "Glass").checked, Some(true));
+    }
+
+    #[test]
+    fn the_four_dock_appearance_preview_scenes_render_their_switches() {
+        for (name, light, glass) in [
+            ("settings-dock", false, false),
+            ("settings-dock-light", true, false),
+            ("settings-dock-glass", false, true),
+            ("settings-dock-light-glass", true, true),
+        ] {
+            let scene = crate::previews::SCENES
+                .iter()
+                .find(|(scene_name, _)| *scene_name == name)
+                .unwrap_or_else(|| panic!("{name} scene is registered"));
+            let mut state = crate::previews::preview_init();
+            (scene.1)(&mut state);
+            assert_eq!(state.page, Page::Dock);
+            assert_eq!(state.light_theme, light, "{name}");
+            assert_eq!(state.glass, glass, "{name}");
+            let rt = runtime(state);
+            let nodes = tree(&rt);
+            assert_eq!(
+                find(&nodes, "switch", "Light theme").checked,
+                Some(light),
+                "{name}"
+            );
+            assert_eq!(
+                find(&nodes, "switch", "Glass").checked,
+                Some(glass),
+                "{name}"
+            );
+        }
     }
 
     #[test]

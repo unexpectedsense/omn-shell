@@ -162,7 +162,11 @@ unknown verbs). Without a runtime folder the window still opens and the failure 
   disabled under `Selected monitors`; stored names that are not currently attached appear checked
   as `Not connected` and are preserved until unchecked. Empty and disconnected states explain
   that the bar and dock will be hidden. The `Show dots` and `Show tooltip` switches edit
-  `dots.show` and `tooltip.enabled` in `dock.jsonc`. Every press updates the window immediately
+  `dots.show` and `tooltip.enabled` in `dock.jsonc`. The `Light theme` and `Glass` switches edit
+  `theme` (`"light"`/`"dark"`) and `style.glass`; they are independent, giving dark, light, dark
+  glass and light glass variants, and both axes style the dock pill, the hover tooltip and the
+  right-click window menu. Turning `Glass` off also clears `style.blur`, since blur implies
+  glass. Every press updates the window immediately
   and queues a save; the save worker edits only the changed leaves in `dock.jsonc` and/or
   `settings.jsonc`, preflighting both from the documented defaults when a file is missing. If
   either file is malformed or an edit fails, neither is written and the inline error names the

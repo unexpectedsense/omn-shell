@@ -41,6 +41,19 @@ pub(crate) fn preview_init() -> App {
     )
 }
 
+fn scene_dock_light(s: &mut App) {
+    s.light_theme = true;
+}
+
+fn scene_dock_glass(s: &mut App) {
+    s.glass = true;
+}
+
+fn scene_dock_light_glass(s: &mut App) {
+    s.light_theme = true;
+    s.glass = true;
+}
+
 fn scene_dock_selected(s: &mut App) {
     s.monitors.mode = omn_config::Mode::Selected;
     s.monitors.selected = vec!["DP-1".to_owned(), "DP-9".to_owned()];
@@ -95,6 +108,9 @@ fn scene_dock_error(s: &mut App) {
 #[allow(clippy::type_complexity)]
 pub(crate) const SCENES: &[(&str, fn(&mut App))] = &[
     ("settings-dock", |_| {}),
+    ("settings-dock-light", scene_dock_light),
+    ("settings-dock-glass", scene_dock_glass),
+    ("settings-dock-light-glass", scene_dock_light_glass),
     ("settings-dock-selected", scene_dock_selected),
     ("settings-dock-empty", scene_dock_empty),
     ("settings-dock-none-connected", scene_dock_none_connected),

@@ -28,7 +28,7 @@ pub(super) fn overlay(
     wm: Option<&Arc<dyn Wm>>,
     pins: Option<Arc<dyn Pins>>,
 ) -> OverlayHandle<Menu> {
-    let state = Menu::new(wm.cloned(), pins, config.theme);
+    let state = Menu::new(wm.cloned(), pins, config.theme, config.glass);
     let spec = OverlaySpec {
         name: "omn-dock-menu",
         size: (menu::MENU_W, menu::height(0)),

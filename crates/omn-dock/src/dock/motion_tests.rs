@@ -111,7 +111,7 @@ fn dot_cell(enter: bool) -> motion_gate::Recording {
 /// The window menu's row hover: crossing a row lands the wash, leaving fades it out, and the
 /// card stops asking for frames once it settles.
 fn menu_hover_cell() -> motion_gate::Recording {
-    let mut menu = menu::Menu::new(None, None, theme::Theme::Dark);
+    let mut menu = menu::Menu::new(None, None, theme::Theme::Dark, false);
     menu.open(
         apps::fixtures::apps(1)[0].clone(),
         vec![crate::wm::Window {

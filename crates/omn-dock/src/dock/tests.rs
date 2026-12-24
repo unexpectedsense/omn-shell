@@ -70,7 +70,7 @@ fn menu_and_app() -> (
     );
     let handle = app.overlay(
         spec,
-        super::menu::Menu::new(None, None, super::theme::Theme::Dark),
+        super::menu::Menu::new(None, None, super::theme::Theme::Dark, false),
     );
     (handle, app)
 }
@@ -937,34 +937,98 @@ fn the_exit_scenes_descend_from_the_peak_to_rest() {
 }
 
 #[test]
-fn the_glass_style_is_white_18_and_a_white_hairline() {
-    let glass = theme::pill(true, Theme::Dark);
-    assert!(close(glass.a, 0.18), "white at 18 %, got {}", glass.a);
+fn the_glass_style_has_dark_and_light_tints_and_the_scenes_paint_them() {
+    let dark_glass = theme::pill(true, Theme::Dark);
+    let light_glass = theme::pill(true, Theme::Light);
     assert!(
-        close(glass.r, 1.0) && close(glass.g, 1.0) && close(glass.b, 1.0),
-        "the glass fill is white"
+        close(light_glass.a, 0.18),
+        "light glass is white at 18 %, got {}",
+        light_glass.a
+    );
+    assert!(
+        close(light_glass.r, 1.0) && close(light_glass.g, 1.0) && close(light_glass.b, 1.0),
+        "the light glass fill is white"
+    );
+    assert!(
+        dark_glass.a > 0.2 && dark_glass.a < 0.8,
+        "dark glass is translucent, got alpha {}",
+        dark_glass.a
+    );
+    assert!(
+        dark_glass.r < 0.5,
+        "dark glass is a dark tint, not white: {dark_glass:?}"
     );
     assert_ne!(
         theme::pill(false, Theme::Dark),
-        glass,
-        "the dark panel stays the default"
+        dark_glass,
+        "the dark panel stays distinct from dark glass"
+    );
+    assert_ne!(
+        theme::pill(false, Theme::Light),
+        light_glass,
+        "the light panel stays distinct from light glass"
     );
     assert!(
-        close(theme::border(true, Theme::Dark).a, 0.30),
-        "the glass hairline is white at 30 %"
+        close(theme::border(true, Theme::Light).a, 0.30),
+        "the light glass hairline is white at 30 %"
+    );
+    assert_ne!(
+        theme::border(true, Theme::Dark),
+        theme::border(true, Theme::Light),
+        "each glass variant has its own hairline"
     );
 
-    // Both opt-in scenes paint the glass, and the blur scene is a headless copy of the fill.
+    // The opt-in glass and the light variants paint their own surfaces.
     let mut dock = Dock::default();
-    for name in ["dock-glass", "dock-blur"] {
+    for (name, theme, glass) in [
+        ("dock-glass", Theme::Dark, true),
+        ("dock-blur", Theme::Dark, true),
+        ("dock-light", Theme::Light, false),
+        ("dock-light-glass", Theme::Light, true),
+    ] {
         let scene = previews::SCENES
             .iter()
             .find(|(n, _)| *n == name)
             .map(|(_, scene)| *scene)
             .unwrap_or_else(|| panic!("the {name} scene exists"));
         scene(&mut dock);
-        assert!(dock.style.glass, "{name} paints the glass fill");
+        assert_eq!(dock.theme, theme, "{name} uses its theme");
+        assert_eq!(dock.style.glass, glass, "{name} uses its glass setting");
         assert!(dock.backdrop, "{name} keeps the fixed snapshot backdrop");
+    }
+}
+
+#[test]
+fn the_tooltip_uses_the_dock_theme_and_glass_surface() {
+    for (theme, glass) in [
+        (Theme::Dark, false),
+        (Theme::Light, false),
+        (Theme::Dark, true),
+        (Theme::Light, true),
+    ] {
+        let g = Geometry::from_icon_size(24.0, EXPANSION)
+            .with_items(3)
+            .with_tooltip(true);
+        let mut dock = Dock::new(g, Magnify::Full)
+            .with_theme(theme)
+            .with_style(Style { glass })
+            .with_apps(apps::fixtures::apps(3));
+        dock.settle(Some(g.item_center(1)));
+        let mut rt = runtime(dock);
+        rt.frame(0.0);
+        let tip = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("dock-tooltip"))
+            .expect("the tooltip is drawn");
+        let expected = theme::pill(glass, theme);
+        assert!(
+            close(tip.fill.r, expected.r)
+                && close(tip.fill.g, expected.g)
+                && close(tip.fill.b, expected.b),
+            "tooltip fill for {theme:?} glass={glass}: {:?} vs {expected:?}",
+            tip.fill
+        );
     }
 }
 

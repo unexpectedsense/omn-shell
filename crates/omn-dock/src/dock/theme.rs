@@ -17,29 +17,23 @@ pub(crate) enum Theme {
     Light,
 }
 
-/// The pill's fill: dark and slightly translucent normally, white 18 % for the opt-in glass, or
-/// a light panel for the light theme. `glass` wins over the theme.
+/// The pill's fill: the theme's slate or light panel, or one translucent glass tint per theme.
 pub(crate) fn pill(glass: bool, theme: Theme) -> Color {
-    if glass {
-        oklcha(1.0, 0.0, 0.0, 0.18)
-    } else {
-        match theme {
-            Theme::Dark => oklcha(0.20, 0.012, 265.0, 0.86),
-            Theme::Light => oklcha(0.97, 0.004, 265.0, 0.88),
-        }
+    match (glass, theme) {
+        (true, Theme::Dark) => oklcha(0.18, 0.012, 265.0, 0.52),
+        (true, Theme::Light) => oklcha(1.0, 0.0, 0.0, 0.18),
+        (false, Theme::Dark) => oklcha(0.20, 0.012, 265.0, 0.86),
+        (false, Theme::Light) => oklcha(0.97, 0.004, 265.0, 0.88),
     }
 }
 
-/// The pill's hairline: white 30 % over glass, a point lighter than the dark fill otherwise, and
-/// a soft grey over the light fill.
+/// The pill's hairline: one per theme and glass variant, matching the fill behind it.
 pub(crate) fn border(glass: bool, theme: Theme) -> Color {
-    if glass {
-        oklcha(1.0, 0.0, 0.0, 0.30)
-    } else {
-        match theme {
-            Theme::Dark => oklcha(0.32, 0.014, 265.0, 0.72),
-            Theme::Light => oklcha(0.72, 0.012, 265.0, 0.55),
-        }
+    match (glass, theme) {
+        (true, Theme::Dark) => oklcha(0.58, 0.014, 265.0, 0.36),
+        (true, Theme::Light) => oklcha(1.0, 0.0, 0.0, 0.30),
+        (false, Theme::Dark) => oklcha(0.32, 0.014, 265.0, 0.72),
+        (false, Theme::Light) => oklcha(0.72, 0.012, 265.0, 0.55),
     }
 }
 
@@ -100,10 +94,13 @@ pub(crate) fn accent() -> Color {
     oklcha(0.72, 0.14, 255.0, 1.0)
 }
 
-/// The fixed opaque backdrop the headless scene paints behind the transparent headroom, so the
+/// The fixed opaque backdrop the headless scenes paint behind the transparent headroom, so the
 /// PNG can be read and hashed without a wallpaper behind it. The live dock never draws it.
-pub(crate) fn snapshot_backdrop() -> Color {
-    oklcha(0.16, 0.02, 265.0, 1.0)
+pub(crate) fn snapshot_backdrop(theme: Theme) -> Color {
+    match theme {
+        Theme::Dark => oklcha(0.16, 0.02, 265.0, 1.0),
+        Theme::Light => oklcha(0.82, 0.012, 265.0, 1.0),
+    }
 }
 
 #[cfg(test)]
@@ -117,9 +114,34 @@ mod tests {
     }
 
     #[test]
-    fn glass_paints_the_same_white_in_both_themes() {
-        assert_eq!(pill(true, Theme::Dark), pill(true, Theme::Light));
-        assert_eq!(border(true, Theme::Dark), border(true, Theme::Light));
+    fn the_four_theme_and_glass_variants_are_distinct() {
+        let variants = [
+            (false, Theme::Dark),
+            (false, Theme::Light),
+            (true, Theme::Dark),
+            (true, Theme::Light),
+        ];
+        for (glass, theme) in variants {
+            for (other_glass, other_theme) in variants {
+                if (glass, theme) == (other_glass, other_theme) {
+                    continue;
+                }
+                assert_ne!(
+                    pill(glass, theme),
+                    pill(other_glass, other_theme),
+                    "pill {glass}/{theme:?} collides with {other_glass}/{other_theme:?}"
+                );
+                assert_ne!(
+                    border(glass, theme),
+                    border(other_glass, other_theme),
+                    "border {glass}/{theme:?} collides with {other_glass}/{other_theme:?}"
+                );
+            }
+        }
+        assert!(
+            pill(true, Theme::Dark).r < pill(true, Theme::Light).r,
+            "dark glass is a dark tint, not the white glass"
+        );
     }
 
     #[test]

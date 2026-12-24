@@ -4,13 +4,14 @@
 //! count, the anchor and the pointer, and snap the `Live`s, so a capture never depends on `--at`,
 //! on an animation still running, or on the user's settings. `dock-dark` is the golden the verify
 //! script checks; the others show the full bell, the
-//! truncated bells at the ends, both rest states, the size range, the opt-in glass and the exit
-//! sequence. The eight `dock-pointer-*` scenes are the pointer-anchored row at items 8, 5, 3, 2
-//! and 1 and the mirrored 15, 14 and 13; they use the smaller pointer-mode surface. The six
-//! `dock-exit-*` scenes run the real runtime on a 1 ms clock and freeze the presented frame at 0,
-//! 60, 120, 180, 240 and 300 ms after the pointer leaves. `dock-glass` and `dock-blur` pin the
-//! white 18 % fill; the compositor blur itself has no pixels in a headless frame, so the two are
-//! identical.
+//! truncated bells at the ends, both rest states, the size range, the four theme/glass variants
+//! and the exit sequence. The eight `dock-pointer-*` scenes are the pointer-anchored row at items
+//! 8, 5, 3, 2 and 1 and the mirrored 15, 14 and 13; they use the smaller pointer-mode surface.
+//! The six `dock-exit-*` scenes run the real runtime on a 1 ms clock and freeze the presented
+//! frame at 0, 60, 120, 180, 240 and 300 ms after the pointer leaves. `dock-glass` and
+//! `dock-blur` pin the dark glass fill; `dock-light` and `dock-light-glass` pin the light theme
+//! with and without glass. The compositor blur itself has no pixels in a headless frame, so
+//! `dock-blur` is identical to `dock-glass`.
 //!
 //! Each scene is captured with its own surface size (`--size`), which the verify script and the
 //! doc comment keep in sync with [`Geometry`]:
@@ -21,6 +22,7 @@
 //! ```
 
 use super::layout::Geometry;
+use super::theme::Theme;
 use super::view::view;
 use super::{Anchor, Capture, Dock, Magnify, Timing};
 use crate::apps;
@@ -182,8 +184,8 @@ fn dock_pointer_13(s: &mut Dock) {
     pointer_scene(s, 12);
 }
 
-/// The opt-in glass: the same pose as `dock-dark`, with the white 18 % fill and its hairline.
-/// `style.glass` draws exactly this against the desktop.
+/// The opt-in glass on the dark theme: the same pose as `dock-dark`, with the dark translucent
+/// fill and its hairline. `style.glass` draws this against the desktop in dark mode.
 fn dock_glass(s: &mut Dock) {
     scene(s, 24.0, 15, Magnify::Full, Some(7));
     s.style.glass = true;
@@ -194,6 +196,19 @@ fn dock_glass(s: &mut Dock) {
 /// blur sits behind, not a simulated blur.
 fn dock_blur(s: &mut Dock) {
     dock_glass(s);
+}
+
+/// The light theme on the solid panel.
+fn dock_light(s: &mut Dock) {
+    scene(s, 24.0, 15, Magnify::Full, Some(7));
+    s.theme = Theme::Light;
+}
+
+/// The light theme with the white translucent glass fill.
+fn dock_light_glass(s: &mut Dock) {
+    scene(s, 24.0, 15, Magnify::Full, Some(7));
+    s.theme = Theme::Light;
+    s.style.glass = true;
 }
 
 /// Capture the real exit sequence at `ms` after the pointer leaves. A live `Runtime` is stepped
@@ -323,6 +338,8 @@ pub(crate) const SCENES: &[(&str, fn(&mut Dock))] = &[
     ("dock-auto-reveal", dock_auto_reveal),
     ("dock-glass", dock_glass),
     ("dock-blur", dock_blur),
+    ("dock-light", dock_light),
+    ("dock-light-glass", dock_light_glass),
     ("dock-exit-0", dock_exit_0),
     ("dock-exit-60", dock_exit_60),
     ("dock-exit-120", dock_exit_120),

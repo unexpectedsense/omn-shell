@@ -113,11 +113,18 @@ pub(crate) struct Menu {
     wm: Option<Arc<dyn Wm>>,
     pins: Option<Arc<dyn Pins>>,
     theme: Theme,
+    /// Whether the card's surface uses the theme's translucent glass tint.
+    glass: bool,
 }
 
 impl Menu {
     /// A closed, empty menu for one display; the overlay handle arrives when it is created.
-    pub(crate) fn new(wm: Option<Arc<dyn Wm>>, pins: Option<Arc<dyn Pins>>, theme: Theme) -> Self {
+    pub(crate) fn new(
+        wm: Option<Arc<dyn Wm>>,
+        pins: Option<Arc<dyn Pins>>,
+        theme: Theme,
+        glass: bool,
+    ) -> Self {
         Self {
             open: false,
             entry: None,
@@ -128,7 +135,24 @@ impl Menu {
             wm,
             pins,
             theme,
+            glass,
         }
+    }
+
+    /// Follow a reloaded configuration's theme and glass mode. Returns whether either changed.
+    pub(crate) fn set_appearance(&mut self, theme: Theme, glass: bool) -> bool {
+        let changed = self.theme != theme || self.glass != glass;
+        self.theme = theme;
+        self.glass = glass;
+        changed
+    }
+
+    /// The card's bubble fill and hairline for the current theme and glass mode.
+    fn surface_colors(&self) -> (rune::Color, rune::Color) {
+        (
+            theme::pill(self.glass, self.theme),
+            theme::border(self.glass, self.theme),
+        )
     }
 
     /// Installs the overlay handle once the runtime has created the surface, as the bar's panels
@@ -388,7 +412,8 @@ pub(crate) fn view(s: &Menu, _cx: &mut Cx<Menu>) -> El {
         half_base: ARROW_HALF,
         tail_h: MENU_TAIL_H,
     };
-    let bubble = canvas(bubble.shape(theme::pill(false, s.theme), theme::border(false, s.theme)))
+    let (fill, border) = s.surface_colors();
+    let bubble = canvas(bubble.shape(fill, border))
         .key("menu-bubble")
         .absolute(0.0, 0.0)
         .w(MENU_W)
@@ -589,6 +614,7 @@ mod tests {
             Some(fake),
             pins.map(|p| Arc::new(p) as Arc<dyn Pins>),
             Theme::Dark,
+            false,
         );
         menu.open(entry, windows, MENU_W / 2.0);
         menu
@@ -1086,6 +1112,31 @@ mod tests {
         assert!(named(&tree, "Pin It").is_some());
         assert!(named(&tree, "No windows").is_some());
         assert!(named(&tree, "Close").is_none());
+    }
+
+    #[test]
+    fn the_menu_surface_follows_theme_and_glass_and_set_appearance_updates_it() {
+        let solid = Menu::new(None, None, Theme::Dark, false);
+        assert_eq!(
+            solid.surface_colors(),
+            (theme::pill(false, Theme::Dark), theme::border(false, Theme::Dark))
+        );
+        let mut menu = Menu::new(None, None, Theme::Light, true);
+        assert_eq!(
+            menu.surface_colors(),
+            (theme::pill(true, Theme::Light), theme::border(true, Theme::Light))
+        );
+        assert!(menu.set_appearance(Theme::Dark, true));
+        assert_eq!(
+            menu.surface_colors(),
+            (theme::pill(true, Theme::Dark), theme::border(true, Theme::Dark))
+        );
+        assert!(!menu.set_appearance(Theme::Dark, true));
+        assert!(menu.set_appearance(Theme::Light, false));
+        assert_eq!(
+            menu.surface_colors(),
+            (theme::pill(false, Theme::Light), theme::border(false, Theme::Light))
+        );
     }
 
     #[test]

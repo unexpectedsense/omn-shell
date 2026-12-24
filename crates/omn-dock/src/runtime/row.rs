@@ -445,9 +445,14 @@ impl Hub {
         // The menu follows a focus mark through `on_windows`; every other change — a row that
         // moved, a hidden display, a reload or the caller's own reason — closes it.
         let close_all = row_changed || close_menus || !content;
+        let menu_theme = config.theme;
+        let menu_glass = config.glass;
         for (index, menu) in self.menus.iter().enumerate() {
             let windows = windows.clone();
-            menu.update(move |m, _| m.on_windows(&windows));
+            menu.update(move |m, _| {
+                m.on_windows(&windows);
+                m.set_appearance(menu_theme, menu_glass);
+            });
             if close_all || close_flags.get(index).copied().unwrap_or(true) {
                 menu.update(|m, _| m.close());
             }
