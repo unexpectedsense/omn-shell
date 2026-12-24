@@ -18,7 +18,7 @@
 //!
 //! ```sh
 //! cargo run -p omn-dock -- --scene dock-dark --snap /tmp/dock-dark.png \
-//!   --size 621.848x108.23232 --scale 2 --theme dark --at 1.0
+//!   --size 613.848x108.23232 --scale 2 --theme dark --at 1.0
 //! ```
 
 use super::layout::Geometry;

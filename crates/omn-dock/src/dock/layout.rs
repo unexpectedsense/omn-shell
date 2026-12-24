@@ -236,13 +236,14 @@ impl Geometry {
         self.dynamic() == 0 && self.message_w > 0.0
     }
 
-    /// The extra air to the left of the separator rule keeps clear space between the last pinned
-    /// icon and the rule.
+    /// The air to the left of the separator rule, matching the right pad so the rule sits
+    /// symmetrically between the last pin and the settings cog.
     pub(crate) fn separator_left_pad(&self) -> f32 {
-        3.0 * self.gap
+        self.gap
     }
 
-    /// The breathing room to the right of the separator rule before the message or dynamic apps.
+    /// The breathing room to the right of the separator rule before the settings icon, message
+    /// or dynamic apps.
     pub(crate) fn separator_right_pad(&self) -> f32 {
         self.gap
     }

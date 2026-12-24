@@ -93,17 +93,17 @@ fn ags_equivalence_at_base_24_with_30_items() {
     assert!(close(g.bottom_gap, 0.0), "flush with the bottom edge");
     assert!(close(g.pitch(), 28.0), "pitch 28");
     assert!(close(g.reach(), 84.0), "reach 84 per side");
-    assert!(close(g.pill_w(), 899.0), "rest pill 899 with rule and settings");
+    assert!(close(g.pill_w(), 891.0), "rest pill 891 with rule and settings");
     assert!(close(g.pill_h(), 37.0), "pill height 37");
     assert!(close(g.peak(), 59.136), "real peak base*max*expansion");
     assert!(close(g.rise_max(), 7.09632), "peak elevation 7.10");
     assert!(close(g.headroom(), 35.23232), "headroom from the real peak");
     assert!(close(g.window_h(), 72.23232), "window 72.23");
-    assert!(close(g.surface_w(), 1085.048), "worst-case surface");
+    assert!(close(g.surface_w(), 1077.048), "worst-case surface");
 
     let pose = g.pose(Some(g.item_center(14)), Magnify::Full);
     assert!(close(pose.total[14], 2.464), "peak scale 2.2 * 1.12");
-    assert!(close(pose.pill[2], 1085.048), "magnified pill 1085.05");
+    assert!(close(pose.pill[2], 1077.048), "magnified pill 1077.05");
     assert!(
         close(pose.pill[2], g.surface_w()),
         "at the centre the pill exactly fills the surface"
@@ -114,12 +114,12 @@ fn ags_equivalence_at_base_24_with_30_items() {
 fn fifteen_items_grow_by_the_bell_not_by_the_thirty_item_delta() {
     let g = Geometry::from_icon_size(24.0, EXPANSION).with_items(15);
     assert!(
-        close(g.pill_w(), 479.0),
-        "rest 15: 15*24 + rule 17 + settings 24 + 16 gaps 4 + 14"
+        close(g.pill_w(), 471.0),
+        "rest 15: 15*24 + rule 9 + settings 24 + 16 gaps 4 + 14"
     );
     let pose = g.pose(Some(g.item_center(7)), Magnify::Full);
     assert!(
-        close(pose.pill[2], 621.848),
+        close(pose.pill[2], 613.848),
         "magnified 15: rest row plus 142.848"
     );
     assert!(
@@ -1085,7 +1085,7 @@ fn every_scene_reserves_the_tooltip_headroom() {
         "the pointer scene is 36 taller"
     );
     assert!(
-        close(dock.geometry.surface_w(), 579.8),
+        close(dock.geometry.surface_w(), 571.8),
         "and no wider"
     );
 }
@@ -1271,8 +1271,8 @@ fn the_pointer_surface_is_the_rest_row_plus_the_whole_bell() {
     );
     assert!(close(g.window_h(), 65.136), "window is headroom + 37");
     assert!(
-        close(g.pill_w(), 479.0),
-        "the rest row is 479 in both modes"
+        close(g.pill_w(), 471.0),
+        "the rest row is 471 in both modes"
     );
     assert!(
         close(g.side_growth(), 50.4),
@@ -1280,22 +1280,22 @@ fn the_pointer_surface_is_the_rest_row_plus_the_whole_bell() {
         g.side_growth()
     );
     assert!(
-        close(g.surface_w(), 579.8),
+        close(g.surface_w(), 571.8),
         "pointer surface {}",
         g.surface_w()
     );
 
     let c = display_centre(&g);
     let rest = g.pose_with(None, Magnify::Full, Anchor::Pointer);
-    assert!(close(rest.pill[0], c - 239.5), "rest left c-239.5");
+    assert!(close(rest.pill[0], c - 235.5), "rest left c-235.5");
     assert!(
-        close(rest.pill[0] + rest.pill[2], c + 239.5),
-        "rest right c+239.5"
+        close(rest.pill[0] + rest.pill[2], c + 235.5),
+        "rest right c+235.5"
     );
 
     let centre = Geometry::from_icon_size(24.0, EXPANSION).with_items(15);
     assert!(
-        close(centre.surface_w(), 621.848),
+        close(centre.surface_w(), 613.848),
         "the centred surface is unchanged"
     );
     assert!(g.window_h() < centre.window_h());
@@ -1347,15 +1347,15 @@ fn the_truncated_ends_contract_the_near_border() {
     let c = display_centre(&g);
     // (index, left, right, width), relative to the display centre.
     let table = [
-        (0usize, -253.66072, 289.90005, 543.5608),
-        (1, -279.49796, 289.90005, 569.398),
-        (2, -289.33725, 289.90005, 579.2373),
-        (3, -289.9, 289.90005, 579.80005),
-        (7, -289.9, 289.90005, 579.80005),
-        (9, -289.9, 289.90005, 579.80005),
-        (12, -289.9, 289.90005, 579.80005),
-        (13, -289.9, 289.90005, 579.80005),
-        (14, -289.9, 288.26004, 578.16003),
+        (0usize, -249.66072, 285.90005, 535.5608),
+        (1, -275.49796, 285.90005, 561.398),
+        (2, -285.33725, 285.90005, 571.2373),
+        (3, -285.9, 285.90005, 571.80005),
+        (7, -285.9, 285.90005, 571.80005),
+        (9, -285.9, 285.90005, 571.80005),
+        (12, -285.9, 285.90005, 571.80005),
+        (13, -285.9, 285.90005, 571.80005),
+        (14, -285.9, 282.0043, 567.9043),
     ];
     for (i, left, right, width) in table {
         let pose = at(&g, g.item_center(i));
@@ -1816,14 +1816,14 @@ fn the_pointer_scenes_pin_the_reference_pose() {
     let mut dock = Dock::default();
     let c = display_centre(&pointer_geometry());
     let table = [
-        ("dock-pointer-8", 8, -289.9, 289.90005, 579.80005),
-        ("dock-pointer-5", 5, -289.9, 289.90005, 579.80005),
-        ("dock-pointer-3", 3, -289.33725, 289.90005, 579.2373),
-        ("dock-pointer-2", 2, -279.49796, 289.90005, 569.398),
-        ("dock-pointer-1", 1, -253.66072, 289.90005, 543.5608),
-        ("dock-pointer-15", 15, -289.9, 288.26004, 578.16003),
-        ("dock-pointer-14", 14, -289.9, 289.90005, 579.80005),
-        ("dock-pointer-13", 13, -289.9, 289.90005, 579.80005),
+        ("dock-pointer-8", 8, -285.9, 285.90005, 571.80005),
+        ("dock-pointer-5", 5, -285.9, 285.90005, 571.80005),
+        ("dock-pointer-3", 3, -285.33725, 285.90005, 571.2373),
+        ("dock-pointer-2", 2, -275.49796, 285.90005, 561.398),
+        ("dock-pointer-1", 1, -249.66072, 285.90005, 535.5608),
+        ("dock-pointer-15", 15, -285.9, 282.0043, 567.9043),
+        ("dock-pointer-14", 14, -285.9, 285.90005, 571.80005),
+        ("dock-pointer-13", 13, -285.9, 285.90005, 571.80005),
     ];
     for (name, number, left, right, width) in table {
         let scene = previews::SCENES
@@ -1837,7 +1837,7 @@ fn the_pointer_scenes_pin_the_reference_pose() {
         assert!(close(dock.geometry.expansion, 1.0), "{name}: no ambient");
         assert_eq!(dock.geometry.items, 15, "{name}: 15 items");
         assert!(
-            close(dock.geometry.surface_w(), 579.8),
+            close(dock.geometry.surface_w(), 571.8),
             "{name}: the pointer surface"
         );
         assert_eq!(
@@ -3134,6 +3134,25 @@ fn the_settings_slot_sits_right_of_the_rule_and_before_the_message_or_dynamic_ap
     for i in 0..5 {
         assert_eq!(dock.slot_at(dock.item_center(i)), Some(i));
     }
+}
+
+#[test]
+fn the_separator_rule_sits_symmetrically_between_the_last_pin_and_settings() {
+    let g = Geometry::from_icon_size(24.0, EXPANSION)
+        .with_row(3, 4)
+        .with_message("OMN");
+    let apps = g.item_rects();
+    let last_pin = apps[2];
+    let separator = g.rest_separator_rect();
+    let settings = g.rest_settings_rect();
+    let rule_left = separator[0] + g.separator_left_pad();
+    let rule_right = rule_left + SEPARATOR_RULE_W;
+    let left_gap = rule_left - (last_pin[0] + last_pin[2]);
+    let right_gap = settings[0] - rule_right;
+    assert!(
+        close(left_gap, right_gap),
+        "left gap {left_gap} vs right gap {right_gap}"
+    );
 }
 
 #[test]
