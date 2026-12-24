@@ -2160,6 +2160,7 @@ dependencies = [
  "omn-theme",
  "rune",
  "rune-fx",
+ "rune-light",
  "serde_json",
 ]
 
@@ -2856,6 +2857,16 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "rune-light"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=efdfd97e11b2c22120014f495cb4ef3c198f9719#efdfd97e11b2c22120014f495cb4ef3c198f9719"
+dependencies = [
+ "bytemuck",
+ "rune-staging",
+ "wgpu",
 ]
 
 [[package]]

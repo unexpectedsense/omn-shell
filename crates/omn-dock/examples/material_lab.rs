@@ -1,22 +1,28 @@
 //! Material test surfaces for Rune on Wayland.
 //!
-//! This is an experimental lab, separate from the dock binary. It renders four test surfaces:
-//! compositor-backed glass, in-window blurred glass, liquid metal and glass with a metal border.
+//! This is an experimental lab, separate from the dock binary. It renders five test surfaces:
+//! compositor-backed glass (`system_material`), in-window blurred glass (`backdrop_blur`), liquid
+//! metal (`rune-fx`), glass with a liquid-metal border, and thick refractive glass (`rune-light`).
 //! The themed colours come from Rune's `tok` palette; the settings are CLI flags or live keys.
 //!
 //! ```sh
 //! cargo run -p omn-dock --example material_lab -- --scene compositor
-//! cargo run -p omn-dock --example material_lab -- --scene metal --radius 32 --alpha 0.45
+//! cargo run -p omn-dock --example material_lab -- --scene simulated --radius 32 --alpha 0.45 --blur 18
+//! cargo run -p omn-dock --example material_lab -- --scene metal --flow 0.6 --metal-scale 160 --speed 0.35
+//! cargo run -p omn-dock --example material_lab -- --scene combined --border 8 --blur 18
+//! cargo run -p omn-dock --example material_lab -- --scene light-glass --frost 0.55
 //! ```
 //!
-//! Keys: `1`-`4` switch surface, `t` flips dark/light, `Esc` quits.
+//! Keys: `1`-`5` switch surface, `t` flips dark/light, `Esc` quits.
 
 #![forbid(unsafe_code)]
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use rune::compose::{Compositor, Frame};
+use rune::compose::{Compositor, DeviceKey, Frame};
+use rune::render::Renderer;
 use rune::tok::{self, type_};
+use rune::wgpu;
 use rune::{
     col, effect, el, row, text, App, AppSpec, Color, Cx, El, Key, KeyEvent, SystemMaterial,
     TextStyle, Tx, WindowBackdrop, WindowOptions,
@@ -24,6 +30,7 @@ use rune::{
 use rune_fx::{
     FillAnchor, Fx, FxFrame, FxLayer, FxOptions, FxRenderer, FxSlot, LiquidMetalParams, Rgb, Shape,
 };
+use rune_light::{Glass, GlassLight, GlassRenderer, GlassSettings};
 
 /// The rounded card in the test window, in points.
 const CARD_X: f32 = 60.0;
@@ -33,6 +40,7 @@ const CARD_H: f32 = 280.0;
 const WINDOW_W: f32 = 720.0;
 const WINDOW_H: f32 = 420.0;
 const METAL_EFFECT: u32 = 1;
+const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Variant {
@@ -40,6 +48,7 @@ enum Variant {
     Simulated,
     LiquidMetal,
     Combined,
+    LightGlass,
 }
 
 impl Variant {
@@ -49,6 +58,7 @@ impl Variant {
             Self::Simulated => "Simulated glass",
             Self::LiquidMetal => "Liquid metal",
             Self::Combined => "Glass + metal border",
+            Self::LightGlass => "rune-light glass",
         }
     }
 }
@@ -91,6 +101,8 @@ struct Lab {
     alpha: f32,
     /// Backdrop blur sigma in points, for the in-window glass.
     blur_sigma: f32,
+    /// Frost amount 0..=1 for the rune-light glass slab.
+    frost: f32,
     /// Liquid metal fill parameters.
     metal: MetalParams,
     /// Live theme override: XORed with the system theme so snapshots follow `--theme`.
@@ -106,6 +118,7 @@ impl Default for Lab {
             radius: 28.0,
             alpha: 0.52,
             blur_sigma: 18.0,
+            frost: 0.55,
             metal: MetalParams::default(),
             flip_theme: false,
             dark: AtomicBool::new(false),
@@ -131,6 +144,9 @@ impl Lab {
         }
         if let Some(v) = arg_value(args, "--blur") {
             s.blur_sigma = v.clamp(0.0, 80.0);
+        }
+        if let Some(v) = arg_value(args, "--frost") {
+            s.frost = v.clamp(0.0, 1.0);
         }
         let metal = &mut s.metal;
         if let Some(v) = arg_value(args, "--flow") {
@@ -180,6 +196,10 @@ fn on_key(s: &mut Lab, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Key::Text(t) if t == "4" => {
             s.variant = Variant::Combined;
+            true
+        }
+        Key::Text(t) if t == "5" => {
+            s.variant = Variant::LightGlass;
             true
         }
         Key::Text(t) if t.eq_ignore_ascii_case("t") => {
@@ -310,6 +330,7 @@ fn surface_card(s: &Lab, dark: bool, cx: &mut Cx<Lab>) -> El {
         Variant::Combined => {
             "El::backdrop_blur glass + rune-fx::Fx::fill(...).border(width) liquid-metal rim"
         }
+        Variant::LightGlass => "rune-light::GlassRenderer over the in-window frame",
     };
     let mut card = col()
         .key("surface")
@@ -336,7 +357,7 @@ fn surface_card(s: &Lab, dark: bool, cx: &mut Cx<Lab>) -> El {
     match s.variant {
         Variant::Compositor => card = card.system_material(SystemMaterial::Glass),
         Variant::Simulated | Variant::Combined => card = card.backdrop_blur(s.blur_sigma),
-        Variant::LiquidMetal => {}
+        Variant::LiquidMetal | Variant::LightGlass => {}
     }
     let effect_line = match s.variant {
         Variant::Compositor => format!(
@@ -368,6 +389,10 @@ fn surface_card(s: &Lab, dark: bool, cx: &mut Cx<Lab>) -> El {
             s.metal.flow,
             s.metal.scale
         ),
+        Variant::LightGlass => format!(
+            "radius {:.0} pt · frost {:.2} · thickness 40 pt · bevel 30 pt · dome 6 pt · ior 1.50",
+            s.radius, s.frost
+        ),
     };
     card.child(
         text(s.variant.title())
@@ -398,10 +423,40 @@ fn surface_card(s: &Lab, dark: bool, cx: &mut Cx<Lab>) -> El {
             .child(pill(s.variant.title(), dark)),
     )
     .child(
-        text("Keys: 1-4 surface · t theme · Esc quit")
+        text("Keys: 1-5 surface · t theme · Esc quit")
             .font(type_::LABEL)
             .color(detail_ink),
     )
+}
+
+fn light_glass_labels(s: &Lab, dark: bool) -> El {
+    let t = tok::theme(dark);
+    let effect_line = format!(
+        "GlassRenderer · radius {:.0} pt · frost {:.2} · thickness 40 pt · bevel 30 pt · dome 6 pt · ior 1.50",
+        s.radius, s.frost
+    );
+    el().key("light-labels")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .child(
+            text("rune-light glass")
+                .absolute(CARD_X, 14.0)
+                .font(TextStyle::new(22.0, 650.0))
+                .color(t.text),
+        )
+        .child(
+            text(effect_line)
+                .absolute(CARD_X, 43.0)
+                .font(type_::BODY)
+                .color(t.text_secondary),
+        )
+        .child(
+            text("Keys: 1-5 surface · t theme · Esc quit")
+                .absolute(CARD_X, 378.0)
+                .font(type_::LABEL)
+                .color(t.text_secondary),
+        )
 }
 
 fn view(s: &Lab, cx: &mut Cx<Lab>) -> El {
@@ -414,6 +469,9 @@ fn view(s: &Lab, cx: &mut Cx<Lab>) -> El {
     let mut root = el().key("root").w_full().h_full();
     if show_pattern {
         root = root.child(pattern(dark));
+    }
+    if s.variant == Variant::LightGlass {
+        return root.child(light_glass_labels(s, dark));
     }
     if s.variant == Variant::LiquidMetal {
         root = root.child(
@@ -437,9 +495,149 @@ fn view(s: &Lab, cx: &mut Cx<Lab>) -> El {
     root
 }
 
+const RESOLVE_WGSL: &str = r#"
+@group(0) @binding(0) var scene: texture_2d<f32>;
+
+@vertex
+fn vs(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4f {
+    let p = vec2f(f32((vi << 1u) & 2u), f32(vi & 2u));
+    return vec4f(p * 2.0 - 1.0, 0.0, 1.0);
+}
+
+fn from_srgb(c: vec3f) -> vec3f {
+    let lo = c / 12.92;
+    let hi = pow((max(c, vec3f(0.0)) + 0.055) / 1.055, vec3f(2.4));
+    return select(hi, lo, c <= vec3f(0.04045));
+}
+
+@fragment
+fn fs_passthrough(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+    let c = textureLoad(scene, vec2i(pos.xy), 0);
+    return vec4f(clamp(c.rgb, vec3f(0.0), vec3f(1.0)), 1.0);
+}
+
+@fragment
+fn fs_from_srgb(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+    let c = textureLoad(scene, vec2i(pos.xy), 0);
+    return vec4f(from_srgb(clamp(c.rgb, vec3f(0.0), vec3f(1.0))), 1.0);
+}
+"#;
+
+fn texture_view(
+    device: &wgpu::Device,
+    size: (u32, u32),
+    format: wgpu::TextureFormat,
+    usage: wgpu::TextureUsages,
+) -> wgpu::TextureView {
+    device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some("material-lab texture"),
+            size: wgpu::Extent3d {
+                width: size.0.max(1),
+                height: size.1.max(1),
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage,
+            view_formats: &[],
+        })
+        .create_view(&Default::default())
+}
+
+struct ResolvePipeline {
+    pipeline: wgpu::RenderPipeline,
+    bgl: wgpu::BindGroupLayout,
+}
+
+impl ResolvePipeline {
+    fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("material-lab resolve"),
+            source: wgpu::ShaderSource::Wgsl(RESOLVE_WGSL.into()),
+        });
+        // The runtime instances are premultiplied in sRGB encoding (the window's default blend
+        // mode), so the offscreen Rune pass keeps that encoding and the final resolve only
+        // decodes when the target itself is an *Srgb format.
+        let entry = if format.is_srgb() {
+            "fs_from_srgb"
+        } else {
+            "fs_passthrough"
+        };
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("material-lab resolve"),
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let bgl = pipeline.get_bind_group_layout(0);
+        Self { pipeline, bgl }
+    }
+}
+
+struct LightResources {
+    key: DeviceKey,
+    size: (u32, u32),
+    format: wgpu::TextureFormat,
+    base: wgpu::TextureView,
+    glassed: wgpu::TextureView,
+    black: wgpu::TextureView,
+    ui: Renderer,
+    glass: GlassRenderer,
+    resolve: ResolvePipeline,
+    clear_black: bool,
+}
+
+impl LightResources {
+    fn new(
+        device: &wgpu::Device,
+        key: DeviceKey,
+        size: (u32, u32),
+        format: wgpu::TextureFormat,
+    ) -> Self {
+        let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
+        let mut ui = Renderer::new(device, HDR);
+        ui.set_srgb_blend(true);
+        Self {
+            key,
+            size,
+            format,
+            base: texture_view(device, size, HDR, usage),
+            glassed: texture_view(device, size, HDR, usage),
+            black: texture_view(device, (1, 1), HDR, usage),
+            ui,
+            glass: GlassRenderer::new(device, size.0.max(1), size.1.max(1), HDR),
+            resolve: ResolvePipeline::new(device, format),
+            clear_black: true,
+        }
+    }
+}
+
 #[derive(Default)]
 struct LabGfx {
     fx: Option<FxRenderer>,
+    light: Option<LightResources>,
     animating: bool,
 }
 
@@ -450,6 +648,7 @@ impl Compositor<Lab> for LabGfx {
 
     fn release_gpu(&mut self) {
         self.fx = None;
+        self.light = None;
     }
 
     fn render(&mut self, f: &mut Frame<'_, Lab>) {
@@ -457,6 +656,127 @@ impl Compositor<Lab> for LabGfx {
         let metal = f.rt.state.metal;
         let radius = f.rt.state.radius;
         let dark = f.rt.state.dark.load(Ordering::Relaxed);
+        if variant == Variant::LightGlass {
+            self.animating = false;
+            let key = f.device_key();
+            let size = f.size;
+            let format = f.format;
+            let stale = self
+                .light
+                .as_ref()
+                .is_none_or(|r| r.key != key || r.size != size || r.format != format);
+            if stale {
+                self.light = Some(LightResources::new(f.device, key, size, format));
+            }
+            let res = self.light.as_mut().expect("light resources");
+            if res.clear_black {
+                let _pass = f.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("material-lab black"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &res.black,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                res.clear_black = false;
+            }
+            let scale = size.0 as f32 / WINDOW_W;
+            res.ui.prepare(
+                f.device,
+                f.queue,
+                &mut f.rt.text.atlas,
+                &f.rt.instances,
+                size,
+            );
+            res.ui.draw(f.encoder, &res.base, [0.0, 0.0, 0.0, 1.0]);
+            let theme = tok::theme(dark);
+            let accent = tok::accent(0, dark);
+            let card = theme.card;
+            let absorb = [
+                (1.0 - card.r).max(0.0) * 0.0005 + 0.0001,
+                (1.0 - card.g).max(0.0) * 0.0005 + 0.0001,
+                (1.0 - card.b).max(0.0) * 0.0005 + 0.0001,
+            ];
+            let slab = Glass::rounded(
+                CARD_X * scale,
+                CARD_Y * scale,
+                CARD_W * scale,
+                CARD_H * scale,
+                radius * scale,
+            )
+            .thickness(40.0 * scale)
+            .bevel(30.0 * scale)
+            .dome(6.0 * scale)
+            .gap(12.0 * scale)
+            .ior(1.5)
+            .dispersion(0.025)
+            .frost(f.rt.state.frost)
+            .tint(absorb);
+            let lamp = mix(theme.knob, accent, 0.30);
+            let light = GlassLight {
+                pos: [
+                    (CARD_X + CARD_W * 0.3) * scale,
+                    (CARD_Y - 150.0) * scale,
+                    320.0 * scale,
+                    220.0 * scale,
+                ],
+                color: [lamp.r, lamp.g, lamp.b, 0.0],
+            };
+            let settings = GlassSettings {
+                env: 0.55,
+                shadow: 0.18,
+                shadow_offset: [0.0, 18.0 * scale],
+                shadow_blur: 30.0 * scale,
+                caustic: 0.55,
+            };
+            res.glass.render(
+                f.device,
+                f.queue,
+                f.encoder,
+                &[slab],
+                &[light],
+                settings,
+                &res.base,
+                &res.black,
+                &res.glassed,
+            );
+            let bg = f.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("material-lab resolve"),
+                layout: &res.resolve.bgl,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&res.glassed),
+                }],
+            });
+            let mut pass = f.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("material-lab resolve"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: f.target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&res.resolve.pipeline);
+            pass.set_bind_group(0, &bg, &[]);
+            pass.draw(0..3, 0..1);
+            return;
+        }
         let slots: Vec<(u32, [f32; 4], f32, f32)> =
             f.rt.effect_slots()
                 .map(|slot| (slot.mark, slot.rect, slot.scale, slot.opacity))
@@ -529,6 +849,7 @@ fn main() {
             ("simulated", |s| s.variant = Variant::Simulated),
             ("metal", |s| s.variant = Variant::LiquidMetal),
             ("combined", |s| s.variant = Variant::Combined),
+            ("light-glass", |s| s.variant = Variant::LightGlass),
         ],
         on_key: Some(on_key),
         ..AppSpec::new(
