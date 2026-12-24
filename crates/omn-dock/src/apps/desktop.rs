@@ -100,6 +100,14 @@ pub(crate) fn search_dirs(
 pub(crate) fn find(id: &str, dirs: &[PathBuf]) -> Option<(PathBuf, Desktop)> {
     let lower = id.to_ascii_lowercase();
     let needle = lower.strip_suffix(".desktop").unwrap_or(&lower);
+    // Some installers name the desktop entry `<app>.desktop.desktop` while the window reports
+    // `<app>.desktop`; match both the bare stem and the full id so that entry is still found.
+    let needles = if needle == lower {
+        vec![needle]
+    } else {
+        vec![needle, lower.as_str()]
+    };
+    let matches = |candidate: &str| needles.iter().any(|n| candidate.eq_ignore_ascii_case(n));
 
     for dir in dirs {
         let Ok(entries) = fs::read_dir(dir) else {
@@ -110,7 +118,7 @@ pub(crate) fn find(id: &str, dirs: &[PathBuf]) -> Option<(PathBuf, Desktop)> {
             let Some((stem, _)) = desktop_name(&path) else {
                 continue;
             };
-            if !stem.eq_ignore_ascii_case(needle) {
+            if !matches(stem) {
                 continue;
             }
             if let Some(desktop) = read(&path) {
@@ -131,11 +139,7 @@ pub(crate) fn find(id: &str, dirs: &[PathBuf]) -> Option<(PathBuf, Desktop)> {
             let Some(desktop) = read(&path) else {
                 continue;
             };
-            if desktop
-                .name
-                .as_deref()
-                .is_some_and(|name| name.eq_ignore_ascii_case(needle))
-            {
+            if desktop.name.as_deref().is_some_and(matches) {
                 return Some((path, desktop));
             }
         }
@@ -153,11 +157,7 @@ pub(crate) fn find(id: &str, dirs: &[PathBuf]) -> Option<(PathBuf, Desktop)> {
             let Some(desktop) = read(&path) else {
                 continue;
             };
-            if desktop
-                .class
-                .as_deref()
-                .is_some_and(|class| class.eq_ignore_ascii_case(needle))
-            {
+            if desktop.class.as_deref().is_some_and(matches) {
                 return Some((path, desktop));
             }
         }
@@ -338,6 +338,26 @@ mod tests {
         let (path, desktop) = find("Fixture App", std::slice::from_ref(&dir)).expect("a hit");
         assert_eq!(path, dir.join("fixture_app.desktop"));
         assert_eq!(desktop.name.as_deref(), Some("Fixture App"));
+        drop(fs::remove_dir_all(dir));
+    }
+
+
+    #[test]
+    fn find_matches_an_id_that_itself_ends_in_desktop() {
+        let dir = scratch("double-suffix");
+        write(
+            &dir,
+            "ai.opencode.desktop.desktop",
+            "[Desktop Entry]\nName=OpenCode\nIcon=opencode-desktop\nStartupWMClass=ai.opencode.desktop\n",
+        );
+        let (path, desktop) = find("ai.opencode.desktop", std::slice::from_ref(&dir))
+            .expect("the double-suffix entry matches its id");
+        assert_eq!(path, dir.join("ai.opencode.desktop.desktop"));
+        assert_eq!(desktop.name.as_deref(), Some("OpenCode"));
+        assert_eq!(desktop.icon.as_deref(), Some("opencode-desktop"));
+        let (_, by_class) = find("ai.opencode.desktop", std::slice::from_ref(&dir))
+            .expect("the class also matches the full id");
+        assert_eq!(by_class.class.as_deref(), Some("ai.opencode.desktop"));
         drop(fs::remove_dir_all(dir));
     }
 

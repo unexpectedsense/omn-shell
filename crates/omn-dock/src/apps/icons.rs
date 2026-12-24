@@ -95,6 +95,17 @@ pub(crate) fn find(name: &str, roots: &Roots) -> Option<PathBuf> {
         }
     }
 
+    // Some installers drop a loose icon straight under `icons/` instead of a theme folder; accept
+    // it as a fallback before the pixmaps.
+    for root in icon_roots(roots) {
+        for extension in ["svg", "png"] {
+            let path = root.join(format!("{name}.{extension}"));
+            if path.is_file() {
+                return Some(path);
+            }
+        }
+    }
+
     for root in pixmap_roots(roots) {
         for extension in ["svg", "png"] {
             let path = root.join(format!("{name}.{extension}"));
@@ -490,6 +501,26 @@ mod tests {
         assert_eq!(
             find("target", &roots(Some(home.clone()), Vec::new())),
             Some(expected)
+        );
+        drop(fs::remove_dir_all(home));
+    }
+
+
+    #[test]
+    fn a_flat_icon_in_an_icon_root_is_the_fallback_before_pixmaps() {
+        let home = scratch("flat");
+        let flat = home.join("icons/flat-app.png");
+        put(&flat, b"png");
+        assert_eq!(
+            find("flat-app", &roots(Some(home.clone()), Vec::new())),
+            Some(flat)
+        );
+        let themed = icon(&home.join("icons"), "hicolor", "scalable/apps", "target.svg");
+        put(&home.join("icons/target.png"), b"png");
+        assert_eq!(
+            find("target", &roots(Some(home.clone()), Vec::new())),
+            Some(themed),
+            "a themed icon still beats a flat root icon"
         );
         drop(fs::remove_dir_all(home));
     }
