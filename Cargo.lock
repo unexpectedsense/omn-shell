@@ -2159,6 +2159,7 @@ dependencies = [
  "omn-config",
  "omn-theme",
  "rune",
+ "rune-fx",
  "serde_json",
 ]
 
@@ -2798,6 +2799,17 @@ dependencies = [
  "serde_json",
  "unicode-segmentation",
  "zeroize",
+]
+
+[[package]]
+name = "rune-fx"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=efdfd97e11b2c22120014f495cb4ef3c198f9719#efdfd97e11b2c22120014f495cb4ef3c198f9719"
+dependencies = [
+ "bytemuck",
+ "rune-motion",
+ "rune-staging",
+ "wgpu",
 ]
 
 [[package]]

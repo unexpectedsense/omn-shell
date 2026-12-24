@@ -11,5 +11,8 @@ omn-theme = { path = "../omn-theme" }
 rune.workspace = true
 serde_json.workspace = true
 
+[dev-dependencies]
+rune-fx = { git = "https://github.com/anomalyco/rune", rev = "efdfd97e11b2c22120014f495cb4ef3c198f9719" }
+
 [lints]
 workspace = true
