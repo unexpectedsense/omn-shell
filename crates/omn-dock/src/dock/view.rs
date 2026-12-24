@@ -14,6 +14,7 @@ use super::layout::{
     SEPARATOR_TEXT, TOOLTIP, TOOLTIP_ARROW_H, TOOLTIP_ARROW_TUCK, TOOLTIP_ARROW_W,
     TOOLTIP_BOX_H, TOOLTIP_H, TOOLTIP_PAD_X, TOOLTIP_RADIUS, TOOLTIP_TIP_GAP,
 };
+use super::settings_icon;
 use super::theme;
 use super::{Anchor, anim_band, anim_expansion, anim_in};
 
@@ -182,7 +183,7 @@ pub(crate) fn view(s: &Dock, _cx: &mut Cx<Dock>) -> El {
 
     // The separator hairline and, when no dynamic app runs, the configured message to its
     // right. Neither magnifies, scales, rises, shows a label or carries a dot; they ride the
-    // row's live pose so the pill can widen around the app slots without clipping them.
+    // row's live pose so the pill can widen around the app and settings slots without clipping.
     let separator_slot = match capture {
         Some(c) => c.separator,
         None if settled => s.separator_rect.get(),
@@ -217,6 +218,70 @@ pub(crate) fn view(s: &Dock, _cx: &mut Cx<Dock>) -> El {
         };
     }
     root = root.child(separator);
+
+    // The settings button's icon immediately right of the rule magnifies like an app icon (bell
+    // scale, shared expansion and rise), but it is synthetic: no running dot, hover label or app
+    // slot, and it opens `omn-settings` on a plain or Ctrl press.
+    let rest_settings = g.rest_settings_rect();
+    let mut settings_slot = el()
+        .key("dock-settings-slot")
+        .absolute(rest_settings[0], rest_settings[1])
+        .w(rest_settings[2])
+        .h(rest_settings[3])
+        .transition(Transition::none())
+        .motion_intent(MotionIntent::CUT)
+        .origin(0.5, 1.0)
+        .pixel_snap(s.anchor != Anchor::Pointer);
+    let mut settings_expand = el()
+        .key("dock-settings-expand")
+        .w_full()
+        .h_full()
+        .origin(0.5, 1.0);
+    let mut settings_square = el()
+        .key("dock-settings-icon")
+        .w_full()
+        .h_full()
+        .origin(0.5, 1.0)
+        .radius(g.item_radius())
+        .fill(theme::settings_icon_fill(s.theme))
+        .role("button")
+        .label("Settings")
+        .items_center()
+        .justify_center()
+        .child(
+            settings_icon::view(g.icon, theme::text(s.theme)).key("dock-settings-glyph"),
+        );
+    if let Some(c) = capture {
+        settings_slot = settings_slot.offset(c.settings_offset[0], c.settings_offset[1]);
+        settings_expand = settings_expand.scale(1.0);
+        settings_square = settings_square.scale(c.settings_scale);
+    } else if settled {
+        let offset = s.settings_offset.get();
+        settings_slot = settings_slot.offset(offset[0], offset[1]);
+        settings_expand = settings_expand.scale(s.expansion.get());
+        settings_square = settings_square.scale(s.settings_scale.get());
+    } else if s.anchor == Anchor::Pointer {
+        settings_slot = settings_slot.live_offset(&s.settings_offset);
+        settings_expand = settings_expand.scale(1.0);
+        settings_square = settings_square.live_scale(&s.settings_scale);
+    } else {
+        settings_slot = settings_slot.live_offset(
+            s.settings_offset
+                .smooth_with(anim_in())
+                .rest_with(s.timing.anim_out()),
+        );
+        settings_expand = settings_expand.live_scale(
+            s.expansion
+                .smooth_with(anim_expansion())
+                .rest_with(s.timing.anim_base_out()),
+        );
+        settings_square = settings_square.live_scale(
+            s.settings_scale
+                .smooth_with(anim_in())
+                .rest_with(s.timing.anim_out()),
+        );
+    }
+    root = root.child(settings_slot.child(settings_expand.child(settings_square)));
 
     let message_rect = match capture {
         Some(c) => c.message,

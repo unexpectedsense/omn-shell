@@ -75,6 +75,15 @@ pub(crate) fn muted(theme: Theme) -> Color {
     text(theme).alpha(0.60)
 }
 
+/// The settings button's translucent tile behind the cog: a faint theme-coloured tint in dark, and
+/// a near-white translucent pane in light so it stays a light tile over the light pill.
+pub(crate) fn settings_icon_fill(theme: Theme) -> Color {
+    match theme {
+        Theme::Dark => text(theme).alpha(0.14),
+        Theme::Light => oklcha(0.99, 0.002, 255.0, 0.62),
+    }
+}
+
 /// The running-app dot: [`muted`], so it marks the entry under the icon without competing with
 /// the icon or the label.
 pub(crate) fn dot(theme: Theme) -> Color {
@@ -142,6 +151,23 @@ mod tests {
             pill(true, Theme::Dark).r < pill(true, Theme::Light).r,
             "dark glass is a dark tint, not the white glass"
         );
+    }
+
+    #[test]
+    fn the_settings_icon_tile_is_translucent_and_light_in_the_light_theme() {
+        let dark = settings_icon_fill(Theme::Dark);
+        let light = settings_icon_fill(Theme::Light);
+        assert!((dark.a - 0.14).abs() < 1e-6, "dark tile alpha {}", dark.a);
+        assert!(
+            light.a > 0.0 && light.a < 1.0,
+            "light tile stays translucent: {}",
+            light.a
+        );
+        assert!(
+            light.r > 0.85 && light.g > 0.85 && light.b > 0.85,
+            "light tile is near white: {light:?}"
+        );
+        assert_ne!(dark, light);
     }
 
     #[test]

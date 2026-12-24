@@ -82,8 +82,9 @@ Verified in this repository today:
   sweep, 37.5 % of one core for two displays.
 - Since the original steps: the control socket (`omn-dock show|hide|toggle|status`), monitor
   masking, manual visibility separate from clock-driven auto-hide with the 6 pt trigger strip, the
-  always-present separator with the configurable `OMN` message that launches `omn-settings`, and
-  the Nix packages (`omn-bar`, `omn-dock`, `omn-settings` and the `omn-shell` join) are landed.
+  always-present separator with the configurable `OMN` message, its Lucide cog settings icon
+  that launches `omn-settings`, and the Nix packages (`omn-bar`, `omn-dock`, `omn-settings` and
+  the `omn-shell` join) are landed.
 
 Missing, in the order below: tuning with a full row, other compositors, and the parity gate.
 
@@ -714,8 +715,8 @@ the open coexistence note and the earlier option record.
   `omn-dock hide` is a separate persistent flag. The hidden dock drops its reserved zone.
 - **Settings and Cookies — decided.** The shared `omn-settings` window replaces the AGS monitor
   setup item (and adds the bar's thick-borders and language controls); the dock opens it from the
-  separator or Ctrl+message. No Cookies equivalent is carried over, and the plain message press is
-  reserved inert for a future `About OMN`.
+  cog icon by the separator or Ctrl+message. No Cookies equivalent is carried over, and the
+  plain message press is reserved inert for a future `About OMN`.
 - **The control command — decided and landed.** `omn-dock show|hide|toggle|status` on
   `$OMN_DOCK_SOCKET` / `$XDG_RUNTIME_DIR/omn-dock.sock`; see step 5.
 - **Crossed signals in detection — decided (a).** The code follows the fixed order with one

@@ -11,8 +11,9 @@ This repository is `omn-shell`, and today it hosts three components plus two sha
 the workspace line, window title, clock, network, sound, battery and control centre, plus the
 items `items.jsonc` adds. `omn-dock` is a bottom dock for the same compositor: one surface per
 display, a centred pill that magnifies under the pointer and draws the pinned apps' icons, the
-synthetic separator and message, and the unpinned running apps after them, with monitor masking,
-manual visibility and clock-driven auto-hide. `omn-settings` is the shared settings window: the
+synthetic separator, cog settings icon and message, and the unpinned running apps after them,
+with monitor masking, manual visibility and clock-driven auto-hide. `omn-settings` is the shared
+settings window: the
 `Dock` page edits the monitor selection in both files and `dots.show`/`tooltip.enabled`/
 `theme`/`style.glass` in `dock.jsonc`, the `Bar` page edits `thick_borders` and `language`, and a
 single save worker preflights and rewrites the files atomically.
@@ -99,9 +100,10 @@ component.
   unpinned row), `pins.rs` (the `Pins` trait and the in-place `pinnedApps` edit), `migrate.rs`
   (`--migrate-ags`), `fixtures.rs` (the embedded fixture apps);
   `crates/omn-dock/src/dock/` — `mod.rs` (geometry, curve, timing, `set_state`, the press/separator
-  routing and the auto-hide state), `view.rs` (the pill, the row, the separator/OMN message, the
-  dots, the trigger strip and the label), `layout.rs` (app slots plus the synthetic separator and
-  message slot, magnification and worst-case surface), `menu.rs` (the window menu's state,
+  routing and the auto-hide state), `view.rs` (the pill, the row, the separator/cog settings
+  icon/OMN message, the dots, the trigger strip and the label), `layout.rs` (app slots plus the
+  synthetic separator, settings icon and message slots, magnification and worst-case surface),
+  `settings_icon.rs` (the Rune-drawn Lucide cog), `menu.rs` (the window menu's state,
   placement and view), `config.rs` (`dock.jsonc`: path, parse, write-on-first-run, watcher stamp),
   `icons.rs` (the cached decodes), `theme.rs` (the dock's colour rules on the shared `Color`),
   `previews.rs`, tests and motion gates;
@@ -160,11 +162,13 @@ component.
   only delivers modifier state to the focused surface; `on_key` with `modifier_keys` handles
   Ctrl presses and releases without waiting for pointer motion.
 - The dock's separator is a synthetic slot between the pins and the dynamic running apps; it is
-  always present, never takes an app slot index, and its right side shows `separator.label`
-  (`OMN` by default) when there are no dynamic apps. Plain and Ctrl presses on the rule and
-  Ctrl+press on the message queue `omn-settings` through the launcher; a plain press on the
-  message is inert. A pointer over the synthetic slot keeps that slot still so the click target
-  does not slide away.
+  always present, never takes an app slot index. A Rune-drawn Lucide cog settings icon on a translucent rounded
+  tile sits immediately to its right as the first item after the rule, followed by `separator.label` (`OMN`
+  by default) when there are no dynamic apps. Plain and Ctrl presses on the icon and Ctrl+press
+  on the message queue `omn-settings` through the launcher; the rule and a plain message press are
+  inert. The settings icon magnifies like an app icon; the separator and message do not, and the
+  bell is evaluated continuously across them and gaps instead of resting the row; only leaving the
+  band or holding Ctrl freezes/rests it.
 - Dock visibility is `selected && content && !manual_hidden && !auto_hidden`; the hub owns the
   per-display gates, the deadlines and the aggregate `show`/`hide`/`toggle`/`shown` commands.
   Auto-hide runs on the Rune runtime clock (`wake_after`/`poll`) and an idle poll returns false.

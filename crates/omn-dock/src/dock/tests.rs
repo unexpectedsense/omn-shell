@@ -93,17 +93,17 @@ fn ags_equivalence_at_base_24_with_30_items() {
     assert!(close(g.bottom_gap, 0.0), "flush with the bottom edge");
     assert!(close(g.pitch(), 28.0), "pitch 28");
     assert!(close(g.reach(), 84.0), "reach 84 per side");
-    assert!(close(g.pill_w(), 915.0), "rest pill 915 with separator and OMN");
+    assert!(close(g.pill_w(), 943.0), "rest pill 943 with rule, settings and OMN");
     assert!(close(g.pill_h(), 37.0), "pill height 37");
     assert!(close(g.peak(), 59.136), "real peak base*max*expansion");
     assert!(close(g.rise_max(), 7.09632), "peak elevation 7.10");
     assert!(close(g.headroom(), 35.23232), "headroom from the real peak");
     assert!(close(g.window_h(), 72.23232), "window 72.23");
-    assert!(close(g.surface_w(), 1098.168), "worst-case surface");
+    assert!(close(g.surface_w(), 1129.048), "worst-case surface");
 
     let pose = g.pose(Some(g.item_center(14)), Magnify::Full);
     assert!(close(pose.total[14], 2.464), "peak scale 2.2 * 1.12");
-    assert!(close(pose.pill[2], 1098.168), "magnified pill 1098.2");
+    assert!(close(pose.pill[2], 1129.048), "magnified pill 1129.05");
     assert!(
         close(pose.pill[2], g.surface_w()),
         "at the centre the pill exactly fills the surface"
@@ -114,17 +114,16 @@ fn ags_equivalence_at_base_24_with_30_items() {
 fn fifteen_items_grow_by_the_bell_not_by_the_thirty_item_delta() {
     let g = Geometry::from_icon_size(24.0, EXPANSION).with_items(15);
     assert!(
-        close(g.pill_w(), 495.0),
-        "rest 15: 15*24 + separator 17 + OMN 40 + 16 gaps 4 + 14"
+        close(g.pill_w(), 523.0),
+        "rest 15: 15*24 + rule 17 + settings 24 + OMN 40 + 16 gaps 4 + 14"
     );
     let pose = g.pose(Some(g.item_center(7)), Magnify::Full);
     assert!(
-        close(pose.pill[2], 634.968),
-        "magnified 15 is 626.97: the +183.2 of 30 items includes 2.88 per item of ambient \
-         expansion, so the increase is 96.768 + 2.88n, not a constant"
+        close(pose.pill[2], 665.848),
+        "magnified 15: rest row plus 142.848"
     );
     assert!(
-        close(pose.pill[2] - g.pill_w(), 139.968),
+        close(pose.pill[2] - g.pill_w(), 142.848),
         "the increase with 15 items"
     );
     assert!(
@@ -185,6 +184,10 @@ fn the_surface_and_the_headroom_contain_every_pose() {
                         inside(pose.band, g.surface_w(), g.window_h()),
                         "band {size}/{items}/{focus} stays inside the surface"
                     );
+                    assert!(
+                        inside(pose.settings, g.surface_w(), g.window_h()),
+                        "settings icon {size}/{items}/{focus} stays inside the surface"
+                    );
                     let pill = pose.pill;
                     assert!(
                         pose.band[0] <= pill[0] + 0.01
@@ -198,6 +201,20 @@ fn the_surface_and_the_headroom_contain_every_pose() {
                         "the headroom holds the real peak plus its rise"
                     );
                 }
+                let settings_cx =
+                    g.rest_settings_rect()[0] + g.rest_settings_rect()[2] / 2.0;
+                let pose = g.pose(Some(settings_cx), mode);
+                assert!(
+                    inside(pose.settings, g.surface_w(), g.window_h()),
+                    "the magnified settings icon {size}/{items} stays inside the surface: {:?} in {}x{}",
+                    pose.settings,
+                    g.surface_w(),
+                    g.window_h()
+                );
+                assert!(
+                    inside(pose.band, g.surface_w(), g.window_h()),
+                    "the band over the settings icon {size}/{items} stays inside the surface"
+                );
             }
         }
     }
@@ -1066,7 +1083,10 @@ fn every_scene_reserves_the_tooltip_headroom() {
         close(dock.geometry.window_h(), 101.136),
         "the pointer scene is 36 taller"
     );
-    assert!(close(dock.geometry.surface_w(), 595.8), "and no wider");
+    assert!(
+        close(dock.geometry.surface_w(), 623.8),
+        "and no wider"
+    );
 }
 
 #[test]
@@ -1250,8 +1270,8 @@ fn the_pointer_surface_is_the_rest_row_plus_the_whole_bell() {
     );
     assert!(close(g.window_h(), 65.136), "window is headroom + 37");
     assert!(
-        close(g.pill_w(), 495.0),
-        "the rest row is 495 in both modes"
+        close(g.pill_w(), 523.0),
+        "the rest row is 523 in both modes"
     );
     assert!(
         close(g.side_growth(), 50.4),
@@ -1259,22 +1279,22 @@ fn the_pointer_surface_is_the_rest_row_plus_the_whole_bell() {
         g.side_growth()
     );
     assert!(
-        close(g.surface_w(), 595.8),
+        close(g.surface_w(), 623.8),
         "pointer surface {}",
         g.surface_w()
     );
 
     let c = display_centre(&g);
     let rest = g.pose_with(None, Magnify::Full, Anchor::Pointer);
-    assert!(close(rest.pill[0], c - 247.5), "rest left c-247.5");
+    assert!(close(rest.pill[0], c - 261.5), "rest left c-261.5");
     assert!(
-        close(rest.pill[0] + rest.pill[2], c + 247.5),
-        "rest right c+247.5"
+        close(rest.pill[0] + rest.pill[2], c + 261.5),
+        "rest right c+261.5"
     );
 
     let centre = Geometry::from_icon_size(24.0, EXPANSION).with_items(15);
     assert!(
-        close(centre.surface_w(), 634.968),
+        close(centre.surface_w(), 665.848),
         "the centred surface is unchanged"
     );
     assert!(g.window_h() < centre.window_h());
@@ -1326,15 +1346,15 @@ fn the_truncated_ends_contract_the_near_border() {
     let c = display_centre(&g);
     // (index, left, right, width), relative to the display centre.
     let table = [
-        (0usize, -261.6607, 297.9, 559.5607),
-        (1, -287.498, 297.9, 585.398),
-        (2, -297.3372, 297.9, 595.2372),
-        (3, -297.9, 297.9, 595.8),
-        (7, -297.9, 297.9, 595.8),
-        (9, -297.9, 297.9, 595.8),
-        (12, -297.9, 297.9, 595.8),
-        (13, -297.9, 297.9, 595.8),
-        (14, -297.9, 297.8522, 595.7522),
+        (0usize, -275.6607, 311.9, 587.5607),
+        (1, -301.498, 311.9, 613.398),
+        (2, -311.3372, 311.9, 623.2372),
+        (3, -311.9, 311.9, 623.8),
+        (7, -311.9, 311.9, 623.8),
+        (9, -311.9, 311.9, 623.8),
+        (12, -311.9, 311.9, 623.8),
+        (13, -311.9, 311.9, 623.8),
+        (14, -311.9, 311.90005, 623.80005),
     ];
     for (i, left, right, width) in table {
         let pose = at(&g, g.item_center(i));
@@ -1557,6 +1577,11 @@ fn the_pointer_row_fits_its_surface_at_every_size_and_count() {
                     inside(pose.band, g.surface_w(), g.window_h()),
                     "{size}/{items}: the band at {p} fits: {:?}",
                     pose.band
+                );
+                assert!(
+                    inside(pose.settings, g.surface_w(), g.window_h()),
+                    "{size}/{items}: the settings icon at {p} fits: {:?}",
+                    pose.settings
                 );
                 let mut previous: Option<[f32; 2]> = None;
                 for slot in &pose.slots {
@@ -1790,14 +1815,14 @@ fn the_pointer_scenes_pin_the_reference_pose() {
     let mut dock = Dock::default();
     let c = display_centre(&pointer_geometry());
     let table = [
-        ("dock-pointer-8", 8, -297.9, 297.9, 595.8),
-        ("dock-pointer-5", 5, -297.9, 297.9, 595.8),
-        ("dock-pointer-3", 3, -297.3372, 297.9, 595.2372),
-        ("dock-pointer-2", 2, -287.498, 297.9, 585.398),
-        ("dock-pointer-1", 1, -261.6607, 297.9, 559.5607),
-        ("dock-pointer-15", 15, -297.9, 297.8522, 595.7522),
-        ("dock-pointer-14", 14, -297.9, 297.9, 595.8),
-        ("dock-pointer-13", 13, -297.9, 297.9, 595.8),
+        ("dock-pointer-8", 8, -311.9, 311.9, 623.8),
+        ("dock-pointer-5", 5, -311.9, 311.9, 623.8),
+        ("dock-pointer-3", 3, -311.3372, 311.9, 623.2372),
+        ("dock-pointer-2", 2, -301.498, 311.9, 613.398),
+        ("dock-pointer-1", 1, -275.6607, 311.9, 587.5607),
+        ("dock-pointer-15", 15, -311.9, 311.90005, 623.80005),
+        ("dock-pointer-14", 14, -311.9, 311.9, 623.8),
+        ("dock-pointer-13", 13, -311.9, 311.9, 623.8),
     ];
     for (name, number, left, right, width) in table {
         let scene = previews::SCENES
@@ -1811,7 +1836,7 @@ fn the_pointer_scenes_pin_the_reference_pose() {
         assert!(close(dock.geometry.expansion, 1.0), "{name}: no ambient");
         assert_eq!(dock.geometry.items, 15, "{name}: 15 items");
         assert!(
-            close(dock.geometry.surface_w(), 595.8),
+            close(dock.geometry.surface_w(), 623.8),
             "{name}: the pointer surface"
         );
         assert_eq!(
@@ -2924,6 +2949,7 @@ fn toggling_message_to_dynamic_never_shrinks_the_worst_case_surface_or_clips() {
             assert!(inside(pose.pill, g.surface_w(), g.window_h()));
             assert!(inside(pose.band, g.surface_w(), g.window_h()));
             assert!(inside(pose.separator, g.surface_w(), g.window_h()));
+            assert!(inside(pose.settings, g.surface_w(), g.window_h()));
             if let Some(message) = pose.message {
                 assert!(inside(message, g.surface_w(), g.window_h()));
             }
@@ -2968,6 +2994,146 @@ fn the_label_width_changes_the_surface_geometry_live() {
     ));
     assert_eq!(dock.geometry, config.geometry());
     assert!(dock.geometry.surface_w() > short.surface_w());
+}
+
+#[test]
+fn the_settings_slot_sits_right_of_the_rule_and_before_the_message_or_dynamic_apps() {
+    // Pins only: the message follows the settings slot.
+    let g = Geometry::from_icon_size(24.0, EXPANSION)
+        .with_row(2, 0)
+        .with_message("OMN");
+    let rest = g.pose(None, Magnify::Full);
+    let separator = g.rest_separator_rect();
+    let settings = g.rest_settings_rect();
+    assert!(settings[0] > separator[0] + separator[2] - 0.01);
+    assert!(close(settings[2], g.icon), "an icon-sized slot");
+    assert!(close(settings[3], g.icon), "an icon-square slot");
+    assert!(
+        close(settings[1], g.item_rects()[0][1]),
+        "aligned with the app icon row"
+    );
+    let message = rest.message.expect("the message slot");
+    assert!(message[0] > settings[0] + settings[2] - 0.01);
+
+    // Both sides: the first dynamic app follows the settings slot, and the message is hidden.
+    let g = Geometry::from_icon_size(24.0, EXPANSION)
+        .with_row(2, 3)
+        .with_message("OMN");
+    let rest = g.pose(None, Magnify::Full);
+    let separator = g.rest_separator_rect();
+    let settings = g.rest_settings_rect();
+    let apps = g.item_rects();
+    assert!(settings[0] > separator[0] + separator[2] - 0.01);
+    assert!(apps[2][0] > settings[0] + settings[2] - 0.01);
+    assert!(rest.message.is_none());
+    assert!(
+        inside(settings, g.surface_w(), g.window_h()),
+        "the settings slot fits the surface"
+    );
+
+    // The slot is synthetic: app hit tests skip it and the app indices stay unchanged.
+    let mut dock = Dock::new(g, Magnify::Full)
+        .with_separator_label("OMN")
+        .with_apps(apps::fixtures::apps(5));
+    dock.settle(None);
+    let settings = dock.settings_hit_rect();
+    assert_eq!(
+        dock.slot_at(settings[0] + settings[2] / 2.0),
+        None,
+        "the settings icon takes no app slot"
+    );
+    for i in 0..5 {
+        assert_eq!(dock.slot_at(dock.item_center(i)), Some(i));
+    }
+}
+
+#[test]
+fn the_settings_icon_magnifies_under_the_pointer() {
+    let g = Geometry::from_icon_size(24.0, EXPANSION)
+        .with_row(3, 4)
+        .with_message("OMN");
+    let rest_settings = g.rest_settings_rect();
+    let cx = rest_settings[0] + rest_settings[2] / 2.0;
+    assert!(close(g.settings_bell(None), 1.0));
+    assert!(
+        close(g.settings_bell(Some(cx)), g.max_scale),
+        "the settings icon peaks under the pointer"
+    );
+    let rest = g.pose(None, Magnify::Full);
+    assert!(close(rest.settings_bell, 1.0));
+    assert!(close(rest.settings[2], g.icon), "rest size");
+    let pose = g.pose(Some(cx), Magnify::Full);
+    assert!(pose.settings_bell > 2.0, "bell {}", pose.settings_bell);
+    assert!(
+        close(
+            pose.settings[2],
+            g.icon * pose.settings_bell * pose.expansion
+        ),
+        "drawn width matches bell * expansion"
+    );
+    assert!(
+        pose.settings[2] > rest.settings[2] * 2.0,
+        "the settings icon visibly grows"
+    );
+    assert!(
+        pose.pill[2] > rest.pill[2] + g.icon,
+        "the row widens around the settings icon"
+    );
+    assert!(
+        pose.bell.iter().any(|&bell| bell > 1.0),
+        "the neighbouring app icons magnify with it"
+    );
+    assert!(
+        inside(pose.settings, g.surface_w(), g.window_h()),
+        "the magnified settings square fits"
+    );
+
+    // A magnified settings icon still receives its own click.
+    let launcher = Arc::new(apps::launch::Fake::default());
+    let mut dock = Dock::new(g, Magnify::Full)
+        .with_separator_label("OMN")
+        .with_apps(apps::fixtures::apps(7))
+        .with_launcher(launcher.clone());
+    dock.settle(Some(cx));
+    let drawn = dock.settings_slot;
+    assert!(drawn[2] > g.icon * 2.0, "the settled slot is magnified");
+    dock.pointer = Some(drawn[0] + drawn[2] / 2.0);
+    dock.press(false);
+    assert_eq!(
+        launcher.jobs(),
+        vec![Job::Shell("omn-settings".to_owned())]
+    );
+}
+
+#[test]
+fn the_settings_icon_magnifies_in_the_rendered_row() {
+    let g = Geometry::from_icon_size(24.0, EXPANSION)
+        .with_row(3, 4)
+        .with_message("OMN");
+    let mut dock = Dock::new(g, Magnify::Full)
+        .with_separator_label("OMN")
+        .with_apps(apps::fixtures::apps(7));
+    dock.load_icons_blocking();
+    let rest_settings = g.rest_settings_rect();
+    let cx = rest_settings[0] + rest_settings[2] / 2.0;
+    let y = g.headroom() + g.pill_h() / 2.0;
+    let mut rt = runtime(dock);
+    rt.frame(0.0);
+    let rest_icon = rt.presented("dock-settings-icon").expect("settings icon").0;
+    assert!(close(rest_icon[2], g.icon), "rest size");
+    rt.pointer_move(cx, y);
+    settle_frames(&mut rt);
+    let grown = rt.presented("dock-settings-icon").expect("settings icon").0;
+    assert!(
+        grown[2] > g.icon * 2.0,
+        "the rendered cog magnifies: {} vs {}",
+        grown[2],
+        g.icon
+    );
+    assert!(
+        grown[3] > g.icon * 2.0,
+        "both dimensions scale"
+    );
 }
 
 #[test]
@@ -3032,7 +3198,85 @@ fn the_separator_and_message_render_in_the_pill_with_their_fixed_tokens() {
 }
 
 #[test]
-fn presses_on_the_rule_and_ctrl_message_queue_omn_settings() {
+fn the_settings_icon_renders_right_of_the_rule_with_an_accessible_name() {
+    let g = Geometry::from_icon_size(24.0, EXPANSION)
+        .with_row(2, 0)
+        .with_message("OMN");
+    let mut dock = Dock::new(g, Magnify::Full)
+        .with_separator_label("OMN")
+        .with_apps(apps::fixtures::apps(2));
+    dock.backdrop = true;
+    dock.load_icons_blocking();
+    let mut rt = runtime(dock);
+    rt.frame(0.0);
+    let pill = rt.presented("dock-pill").expect("pill").0;
+    let rule = rt.presented("dock-separator").expect("rule").0;
+    let slot = rt
+        .presented("dock-settings-slot")
+        .expect("settings slot renders")
+        .0;
+    let icon = rt
+        .presented("dock-settings-icon")
+        .expect("cog icon renders")
+        .0;
+    let message = rt.presented("dock-message").expect("message").0;
+    assert!(
+        slot[0] >= rule[0] + rule[2] - 0.01,
+        "the settings slot is right of the rule: slot {slot:?}, rule {rule:?}"
+    );
+    assert!(close(icon[2], g.icon) && close(icon[3], g.icon));
+    assert!(
+        icon[0] >= slot[0] - 0.01 && icon[0] + icon[2] <= slot[0] + slot[2] + 0.01,
+        "the drawing sits inside its slot"
+    );
+    assert!(
+        icon[0] >= pill[0] && icon[0] + icon[2] <= pill[0] + pill[2],
+        "the icon fits inside the pill"
+    );
+    assert!(
+        message[0] >= slot[0] + slot[2] - 0.01,
+        "the message follows the settings icon"
+    );
+    let glyph = rt
+        .presented("dock-settings-glyph")
+        .expect("the cog glyph renders")
+        .0;
+    assert!(
+        glyph[2] < icon[2] * 0.85 && glyph[2] > icon[2] * 0.6,
+        "the cog leaves air inside the tile: glyph {glyph:?}, tile {icon:?}"
+    );
+    assert!(
+        glyph[0] > icon[0] + 0.5
+            && glyph[0] + glyph[2] < icon[0] + icon[2] - 0.5
+            && glyph[1] > icon[1] + 0.5
+            && glyph[1] + glyph[3] < icon[1] + icon[3] - 0.5,
+        "the cog is centred with air against the tile: glyph {glyph:?}, tile {icon:?}"
+    );
+    let settings_el = rt
+        .elements()
+        .into_iter()
+        .find(|element| element.key.as_deref() == Some("dock-settings-icon"))
+        .expect("the settings icon element is drawn");
+    let tile = theme::settings_icon_fill(theme::Theme::Dark);
+    assert!(
+        close(settings_el.fill.a, tile.a) && close(settings_el.fill.a, 0.14),
+        "the translucent tile is painted behind the cog: {:?}",
+        settings_el.fill
+    );
+    assert!(settings_el.radius > 0.0, "the tile has rounded corners");
+    let names = {
+        let mut names = Vec::new();
+        accessibility_names(&rt.accessibility_json(), &mut names);
+        names
+    };
+    assert!(
+        names.iter().any(|name| name == "Settings"),
+        "the settings button has an accessible name: {names:?}"
+    );
+}
+
+#[test]
+fn presses_on_the_settings_icon_and_ctrl_message_queue_omn_settings() {
     let g = Geometry::from_icon_size(24.0, EXPANSION)
         .with_row(2, 0)
         .with_message("OMN");
@@ -3043,10 +3287,23 @@ fn presses_on_the_rule_and_ctrl_message_queue_omn_settings() {
         .with_launcher(launcher.clone());
     dock.settle(None);
     let rule = dock.separator_hit_rect();
+    let settings = dock.settings_hit_rect();
     let message = dock.message_hit_rect().expect("message hit");
 
-    // Plain left press on the rule opens settings.
+    // Plain and Ctrl presses on the rule are now inert.
     dock.pointer = Some(rule[0] + rule[2] / 2.0);
+    dock.press(false);
+    assert!(launcher.jobs().is_empty(), "plain rule press does nothing");
+    assert_eq!(dock.last_action, None);
+    dock.pointer = Some(rule[0] + 0.5);
+    dock.press(true);
+    assert!(launcher.jobs().is_empty(), "Ctrl rule press does nothing");
+    assert_eq!(dock.last_action, None);
+    dock.set_ctrl_frozen(false);
+
+    // Plain left press on the settings icon opens settings.
+    dock.settle(None);
+    dock.pointer = Some(settings[0] + settings[2] / 2.0);
     dock.press(false);
     assert_eq!(
         dock.last_action,
@@ -3057,20 +3314,23 @@ fn presses_on_the_rule_and_ctrl_message_queue_omn_settings() {
         vec![Job::Shell("omn-settings".to_owned())]
     );
 
-    // Ctrl+left on the rule opens settings too.
+    // Ctrl+left on the settings icon opens settings too.
     let launcher = Arc::new(apps::launch::Fake::default());
     dock.launcher = Some(launcher.clone());
-    dock.pointer = Some(rule[0] + 0.5);
+    dock.last_action = None;
+    dock.pointer = Some(settings[0] + 0.5);
     dock.press(true);
     assert_eq!(
         launcher.jobs(),
         vec![Job::Shell("omn-settings".to_owned())]
     );
+    dock.set_ctrl_frozen(false);
 
     // Plain left on the message is inert (reserved for About OMN).
     let launcher = Arc::new(apps::launch::Fake::default());
     dock.launcher = Some(launcher.clone());
     dock.last_action = None;
+    dock.settle(None);
     dock.pointer = Some(message[0] + message[2] / 2.0);
     dock.press(false);
     assert!(launcher.jobs().is_empty());
@@ -3082,16 +3342,20 @@ fn presses_on_the_rule_and_ctrl_message_queue_omn_settings() {
         launcher.jobs(),
         vec![Job::Shell("omn-settings".to_owned())]
     );
+    dock.set_ctrl_frozen(false);
 
     // Glass padding and a plain app still keep their old behaviour.
     let launcher = Arc::new(apps::launch::Fake::default());
     dock.launcher = Some(launcher.clone());
     dock.last_action = None;
+    dock.settle(None);
     let pill = dock.geometry.pill_rect();
     dock.pointer = Some(pill[0] + 1.0);
     dock.press(true);
     assert!(launcher.jobs().is_empty());
     assert_eq!(dock.last_action, None);
+    dock.set_ctrl_frozen(false);
+    dock.settle(Some(dock.item_center(0)));
 
     dock.pointer = Some(dock.item_center(0));
     dock.press(false);
@@ -3119,8 +3383,8 @@ fn a_failed_settings_launch_logs_without_changing_visibility_or_pins() {
         .with_apps(apps_before.clone())
         .with_launcher(Arc::new(Failing));
     dock.settle(None);
-    let rule = dock.separator_hit_rect();
-    dock.pointer = Some(rule[0] + rule[2] / 2.0);
+    let settings = dock.settings_hit_rect();
+    dock.pointer = Some(settings[0] + settings[2] / 2.0);
     dock.press(false);
     assert_eq!(
         dock.last_action,
@@ -3176,73 +3440,41 @@ fn accessibility_names(node: &serde_json::Value, names: &mut Vec<String>) {
 }
 
 #[test]
-fn hovering_the_separator_keeps_it_still_for_the_click() {
+fn the_bell_continues_across_the_rule_and_settings_icon() {
     let g = Geometry::from_icon_size(24.0, EXPANSION)
-        .with_row(2, 0)
+        .with_row(3, 4)
         .with_message("OMN");
-    let launcher = Arc::new(apps::launch::Fake::default());
     let mut dock = Dock::new(g, Magnify::Full)
         .with_separator_label("OMN")
-        .with_apps(apps::fixtures::apps(2))
-        .with_launcher(launcher.clone());
-    dock.settle(None);
-    let rule = dock.separator_hit_rect();
-    let x = rule[0] + rule[2] / 2.0;
+        .with_apps(apps::fixtures::apps(7));
+    dock.load_icons_blocking();
+    let rest_pill = g.pill_w();
     let y = g.headroom() + g.pill_h() / 2.0;
+    let rule = g.rest_separator_rect();
+    let settings = g.rest_settings_rect();
+    let first_dynamic = g.item_rects()[3];
+    let points = [
+        ("last pin", g.item_center(2)),
+        ("rule", rule[0] + rule[2] / 2.0),
+        ("settings", settings[0] + settings[2] / 2.0),
+        ("first dynamic", first_dynamic[0] + first_dynamic[2] / 2.0),
+    ];
     let mut rt = runtime(dock);
     rt.frame(0.0);
-    rt.pointer_move(x, y);
-    rt.frame(1.0 / 60.0);
-    let slot = rt
-        .presented("dock-separator-slot")
-        .expect("separator slot renders")
-        .0;
-    assert!(
-        x >= slot[0] && x < slot[0] + slot[2],
-        "the separator does not slide out from under the pointer"
-    );
-    rt.pointer_down(x, y);
-    rt.pointer_up(x, y);
-    rt.frame(1.0 / 60.0);
-    assert_eq!(
-        launcher.jobs(),
-        vec![Job::Shell("omn-settings".to_owned())]
-    );
-
-    // The message slot behaves the same: plain click inert, Ctrl+click opens settings.
-    let g = Geometry::from_icon_size(24.0, EXPANSION)
-        .with_row(2, 0)
-        .with_message("OMN");
-    let launcher = Arc::new(apps::launch::Fake::default());
-    let mut dock = Dock::new(g, Magnify::Full)
-        .with_separator_label("OMN")
-        .with_apps(apps::fixtures::apps(2))
-        .with_launcher(launcher.clone());
-    dock.settle(None);
-    let message = dock.message_hit_rect().expect("message hit");
-    let x = message[0] + message[2] / 2.0;
-    let y = g.headroom() + g.pill_h() / 2.0;
-    let mut rt = runtime(dock);
-    rt.frame(0.0);
-    rt.pointer_move(x, y);
-    rt.frame(1.0 / 60.0);
-    rt.pointer_down(x, y);
-    rt.pointer_up(x, y);
-    rt.frame(1.0 / 60.0);
-    assert!(launcher.jobs().is_empty(), "plain message click is inert");
-    rt.physical_input(rune::PhysicalInput::Modifiers(rune::Mods {
-        ctrl: true,
-        cmd: true,
-        ..rune::Mods::default()
-    }));
-    rt.pointer_down(x, y);
-    rt.pointer_up(x, y);
-    rt.frame(1.0 / 60.0);
-    assert_eq!(
-        launcher.jobs(),
-        vec![Job::Shell("omn-settings".to_owned())],
-        "Ctrl+click on the message opens settings"
-    );
+    for (name, x) in points {
+        rt.pointer_move(x, y);
+        settle_frames(&mut rt);
+        let pill = rt.presented("dock-pill").expect("pill").0;
+        assert!(
+            pill[2] > rest_pill + 8.0,
+            "the bell collapsed at the {name} (x={x}): pill {} vs rest {rest_pill}",
+            pill[2]
+        );
+        assert!(
+            rt.state.scales.iter().any(|scale| scale.get() > 1.05),
+            "no app icon stays magnified at the {name}"
+        );
+    }
 }
 
 
@@ -3484,3 +3716,6 @@ fn a_control_modifier_key_freezes_and_restores_without_pointer_motion() {
     let mut tx = Tx::default();
     assert!(!on_key(&mut dock, &shift, &mut tx), "other modifiers pass through");
 }
+
+
+

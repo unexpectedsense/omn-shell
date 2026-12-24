@@ -18,7 +18,7 @@
 //!
 //! ```sh
 //! cargo run -p omn-dock -- --scene dock-dark --snap /tmp/dock-dark.png \
-//!   --size 569.968x108.23232 --scale 2 --theme dark --at 1.0
+//!   --size 665.848x108.23232 --scale 2 --theme dark --at 1.0
 //! ```
 
 use super::layout::Geometry;
@@ -267,6 +267,15 @@ fn exit_scene(s: &mut Dock, ms: u32) {
         .presented("dock-separator-slot")
         .map(|(rect, _)| rect)
         .unwrap_or(rest_pose.separator);
+    let rest_settings = g.rest_settings_rect();
+    let Some((settings_icon_rect, _)) = rt.presented("dock-settings-icon") else {
+        panic!("the exit scene did not present the settings icon");
+    };
+    let settings_scale = settings_icon_rect[2] / g.icon;
+    let settings_offset = [
+        settings_icon_rect[0] + settings_icon_rect[2] / 2.0 - (rest_settings[0] + g.icon / 2.0),
+        settings_icon_rect[1] + settings_icon_rect[3] - (rest_settings[1] + g.icon),
+    ];
     let message = rest_pose
         .message
         .map(|fallback| rt.presented("dock-message").map(|(rect, _)| rect).unwrap_or(fallback));
@@ -276,6 +285,8 @@ fn exit_scene(s: &mut Dock, ms: u32) {
         pill,
         band,
         separator,
+        settings_scale,
+        settings_offset,
         message,
     };
 

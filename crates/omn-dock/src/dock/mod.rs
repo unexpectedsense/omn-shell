@@ -10,6 +10,7 @@ pub(crate) mod icons;
 pub(crate) mod layout;
 pub(crate) mod menu;
 pub(crate) mod previews;
+mod settings_icon;
 pub(crate) mod theme;
 pub(crate) mod view;
 
@@ -147,6 +148,8 @@ pub(crate) struct Capture {
     pub(crate) pill: [f32; 4],
     pub(crate) band: [f32; 4],
     pub(crate) separator: [f32; 4],
+    pub(crate) settings_scale: f32,
+    pub(crate) settings_offset: [f32; 2],
     pub(crate) message: Option<[f32; 4]>,
 }
 
@@ -253,10 +256,15 @@ pub(crate) struct Dock {
     pub(crate) band: Live<[f32; 4]>,
     /// The separator slot and its rule's live bounds.
     pub(crate) separator_rect: Live<[f32; 4]>,
+    /// The settings icon's live bell scale and drawn offset.
+    pub(crate) settings_scale: Live<f32>,
+    pub(crate) settings_offset: Live<[f32; 2]>,
     /// The message slot's live bounds.
     pub(crate) message_rect: Live<[f32; 4]>,
     /// The settled separator slot, for press hit testing.
     pub(crate) separator_slot: [f32; 4],
+    /// The settled settings-icon drawn square, for press hit testing.
+    pub(crate) settings_slot: [f32; 4],
     /// The settled message slot when no dynamic app runs and the label is non-empty.
     pub(crate) message_slot: Option<[f32; 4]>,
     /// The rise of each icon, for the settled preview and the tests.
@@ -327,8 +335,11 @@ impl Dock {
             pill: Live::new(pose.pill),
             band: Live::new(pose.band),
             separator_rect: Live::new(pose.separator),
+            settings_scale: Live::new(pose.settings_bell),
+            settings_offset: Live::new(pose.settings_offset),
             message_rect: Live::new(pose.message.unwrap_or([0.0; 4])),
             separator_slot: pose.separator,
+            settings_slot: pose.settings,
             message_slot: pose.message,
             rises: pose.rises,
             slots: pose.slots,
@@ -546,8 +557,11 @@ impl Dock {
         self.pill = Live::new(pose.pill);
         self.band = Live::new(pose.band);
         self.separator_rect = Live::new(pose.separator);
+        self.settings_scale = Live::new(pose.settings_bell);
+        self.settings_offset = Live::new(pose.settings_offset);
         self.message_rect = Live::new(pose.message.unwrap_or([0.0; 4]));
         self.separator_slot = pose.separator;
+        self.settings_slot = pose.settings;
         self.message_slot = pose.message;
         self.rises = pose.rises;
         self.slots = pose.slots;
@@ -693,12 +707,15 @@ impl Dock {
         write(&self.pill, pose.pill, snap);
         write(&self.band, pose.band, snap);
         write(&self.separator_rect, pose.separator, snap);
+        write(&self.settings_scale, pose.settings_bell, snap);
+        write(&self.settings_offset, pose.settings_offset, snap);
         write(
             &self.message_rect,
             pose.message.unwrap_or([0.0; 4]),
             snap,
         );
         self.separator_slot = pose.separator;
+        self.settings_slot = pose.settings;
         self.message_slot = pose.message;
         // A marker rides its icon's slide in x: the same value, the same push, the same pixel
         // snap. The rise belongs to the icon alone.
@@ -789,20 +806,15 @@ impl Dock {
         if frozen {
             self.rest_pose_snap();
         } else if let Some(x) = self.pointer {
-            if self.geometry.in_separator_zone(x) || self.geometry.in_message_zone(x) {
-                self.aim(None, false);
-                self.pointer = Some(x);
-            } else {
-                self.aim(Some(x), false);
-            }
+            self.aim(Some(x), false);
         } else {
             self.rest_pose_snap();
         }
     }
 
-    /// The pointer moved over the band with the current Ctrl state: retarget the curve, freeze
-    /// at rest while Ctrl is held, and keep the synthetic separator/message slots still for the
-    /// click. The pointer position is always recorded for presses.
+    /// The pointer moved over the band with the current Ctrl state: retarget the curve and freeze
+    /// at rest while Ctrl is held. The pointer position is always recorded for presses. The bell
+    /// is evaluated continuously even over the synthetic separator, settings and message slots.
     pub(crate) fn move_pointer_with(&mut self, x: f32, ctrl: bool) {
         // An open card freezes the reaction to the mouse: the row keeps the pose the card was
         // placed over while the pointer travels up to it. The close applies the last input.
@@ -817,11 +829,6 @@ impl Dock {
         if self.magnify_frozen {
             self.pointer = Some(x);
             self.rest_pose_snap();
-            return;
-        }
-        if self.geometry.in_separator_zone(x) || self.geometry.in_message_zone(x) {
-            self.aim(None, false);
-            self.pointer = Some(x);
             return;
         }
         self.aim(Some(x), false);
@@ -964,12 +971,19 @@ impl Dock {
         self.last_action = Some(action);
     }
 
-    /// The separator rule's hit box: its full synthetic slot (hairline plus breathing room),
-    /// excluding the message text after it.
+    /// The separator rule's hit padding, for tests of the now-inert rule.
     #[cfg(test)]
     pub(crate) fn separator_hit_rect(&self) -> [f32; 4] {
         let r = self.geometry.rest_separator_rect();
         [r[0] - self.geometry.gap, r[1], r[2] + self.geometry.gap, r[3]]
+    }
+
+    /// The settings icon's rest slot with its half-gap hit margin.
+    #[cfg(test)]
+    pub(crate) fn settings_hit_rect(&self) -> [f32; 4] {
+        let r = self.geometry.rest_settings_rect();
+        let margin = self.geometry.gap / 2.0;
+        [r[0] - margin, r[1], r[2] + 2.0 * margin, r[3]]
     }
 
     /// The message slot's hit box when the message is shown.
@@ -978,19 +992,25 @@ impl Dock {
         self.geometry.rest_message_rect()
     }
 
-    /// Whether `x` lies in the separator rule's stable hit padding.
-    pub(crate) fn on_separator(&self, x: f32) -> bool {
-        self.geometry.in_separator_zone(x)
+    /// Whether `x` lies in the settings icon's currently drawn slot, with a half-gap hit margin.
+    pub(crate) fn on_settings(&self, x: f32) -> bool {
+        let r = self.settings_slot;
+        let margin = self.geometry.gap / 2.0;
+        x >= r[0] - margin && x < r[0] + r[2] + margin
     }
 
-    /// Whether `x` lies in the message text's stable slot.
+    /// Whether `x` lies in the message text's currently drawn slot, with a half-gap hit margin.
     pub(crate) fn on_message(&self, x: f32) -> bool {
-        self.geometry.in_message_zone(x)
+        let Some(r) = self.message_slot else {
+            return false;
+        };
+        let margin = self.geometry.gap / 2.0;
+        x >= r[0] - margin && x < r[0] + r[2] + margin
     }
 
-    /// Route one primary press at the current pointer. The separator rule always opens settings;
-    /// the message only with Ctrl (plain message is reserved for About OMN); app slots keep their
-    /// existing activation.
+    /// Route one primary press at the current pointer. The settings icon opens settings; the
+    /// separator rule is inert; the message only opens settings with Ctrl (plain message is
+    /// reserved for About OMN); app slots keep their existing activation.
     pub(crate) fn press(&mut self, ctrl: bool) {
         // Freeze before choosing the target when Ctrl is down, so a Ctrl-press on a still
         // magnified row lands on the rest slot. When Ctrl was just released, the row still shows
@@ -1000,7 +1020,7 @@ impl Dock {
         }
         let pointer = self.pointer;
         if let Some(x) = pointer {
-            if self.on_separator(x) {
+            if self.on_settings(x) {
                 self.launch_settings();
             } else if self.on_message(x) {
                 if ctrl {

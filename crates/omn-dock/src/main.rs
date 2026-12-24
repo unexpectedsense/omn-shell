@@ -33,8 +33,8 @@
 //! every icon draws the post-image of its rest interval, and the pill's borders are the post-image
 //! of the first and last rest edges. A truncated end contracts only its near border. Pointer mode
 //! has no ambient `1.12` growth, so its pointwise peak is `2.2` and its surface is the smaller
-//! `530.8 x 101.136` at 15 items and 24 pt with the hover label's headroom (the rest row plus the
-//! bell's `50.4` area on each side); the rest row is still 430 wide in both modes. Only one gain
+//! `623.8 x 101.136` at 15 items and 24 pt with the hover label's headroom (the rest pill plus the
+//! bell's `50.4` area on each side); the rest pill is 523 wide in both modes. Only one gain
 //! is animated, at 60 fps while it ramps. Each entry with a running window gets a dot in the
 //! indicator strip, and the entry under the pointer shows its name above the peak.
 //!
@@ -84,7 +84,7 @@
 //! omn-dock --migrate-ags            # carry the AGS pinned list into dock.jsonc.new
 //! cargo run -p omn-dock -- --scene dock-pointer-8 \
 //!   --snap crates/omn-dock/snapshots/dock-pointer-8.png \
-//!   --size 530.8x101.136 --scale 2 --theme dark --at 1.0
+//!   --size 623.8x101.136 --scale 2 --theme dark --at 1.0
 //! scripts/verify-dock-snapshots.sh
 //! ```
 

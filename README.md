@@ -84,11 +84,17 @@ so comments and every other key survive; a file with no such key is re-rendered 
 settings instead. The running dock reloads the new list at once.
 
 A thin separator always divides the pinned apps on the left from the unpinned running apps on
-the right. When no unpinned app is running, its right side shows the configured message (`OMN` by
-default); an empty label keeps the hairline and drops only the text. Pressing the separator, or
-Ctrl+pressing it, launches `omn-settings`; Ctrl+pressing the message does too, while a plain
-press on the message is reserved for a future `About OMN` popup and does nothing today. The
-separator and message do not magnify, carry a dot or open the app menu.
+the right, with a Lucide cog settings icon immediately to its right as the first item after the
+rule, drawn over a translucent rounded tile that is near-white in the light theme. When no unpinned
+app is running, the configured
+message (`OMN` by default) follows the icon; an empty label keeps the hairline and icon and drops
+only the text. Plain left and Ctrl+left presses on the icon launch `omn-settings`; the separator
+rule itself is inert, Ctrl+pressing the message also opens settings, and a plain press on the
+message is reserved for a future `About OMN` popup and does nothing today. The settings icon
+magnifies under the pointer like an app icon; the separator and message do not magnify, and none
+of the synthetic slots carry a dot or open the app menu. The bell stays continuous as the pointer
+crosses them and gaps between items, so neighbouring icons keep magnifying instead of the row
+collapsing to rest.
 
 Manual visibility and auto-hide are separate: `omn-dock hide` unmaps the dock manually and only
 `show`/`toggle` undoes that, while `autoHide` collapses the dock to a transparent 6 pt trigger

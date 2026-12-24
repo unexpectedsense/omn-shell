@@ -236,8 +236,8 @@ impl Geometry {
         self.dynamic() == 0 && self.message_w > 0.0
     }
 
-    /// The extra air to the left of the separator rule keeps it clear of the last pinned icon,
-    /// so reaching for the rule does not start magnifying that pin.
+    /// The extra air to the left of the separator rule keeps clear space between the last pinned
+    /// icon and the rule.
     pub(crate) fn separator_left_pad(&self) -> f32 {
         3.0 * self.gap
     }
@@ -252,8 +252,9 @@ impl Geometry {
         self.separator_left_pad() + SEPARATOR_RULE_W + self.separator_right_pad()
     }
 
-    /// The fixed elements after the app slots and how many synthetic elements the row carries.
-    fn extra_elements(&self) -> (f32, usize) {
+    /// The fixed elements that never magnify (the separator and, when shown, the message) and how
+    /// many of them the row carries.
+    fn static_extras(&self) -> (f32, usize) {
         let mut fixed = self.separator_w();
         let mut extra = 1;
         if self.shows_message() {
@@ -263,9 +264,14 @@ impl Geometry {
         (fixed, extra)
     }
 
+    /// The synthetic elements between the pinned and dynamic app slots: separator, settings icon
+    /// and, when shown, the message. The settings icon magnifies like an app slot.
+    fn extra_count(&self) -> usize {
+        self.static_extras().1 + 1
+    }
+
     fn element_gap_count(&self) -> usize {
-        let (_, extra) = self.extra_elements();
-        (self.items + extra).saturating_sub(1)
+        (self.items + self.extra_count()).saturating_sub(1)
     }
 
     /// The same geometry with the hover label's headroom, or without it. It only lengthens the
@@ -301,10 +307,11 @@ impl Geometry {
         self.headroom() + self.pill_h() + self.bottom_gap
     }
 
-    /// The row at rest, gaps and the separator/message slots included.
+    /// The row at rest, gaps and the separator/settings/message slots included.
     pub(crate) fn rest_content_w(&self) -> f32 {
-        let (fixed, _) = self.extra_elements();
+        let (fixed, _) = self.static_extras();
         self.items as f32 * self.icon
+            + self.icon
             + fixed
             + self.element_gap_count() as f32 * self.gap
     }
@@ -314,11 +321,12 @@ impl Geometry {
         self.rest_content_w() + 2.0 * self.pad_x
     }
 
-    /// The widest the row can draw: every icon at the expanded peak plus the whole bell. The
-    /// centred row fills this plus the horizontal padding, so the pill can never outgrow it.
+    /// The widest the row can draw: every icon (app or settings) at the expanded peak plus the
+    /// whole bell. The centred row fills this plus the horizontal padding, so the pill can never
+    /// outgrow it.
     pub(crate) fn max_content_w(&self) -> f32 {
-        let (fixed, _) = self.extra_elements();
-        let excess = if self.items == 0 { 0.0 } else { BELL_EXCESS_SLOTS };
+        let (fixed, _) = self.static_extras();
+        let excess = BELL_EXCESS_SLOTS;
         // Reserve for the message's width when a single short dynamic side replaces it, so the
         // worst-case surface never shrinks and toggling message ↔ dynamic never clips.
         let dynamic = self.dynamic();
@@ -332,7 +340,8 @@ impl Geometry {
         } else {
             0.0
         };
-        self.icon * self.expansion * (self.items as f32 + excess)
+        let magnified = self.items as f32 + 1.0;
+        self.icon * self.expansion * (magnified + excess)
             + fixed
             + message_reserve
             + self.element_gap_count() as f32 * self.gap
@@ -355,10 +364,9 @@ impl Geometry {
     /// row is 430, the bell's area is 50.4 per side, and the pointer surface is 530.8.
     pub(crate) fn surface_w(&self) -> f32 {
         // The pointer anchor is the mode with no ambient growth (exactly 1.0); the centred row
-        // always keeps AGS's 1.12. A zero-item row has no icons to magnify.
-        let margin = if self.items == 0 {
-            0.0
-        } else if self.expansion <= 1.0 {
+        // always keeps AGS's 1.12. The settings icon always magnifies, so even a zero-app row has
+        // one magnifying item.
+        let margin = if self.expansion <= 1.0 {
             self.side_growth()
         } else {
             (self.max_content_w() - self.rest_content_w()) / 2.0
@@ -430,6 +438,13 @@ impl Geometry {
             self.separator_w(),
             self.pill_h(),
         ];
+        let settings_x = place(self.icon, &mut x, &mut first);
+        let settings = [
+            settings_x,
+            pill_top + self.pad_top,
+            self.icon,
+            self.icon,
+        ];
         for rect in app_rects.iter_mut().skip(pinned) {
             let at = place(self.icon, &mut x, &mut first);
             *rect = [at, pill_top + self.pad_top, self.icon, self.icon];
@@ -441,6 +456,7 @@ impl Geometry {
         RestLayout {
             app_rects,
             separator,
+            settings,
             message,
             content_left: left,
             content_right: left + content_w,
@@ -448,30 +464,24 @@ impl Geometry {
     }
 
     /// The rest separator slot in surface points.
+    #[cfg(test)]
     pub(crate) fn rest_separator_rect(&self) -> [f32; 4] {
         self.rest_layout().separator
     }
 
+    /// The rest settings-icon slot in surface points.
+    pub(crate) fn rest_settings_rect(&self) -> [f32; 4] {
+        self.rest_layout().settings
+    }
+
     /// The rest message slot, when the message is shown.
+    #[cfg(test)]
     pub(crate) fn rest_message_rect(&self) -> Option<[f32; 4]> {
         self.rest_layout().message
     }
 
-    /// Whether `x` lies in the separator's stable hit padding, including the gap after the
-    /// last pinned icon so the frozen zone starts as soon as the pin ends.
-    pub(crate) fn in_separator_zone(&self, x: f32) -> bool {
-        let r = self.rest_separator_rect();
-        x >= r[0] - self.gap && x < r[0] + r[2]
-    }
-
-    /// Whether `x` lies in the message's stable hit slot.
-    pub(crate) fn in_message_zone(&self, x: f32) -> bool {
-        self.rest_message_rect()
-            .is_some_and(|r| x >= r[0] && x < r[0] + r[2])
-    }
-
-    /// The rest squares, left to right, in surface points. The separator slot is not an app slot,
-    /// so these indices remain the app order (pinned first, then running apps).
+    /// The rest squares, left to right, in surface points. The separator and settings slots are
+    /// not app slots, so these indices remain the app order (pinned first, then running apps).
     pub(crate) fn item_rects(&self) -> Vec<[f32; 4]> {
         self.rest_layout().app_rects
     }
@@ -482,10 +492,9 @@ impl Geometry {
         r[0] + r[2] / 2.0
     }
 
-    /// The AGS cosine falloff (before expansion), measured from the icon's rest centre:
-    /// `1` at and beyond the radius, `max_scale` under the pointer.
-    pub(crate) fn bell_at(&self, pointer: f32, i: usize) -> f32 {
-        let d = (pointer - self.item_center(i)).abs() / self.pitch();
+    /// The AGS cosine falloff (before expansion) around one rest centre.
+    fn bell_at_center(&self, pointer: f32, center: f32) -> f32 {
+        let d = (pointer - center).abs() / self.pitch();
         if d >= self.radius_slots {
             return 1.0;
         }
@@ -493,11 +502,31 @@ impl Geometry {
         1.0 + amp * 0.5 * (1.0 + (PI * d / self.radius_slots).cos())
     }
 
+    /// The AGS cosine falloff (before expansion), measured from the icon's rest centre:
+    /// `1` at and beyond the radius, `max_scale` under the pointer.
+    pub(crate) fn bell_at(&self, pointer: f32, i: usize) -> f32 {
+        self.bell_at_center(pointer, self.item_center(i))
+    }
+
     /// One bell value per icon; `None` (the pointer away) rests them all at 1.
     pub(crate) fn bell(&self, pointer: Option<f32>) -> Vec<f32> {
         match pointer {
             None => vec![1.0; self.items],
             Some(x) => (0..self.items).map(|i| self.bell_at(x, i)).collect(),
+        }
+    }
+
+    /// The settings icon's bell value at the pointer, before expansion.
+    pub(crate) fn settings_bell_at(&self, pointer: f32) -> f32 {
+        let r = self.rest_settings_rect();
+        self.bell_at_center(pointer, r[0] + r[2] / 2.0)
+    }
+
+    /// The settings icon's bell value; `None` rests it at 1.
+    pub(crate) fn settings_bell(&self, pointer: Option<f32>) -> f32 {
+        match pointer {
+            None => 1.0,
+            Some(x) => self.settings_bell_at(x),
         }
     }
 
@@ -585,17 +614,29 @@ impl Geometry {
             1.0
         };
         let bell = self.bell(pointer);
+        let settings_bell = self.settings_bell(pointer);
         let total: Vec<f32> = bell.iter().map(|b| b * expansion).collect();
+        let settings_total = settings_bell * expansion;
         let rest_items = self.item_rects();
+        let rest_settings = self.rest_settings_rect();
         let rest_pill = self.pill_rect();
         let rises: Vec<f32> = total.iter().map(|t| self.rise(*t)).collect();
+        let settings_rise = self.rise(settings_total);
+        let settings_width = self.icon * settings_total;
 
         match mode {
             Magnify::Full => {
                 let widths: Vec<f32> = total.iter().map(|t| self.icon * t).collect();
-                let (pill, slots, offsets, separator, message) =
-                    self.centred_row(&widths, &rest_items, &rises);
-                let band = self.band(pill, &rest_items, &widths, &slots, &rises);
+                let (pill, slots, offsets, separator, settings_offset, settings, message) =
+                    self.centred_row(
+                        &widths,
+                        settings_width,
+                        &rest_items,
+                        rest_settings,
+                        &rises,
+                        settings_rise,
+                    );
+                let band = self.band(pill, &rest_items, &widths, &slots, &rises, settings);
                 Pose {
                     bell,
                     expansion,
@@ -606,6 +647,9 @@ impl Geometry {
                     slots,
                     rises,
                     separator,
+                    settings_bell,
+                    settings_offset,
+                    settings,
                     message,
                 }
             }
@@ -617,8 +661,24 @@ impl Geometry {
                     .map(|(r, w)| [r[0] + r[2] / 2.0, *w])
                     .collect();
                 let offsets: Vec<[f32; 2]> = (0..self.items).map(|i| [0.0, -rises[i]]).collect();
-                let band = self.band(rest_pill, &rest_items, &widths, &slots, &rises);
                 let rest = self.rest_layout();
+                let settings_center = rest_settings[0] + rest_settings[2] / 2.0;
+                let settings_bottom = rest_settings[1] + rest_settings[3] - settings_rise;
+                let settings = [
+                    settings_center - settings_width / 2.0,
+                    settings_bottom - settings_width,
+                    settings_width,
+                    settings_width,
+                ];
+                let settings_offset = [0.0, -settings_rise];
+                let band = self.band(
+                    rest_pill,
+                    &rest_items,
+                    &widths,
+                    &slots,
+                    &rises,
+                    settings,
+                );
                 Pose {
                     bell,
                     expansion,
@@ -629,6 +689,9 @@ impl Geometry {
                     slots,
                     rises,
                     separator: rest.separator,
+                    settings_bell,
+                    settings_offset,
+                    settings,
                     message: rest.message,
                 }
             }
@@ -636,24 +699,30 @@ impl Geometry {
     }
 
     /// The centred row: the pill widens symmetrically around the surface's centre, so the app
-    /// slots spread together while the synthetic separator and message stay in the same flow.
+    /// and settings slots spread together while the separator and message stay in the same flow.
     #[allow(clippy::type_complexity)]
     fn centred_row(
         &self,
         widths: &[f32],
+        settings_width: f32,
         rest_items: &[[f32; 4]],
+        rest_settings: [f32; 4],
         rises: &[f32],
+        settings_rise: f32,
     ) -> (
         [f32; 4],
         Vec<[f32; 2]>,
         Vec<[f32; 2]>,
         [f32; 4],
+        [f32; 2],
+        [f32; 4],
         Option<[f32; 4]>,
     ) {
-        let (fixed, extra) = self.extra_elements();
+        let (fixed, _) = self.static_extras();
         let content: f32 = widths.iter().sum::<f32>()
+            + settings_width
             + fixed
-            + (self.items + extra).saturating_sub(1) as f32 * self.gap;
+            + self.element_gap_count() as f32 * self.gap;
         let start = (self.surface_w() - content) / 2.0;
         let top = self.headroom();
         let mut x = start;
@@ -680,6 +749,17 @@ impl Geometry {
         }
         let sep_x = place(self.separator_w(), &mut x, &mut first);
         let separator = [sep_x, top, self.separator_w(), self.pill_h()];
+        let settings_x = place(settings_width, &mut x, &mut first);
+        let settings_center = settings_x + settings_width / 2.0;
+        let rest_center = rest_settings[0] + rest_settings[2] / 2.0;
+        let settings_offset = [settings_center - rest_center, -settings_rise];
+        let settings_bottom = rest_settings[1] + rest_settings[3] - settings_rise;
+        let settings = [
+            settings_x,
+            settings_bottom - settings_width,
+            settings_width,
+            settings_width,
+        ];
         for i in pinned..self.items {
             let width = widths[i];
             let at = place(width, &mut x, &mut first);
@@ -700,7 +780,15 @@ impl Geometry {
             pill_w,
             self.pill_h(),
         ];
-        (pill, slots, offsets, separator, message)
+        (
+            pill,
+            slots,
+            offsets,
+            separator,
+            settings_offset,
+            settings,
+            message,
+        )
     }
 
     /// The mapped pointer row: every rest coordinate `u` draws at `p + warp(u - p)`, so `p`
@@ -742,6 +830,27 @@ impl Geometry {
             (sep_right - sep_left).max(0.0),
             rest_pill[3],
         ];
+        let settings_left = x(rest.settings[0]);
+        let settings_right = x(rest.settings[0] + rest.settings[2]);
+        let settings_width = (settings_right - settings_left).max(0.0);
+        let settings_bell = if self.icon > 0.0 {
+            settings_width / self.icon
+        } else {
+            1.0
+        };
+        let settings_rise = self.rise_for(settings_bell, 1.0);
+        let settings_center = (settings_left + settings_right) / 2.0;
+        let settings_offset = [
+            settings_center - (rest.settings[0] + rest.settings[2] / 2.0),
+            -settings_rise,
+        ];
+        let settings_bottom = rest.settings[1] + rest.settings[3] - settings_rise;
+        let settings = [
+            settings_left,
+            settings_bottom - settings_width,
+            settings_width,
+            settings_width,
+        ];
         let message = rest.message.map(|message| {
             let left = x(message[0]);
             let right = x(message[0] + message[2]);
@@ -750,7 +859,7 @@ impl Geometry {
         let left = x(rest.content_left) - self.pad_x;
         let right = x(rest.content_right) + self.pad_x;
         let pill = [left, rest_pill[1], right - left, rest_pill[3]];
-        let band = self.band(pill, rest_items, &widths, &slots, &rises);
+        let band = self.band(pill, rest_items, &widths, &slots, &rises, settings);
         let total = scales.clone();
         Pose {
             bell: scales,
@@ -762,6 +871,9 @@ impl Geometry {
             slots,
             rises,
             separator,
+            settings_bell,
+            settings_offset,
+            settings,
             message,
         }
     }
@@ -803,6 +915,7 @@ impl Geometry {
         widths: &[f32],
         slots: &[[f32; 2]],
         rises: &[f32],
+        settings: [f32; 4],
     ) -> [f32; 4] {
         let rest = self.pill_rect();
         let mut left = pill[0].min(rest[0]);
@@ -815,6 +928,11 @@ impl Geometry {
             right = right.max(slots[i][0] + widths[i] / 2.0);
             top = top.min(bottom_i - widths[i]);
         }
+        // The settings icon magnifies like the app icons, so a raised settings icon keeps the
+        // input band alive above the pill too.
+        left = left.min(settings[0]);
+        right = right.max(settings[0] + settings[2]);
+        top = top.min(settings[1]);
         [left, top, right - left, bottom - top]
     }
 }
@@ -838,14 +956,21 @@ pub(crate) struct Pose {
     pub(crate) rises: Vec<f32>,
     /// The synthetic separator slot in surface points.
     pub(crate) separator: [f32; 4],
+    /// The settings icon's bell value before expansion.
+    pub(crate) settings_bell: f32,
+    /// The settings icon's drawn offset from its rest rect (`[slide_x, -rise]`).
+    pub(crate) settings_offset: [f32; 2],
+    /// The settings icon's drawn square in surface points (for press hit testing and tests).
+    pub(crate) settings: [f32; 4],
     /// The message slot when no dynamic app is running and the label is non-empty.
     pub(crate) message: Option<[f32; 4]>,
 }
 
-/// The rest positions of the whole row, including the synthetic separator and message.
+/// The rest positions of the whole row, including the synthetic separator, settings and message.
 struct RestLayout {
     app_rects: Vec<[f32; 4]>,
     separator: [f32; 4],
+    settings: [f32; 4],
     message: Option<[f32; 4]>,
     content_left: f32,
     content_right: f32,
