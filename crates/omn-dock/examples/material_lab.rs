@@ -30,12 +30,14 @@ const WINDOW_H: f32 = 420.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Variant {
     Compositor,
+    Simulated,
 }
 
 impl Variant {
     fn title(self) -> &'static str {
         match self {
             Self::Compositor => "Compositor glass",
+            Self::Simulated => "Simulated glass",
         }
     }
 }
@@ -46,6 +48,8 @@ struct Lab {
     radius: f32,
     /// Tint alpha behind the glass, 0..=1.
     alpha: f32,
+    /// Backdrop blur sigma in points, for the in-window glass.
+    blur_sigma: f32,
     /// Live theme override: XORed with the system theme so snapshots follow `--theme`.
     flip_theme: bool,
 }
@@ -56,6 +60,7 @@ impl Default for Lab {
             variant: Variant::Compositor,
             radius: 28.0,
             alpha: 0.52,
+            blur_sigma: 18.0,
             flip_theme: false,
         }
     }
@@ -77,6 +82,9 @@ impl Lab {
         if let Some(v) = arg_value(args, "--alpha") {
             s.alpha = v.clamp(0.0, 1.0);
         }
+        if let Some(v) = arg_value(args, "--blur") {
+            s.blur_sigma = v.clamp(0.0, 80.0);
+        }
         s
     }
 }
@@ -85,6 +93,10 @@ fn on_key(s: &mut Lab, ev: &KeyEvent, tx: &mut Tx) -> bool {
     match &ev.key {
         Key::Text(t) if t == "1" => {
             s.variant = Variant::Compositor;
+            true
+        }
+        Key::Text(t) if t == "2" => {
+            s.variant = Variant::Simulated;
             true
         }
         Key::Text(t) if t.eq_ignore_ascii_case("t") => {
@@ -175,6 +187,7 @@ fn surface_card(s: &Lab, dark: bool, cx: &mut Cx<Lab>) -> El {
         Variant::Compositor => {
             "El::system_material(Glass) fallback: compositor blur unsupported (flat tint)"
         }
+        Variant::Simulated => "El::backdrop_blur · blurs in-window content only, not the desktop",
     };
     let mut card = col()
         .key("surface")
@@ -186,9 +199,22 @@ fn surface_card(s: &Lab, dark: bool, cx: &mut Cx<Lab>) -> El {
         .fill(glass_tint(dark, s.alpha))
         .border(1.0, t.text.alpha(0.18))
         .shadow(12.0, 28.0, t.shadow);
-    if s.variant == Variant::Compositor {
-        card = card.system_material(SystemMaterial::Glass);
+    match s.variant {
+        Variant::Compositor => card = card.system_material(SystemMaterial::Glass),
+        Variant::Simulated => card = card.backdrop_blur(s.blur_sigma),
     }
+    let effect_line = match s.variant {
+        Variant::Compositor => format!(
+            "radius {:.0} pt · tint alpha {:.2} · compositor blur {}",
+            s.radius,
+            s.alpha,
+            if blur { "supported" } else { "unavailable" }
+        ),
+        Variant::Simulated => format!(
+            "radius {:.0} pt · tint alpha {:.2} · blur σ {:.1} pt",
+            s.radius, s.alpha, s.blur_sigma
+        ),
+    };
     card.child(
         text(s.variant.title())
             .key("surface-title")
@@ -204,21 +230,16 @@ fn surface_card(s: &Lab, dark: bool, cx: &mut Cx<Lab>) -> El {
             .color(t.text_secondary),
     )
     .child(
-        text(format!(
-            "radius {:.0} pt · tint alpha {:.2} · compositor blur {}",
-            s.radius,
-            s.alpha,
-            if blur { "supported" } else { "unavailable" }
-        ))
-        .font(type_::MONO_CAPTION)
-        .color(t.text_secondary),
+        text(effect_line)
+            .font(type_::MONO_CAPTION)
+            .color(t.text_secondary),
     )
     .child(el().grow(1.0))
     .child(
         row()
             .gap(10.0)
             .items_center()
-            .child(pill("Compositor glass", dark)),
+            .child(pill(s.variant.title(), dark)),
     )
     .child(
         text("Keys: 1-4 surface · t theme · Esc quit")
@@ -230,8 +251,8 @@ fn surface_card(s: &Lab, dark: bool, cx: &mut Cx<Lab>) -> El {
 fn view(s: &Lab, cx: &mut Cx<Lab>) -> El {
     let dark = cx.system_dark() ^ s.flip_theme;
     // The live compositor variant must leave its surface transparent for the compositor to show
-    // the desktop through it. Headless captures have no desktop behind them, so they show the
-    // themed pattern to make the tint readable.
+    // the desktop through it. Every other variant, and every headless capture, paints the themed
+    // pattern inside the window so the blur or tint has something visible to work on.
     let show_pattern = s.variant != Variant::Compositor || rune::is_headless();
     let mut root = el().key("root").w_full().h_full();
     if show_pattern {
@@ -243,7 +264,10 @@ fn view(s: &Lab, cx: &mut Cx<Lab>) -> El {
 fn main() {
     App::new(AppSpec::<Lab> {
         min_size: Some((WINDOW_W, WINDOW_H)),
-        scenes: &[("compositor", |s| s.variant = Variant::Compositor)],
+        scenes: &[
+            ("compositor", |s| s.variant = Variant::Compositor),
+            ("simulated", |s| s.variant = Variant::Simulated),
+        ],
         on_key: Some(on_key),
         ..AppSpec::new(
             "Omn Material Lab",
