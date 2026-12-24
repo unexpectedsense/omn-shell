@@ -39,6 +39,7 @@ enum Variant {
     Compositor,
     Simulated,
     LiquidMetal,
+    Combined,
 }
 
 impl Variant {
@@ -47,6 +48,7 @@ impl Variant {
             Self::Compositor => "Compositor glass",
             Self::Simulated => "Simulated glass",
             Self::LiquidMetal => "Liquid metal",
+            Self::Combined => "Glass + metal border",
         }
     }
 }
@@ -76,7 +78,7 @@ impl Default for MetalParams {
             angle: -0.18,
             iridescence: 0.08,
             contrast: 1.1,
-            border: 0.0,
+            border: 8.0,
         }
     }
 }
@@ -174,6 +176,10 @@ fn on_key(s: &mut Lab, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Key::Text(t) if t == "3" => {
             s.variant = Variant::LiquidMetal;
+            true
+        }
+        Key::Text(t) if t == "4" => {
+            s.variant = Variant::Combined;
             true
         }
         Key::Text(t) if t.eq_ignore_ascii_case("t") => {
@@ -301,6 +307,9 @@ fn surface_card(s: &Lab, dark: bool, cx: &mut Cx<Lab>) -> El {
         Variant::LiquidMetal => {
             "rune-fx::Fx::fill(LiquidMetalParams) · studio reflection, animated in-flow"
         }
+        Variant::Combined => {
+            "El::backdrop_blur glass + rune-fx::Fx::fill(...).border(width) liquid-metal rim"
+        }
     };
     let mut card = col()
         .key("surface")
@@ -326,7 +335,7 @@ fn surface_card(s: &Lab, dark: bool, cx: &mut Cx<Lab>) -> El {
     };
     match s.variant {
         Variant::Compositor => card = card.system_material(SystemMaterial::Glass),
-        Variant::Simulated => card = card.backdrop_blur(s.blur_sigma),
+        Variant::Simulated | Variant::Combined => card = card.backdrop_blur(s.blur_sigma),
         Variant::LiquidMetal => {}
     }
     let effect_line = match s.variant {
@@ -350,6 +359,15 @@ fn surface_card(s: &Lab, dark: bool, cx: &mut Cx<Lab>) -> El {
             s.metal.dome,
             s.metal.contrast
         ),
+        Variant::Combined => format!(
+            "radius {:.0} pt · tint alpha {:.2} · blur σ {:.1} pt · metal border {:.1} pt · flow {:.2} · scale {:.0} pt",
+            s.radius,
+            s.alpha,
+            s.blur_sigma,
+            s.metal.border,
+            s.metal.flow,
+            s.metal.scale
+        ),
     };
     card.child(
         text(s.variant.title())
@@ -367,6 +385,8 @@ fn surface_card(s: &Lab, dark: bool, cx: &mut Cx<Lab>) -> El {
     )
     .child(
         text(effect_line)
+            .w_full()
+            .wrap()
             .font(type_::MONO_CAPTION)
             .color(detail_ink),
     )
@@ -404,7 +424,17 @@ fn view(s: &Lab, cx: &mut Cx<Lab>) -> El {
                 .radius(s.radius),
         );
     }
-    root.child(surface_card(s, dark, cx))
+    root = root.child(surface_card(s, dark, cx));
+    if s.variant == Variant::Combined && s.metal.border > 0.0 {
+        root = root.child(
+            effect(METAL_EFFECT)
+                .key("metal-border")
+                .absolute(CARD_X, CARD_Y)
+                .size(CARD_W, CARD_H)
+                .radius(s.radius),
+        );
+    }
+    root
 }
 
 #[derive(Default)]
@@ -431,18 +461,31 @@ impl Compositor<Lab> for LabGfx {
             f.rt.effect_slots()
                 .map(|slot| (slot.mark, slot.rect, slot.scale, slot.opacity))
                 .collect();
-        self.animating = variant == Variant::LiquidMetal && metal.flow > 0.0 && metal.speed > 0.0;
+        let animating = matches!(variant, Variant::LiquidMetal | Variant::Combined)
+            && metal.flow > 0.0
+            && metal.speed > 0.0;
+        self.animating = animating && !slots.is_empty();
         if slots.is_empty() {
             f.draw_ui();
             return;
         }
         let t = f.rt.t as f32;
+        let border = if variant == Variant::Combined {
+            metal.border
+        } else {
+            0.0
+        };
         let layers: Vec<FxLayer> = slots
             .iter()
             .map(|&(_, rect, scale, opacity)| {
                 let [x, y, w, h] = rect.map(|v| v / scale);
-                Fx::fill(liquid_metal(dark, metal))
-                    .on(Shape::rounded(x, y, w, h, radius))
+                let params = liquid_metal(dark, metal);
+                let fx = if border > 0.0 {
+                    Fx::fill(params.border(border))
+                } else {
+                    Fx::fill(params)
+                };
+                fx.on(Shape::rounded(x, y, w, h, radius))
                     .at(t)
                     .opacity(opacity)
             })
@@ -485,6 +528,7 @@ fn main() {
             ("compositor", |s| s.variant = Variant::Compositor),
             ("simulated", |s| s.variant = Variant::Simulated),
             ("metal", |s| s.variant = Variant::LiquidMetal),
+            ("combined", |s| s.variant = Variant::Combined),
         ],
         on_key: Some(on_key),
         ..AppSpec::new(
