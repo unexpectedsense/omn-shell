@@ -148,6 +148,13 @@ fn fields(
 /// The command the dock's separator and message launch to reach the settings window.
 pub(crate) const SETTINGS_COMMAND: &str = "omn-settings";
 
+/// Whether `window` is the shared settings window; the dock represents it with the cog icon's
+/// running dot instead of adding a separate unpinned item.
+pub(crate) fn is_settings_window(window: &Window) -> bool {
+    let app_id = crate::apps::normalise(&window.app_id);
+    !app_id.is_empty() && app_id == crate::apps::normalise(SETTINGS_COMMAND)
+}
+
 /// The settings launcher action, off the UI thread through the existing launcher.
 pub(crate) fn settings_action() -> Action {
     Action::Shell(SETTINGS_COMMAND.to_owned())

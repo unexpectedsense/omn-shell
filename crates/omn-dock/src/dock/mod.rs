@@ -259,6 +259,8 @@ pub(crate) struct Dock {
     /// The settings icon's live bell scale and drawn offset.
     pub(crate) settings_scale: Live<f32>,
     pub(crate) settings_offset: Live<[f32; 2]>,
+    /// The settings icon's slide in x for its running dot.
+    pub(crate) settings_slide: Live<[f32; 2]>,
     /// The message slot's live bounds.
     pub(crate) message_rect: Live<[f32; 4]>,
     /// The settled separator slot, for press hit testing.
@@ -306,7 +308,7 @@ impl Dock {
             timing: Timing::DEFAULT,
             style: Style::default(),
             theme: Theme::Dark,
-            separator_label: "OMN".to_owned(),
+            separator_label: String::new(),
             dots: true,
             tooltip: geometry.tooltip > 0.0,
             apps: Arc::new(Vec::new()),
@@ -337,6 +339,7 @@ impl Dock {
             separator_rect: Live::new(pose.separator),
             settings_scale: Live::new(pose.settings_bell),
             settings_offset: Live::new(pose.settings_offset),
+            settings_slide: Live::new([pose.settings_offset[0], 0.0]),
             message_rect: Live::new(pose.message.unwrap_or([0.0; 4])),
             separator_slot: pose.separator,
             settings_slot: pose.settings,
@@ -559,6 +562,7 @@ impl Dock {
         self.separator_rect = Live::new(pose.separator);
         self.settings_scale = Live::new(pose.settings_bell);
         self.settings_offset = Live::new(pose.settings_offset);
+        self.settings_slide = Live::new([pose.settings_offset[0], 0.0]);
         self.message_rect = Live::new(pose.message.unwrap_or([0.0; 4]));
         self.separator_slot = pose.separator;
         self.settings_slot = pose.settings;
@@ -600,6 +604,11 @@ impl Dock {
     /// How many windows join `entry`: the running dot's test.
     pub(crate) fn window_count(&self, entry: usize) -> usize {
         self.join.get(entry).map_or(0, Vec::len)
+    }
+
+    /// Whether at least one settings window is open, for the cog's running dot.
+    pub(crate) fn settings_open(&self) -> bool {
+        self.windows.iter().any(launch::is_settings_window)
     }
 
     /// Give the dock its overlay's waker and decode the current list. The runtime calls this once
@@ -709,6 +718,7 @@ impl Dock {
         write(&self.separator_rect, pose.separator, snap);
         write(&self.settings_scale, pose.settings_bell, snap);
         write(&self.settings_offset, pose.settings_offset, snap);
+        write(&self.settings_slide, [pose.settings_offset[0], 0.0], snap);
         write(
             &self.message_rect,
             pose.message.unwrap_or([0.0; 4]),
@@ -1035,8 +1045,20 @@ impl Dock {
         }
     }
 
-    /// Queue `omn-settings` through the launcher; a failed queue only logs.
+    /// Focus the open settings window when the compositor reports one, else queue
+    /// `omn-settings` through the launcher; a failed queue only logs.
     pub(crate) fn launch_settings(&mut self) {
+        if let Some(window) = self
+            .windows
+            .iter()
+            .find(|window| launch::is_settings_window(window))
+        {
+            let id = window.id.clone();
+            if self.wm.as_ref().is_some_and(|wm| wm.focus(&id)) {
+                self.last_action = Some(launch::Action::Focus(id));
+                return;
+            }
+        }
         let action = launch::settings_action();
         if let launch::Action::Shell(command) = &action
             && let Some(launcher) = &self.launcher

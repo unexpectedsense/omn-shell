@@ -220,8 +220,8 @@ pub(crate) fn view(s: &Dock, _cx: &mut Cx<Dock>) -> El {
     root = root.child(separator);
 
     // The settings button's icon immediately right of the rule magnifies like an app icon (bell
-    // scale, shared expansion and rise), but it is synthetic: no running dot, hover label or app
-    // slot, and it opens `omn-settings` on a plain or Ctrl press.
+    // scale, shared expansion and rise) and owns the running dot and hover label for the settings
+    // window; it takes no app slot and opens `omn-settings` on a plain or Ctrl press.
     let rest_settings = g.rest_settings_rect();
     let mut settings_slot = el()
         .key("dock-settings-slot")
@@ -353,6 +353,26 @@ pub(crate) fn view(s: &Dock, _cx: &mut Cx<Dock>) -> El {
         }
         root = root.child(dot);
     }
+    if s.dots && s.settings_open() {
+        let rest = g.rest_settings_rect();
+        let mut dot = el()
+            .key("dock-dot-settings")
+            .absolute(
+                rest[0] + rest[2] / 2.0 + frozen_settings_slide(s) - DOT_SIZE / 2.0,
+                g.window_h() - DOT_CENTRE_FROM_BOTTOM - DOT_SIZE / 2.0,
+            )
+            .w(DOT_SIZE)
+            .h(DOT_SIZE)
+            .transition(Transition::none())
+            .motion_intent(MotionIntent::CUT)
+            .radius(DOT_SIZE / 2.0)
+            .fill(theme::dot(s.theme))
+            .pixel_snap(s.anchor != Anchor::Pointer);
+        if !frozen {
+            dot = settings_slide_el(s, dot);
+        }
+        root = root.child(dot);
+    }
 
     // The hover label rides an ink-free anchor per entry, not a binding of its own. Each anchor
     // carries the very slide its icon rides (the same live value, the same spring), with the same
@@ -384,6 +404,23 @@ pub(crate) fn view(s: &Dock, _cx: &mut Cx<Dock>) -> El {
             {
                 anchor = anchor.child(label);
             }
+            root = root.child(anchor);
+        }
+        if s.pointer.is_some_and(|x| s.on_settings(x)) {
+            let mut anchor = el()
+                .key("dock-tooltip-anchor-settings")
+                .absolute(0.0, 0.0)
+                .w_full()
+                .h_full()
+                .transition(Transition::none())
+                .motion_intent(MotionIntent::CUT)
+                .pixel_snap(s.anchor != Anchor::Pointer);
+            if frozen {
+                anchor = anchor.offset(frozen_settings_slide(s), 0.0);
+            } else {
+                anchor = settings_slide_el(s, anchor);
+            }
+            anchor = anchor.child(settings_hover_label(s));
             root = root.child(anchor);
         }
     }
@@ -453,8 +490,42 @@ fn slide_el(s: &Dock, i: usize, el: El) -> El {
     }
 }
 
-/// The hover label's bubble: the name of entry `i`, a tight rounded bubble with a tail pointing
-/// at its icon, drawn above the peak.
+/// The x the settings running dot rides when the frame is frozen.
+fn frozen_settings_slide(s: &Dock) -> f32 {
+    match &s.capture {
+        Some(c) => c.settings_offset[0],
+        None if s.backdrop => s.settings_slide.get()[0],
+        None => 0.0,
+    }
+}
+
+/// The settings dot and label ride the settings icon's animated x offset.
+fn settings_slide_el(s: &Dock, el: El) -> El {
+    if s.anchor == Anchor::Pointer {
+        el.live_offset(&s.settings_slide)
+    } else {
+        el.live_offset(
+            s.settings_slide
+                .smooth_with(anim_in())
+                .rest_with(s.timing.anim_out()),
+        )
+    }
+}
+
+/// The hover label's bubble for entry `i`.
+fn hover_label(s: &Dock, i: usize) -> Option<El> {
+    let name = s.apps.get(i)?.name.clone();
+    Some(hover_bubble(s, &name, s.geometry.item_center(i)))
+}
+
+/// The hover bubble for the synthetic cog: the settings window's launcher.
+fn settings_hover_label(s: &Dock) -> El {
+    let rest = s.geometry.rest_settings_rect();
+    hover_bubble(s, "Settings", rest[0] + rest[2] / 2.0)
+}
+
+/// A label's bubble: a tight rounded bubble with a tail pointing at its icon, drawn above the
+/// peak.
 ///
 /// This Rune rev exposes no text measurement, so the box hugs the text inside a row that
 /// reserves the name's maximum width, and the row centres the box on the icon's rest centre. The
@@ -462,10 +533,8 @@ fn slide_el(s: &Dock, i: usize, el: El) -> El {
 /// is bounded by the room the icon has on both sides, so a very long name truncates instead of
 /// drawing outside the surface: AGS can clamp nothing because its window spans the monitor, ours
 /// is only the row.
-fn hover_label(s: &Dock, i: usize) -> Option<El> {
+fn hover_bubble(s: &Dock, name: &str, centre: f32) -> El {
     let g = s.geometry;
-    let name = &s.apps.get(i)?.name;
-    let centre = g.item_center(i);
     let max_w = (g.surface_w() * 0.6).min(2.0 * centre.min(g.surface_w() - centre));
     let x = centre - max_w / 2.0;
     // With Ctrl held the row rests, so the label floats one tip gap above the rest icon rather
@@ -484,44 +553,42 @@ fn hover_label(s: &Dock, i: usize) -> Option<El> {
     // `shape_with` paints the whole silhouette — rounded card and its point as one ring — from
     // the width layout only knows at paint time. One fill means the label's translucency is even
     // across the join; the outline runs down into the point instead of across its base.
-    Some(
-        // AGS toggles `.dock-tooltip`'s `visible` with no CSS transition, so it appears and
-        // vanishes on the tick. Rune's default presence fade would ease the bubble in and out;
-        // every node in the label cuts instead, which is deliberate (`MotionIntent::CUT`).
-        col()
-            .key("dock-tooltip-row")
-            .transition(Transition::none())
-            .motion_intent(MotionIntent::CUT)
-            .absolute(x, y)
-            .w(max_w)
-            .h(TOOLTIP_BOX_H)
-            .items_center()
-            .child(
-                el().key("dock-tooltip")
-                    .transition(Transition::none())
-                    .max_w(max_w)
-                    .h(TOOLTIP_H)
-                    .radius(TOOLTIP_RADIUS)
-                    // Rune cuts an outer shadow's interior hole only for a box that paints a
-                    // translucent fill (`see_through` in its paint build). This hairline does
-                    // that; the silhouette's fill, painted over it, hides it, so the card keeps
-                    // exactly the shadow it had before the point joined its shape.
-                    .fill(fill.alpha(SHADOW_HOLE_ALPHA))
-                    .shadow(4.0, 28.0, theme::shadow())
-                    .shape_with(move |[w, _], _| tooltip_bubble(w).shape(fill, border))
-                    .items_center()
-                    .justify_center()
-                    .px(TOOLTIP_PAD_X)
-                    .child(
-                        text(name.clone())
-                            .key("dock-tooltip-name")
-                            .transition(Transition::none())
-                            .truncate()
-                            .font(TOOLTIP)
-                            .color(theme::text(s.theme)),
-                    ),
-            ),
-    )
+    // AGS toggles `.dock-tooltip`'s `visible` with no CSS transition, so it appears and
+    // vanishes on the tick. Rune's default presence fade would ease the bubble in and out;
+    // every node in the label cuts instead, which is deliberate (`MotionIntent::CUT`).
+    col()
+        .key("dock-tooltip-row")
+        .transition(Transition::none())
+        .motion_intent(MotionIntent::CUT)
+        .absolute(x, y)
+        .w(max_w)
+        .h(TOOLTIP_BOX_H)
+        .items_center()
+        .child(
+            el().key("dock-tooltip")
+                .transition(Transition::none())
+                .max_w(max_w)
+                .h(TOOLTIP_H)
+                .radius(TOOLTIP_RADIUS)
+                // Rune cuts an outer shadow's interior hole only for a box that paints a
+                // translucent fill (`see_through` in its paint build). This hairline does
+                // that; the silhouette's fill, painted over it, hides it, so the card keeps
+                // exactly the shadow it had before the point joined its shape.
+                .fill(fill.alpha(SHADOW_HOLE_ALPHA))
+                .shadow(4.0, 28.0, theme::shadow())
+                .shape_with(move |[w, _], _| tooltip_bubble(w).shape(fill, border))
+                .items_center()
+                .justify_center()
+                .px(TOOLTIP_PAD_X)
+                .child(
+                    text(name.to_owned())
+                        .key("dock-tooltip-name")
+                        .transition(Transition::none())
+                        .truncate()
+                        .font(TOOLTIP)
+                        .color(theme::text(s.theme)),
+                ),
+        )
 }
 
 /// The label's silhouette for a card `width` wide: the card's box, its radius, the point centred

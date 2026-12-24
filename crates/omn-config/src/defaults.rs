@@ -101,9 +101,10 @@ pub const DOCK: &str = r#"{
   "theme": "dark",
 
   // The vertical rule between pinned apps and unpinned running apps. When no unpinned app is
-  // running, this text sits on its right. Empty text hides the message but keeps the rule.
+  // running, this optional text sits to the right of the settings icon. Empty text (the default)
+  // hides the message and keeps only the rule and icon.
   "separator": {
-    "label": "OMN"
+    "label": ""
   },
 
   // The internal 60 fps measurement pass, not a user setting. Read at start-up; leave it

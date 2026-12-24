@@ -33,15 +33,16 @@ the pinned apps, the per-app icon overrides, the running dots (`dots.show`), the
 its 36 pt of headroom (`tooltip.enabled`), the icon size, the magnification mode and anchor, the
 three exit timings, the glass and blur fills, the dark or light theme, the display selection
 (`monitors`: `all` or `selected` connector names), auto-hide (`autoHide.enabled` and
-`autoHide.delay`, 0..=5000 ms) and the separator message (`separator.label`, default `"OMN"`,
-trimmed and capped at 24 Unicode scalars, empty hides only the message). It is JSONC, written with
+`autoHide.delay`, 0..=5000 ms) and the optional separator message (`separator.label`, default
+`""`, trimmed and capped at 24 Unicode scalars; empty hides the message and keeps the rule and
+cog icon). It is JSONC, written with
 documented defaults on the first run and followed while the dock runs; a bad value warns and keeps
 the default, and an out-of-range one clamps. The anchor and the sweep are read at start-up because
 they size the surface and decide the poll, and newly connected or disconnected displays are not
 picked up until a restart; the other keys, including a changed pinned list, apply to a running
 dock. The geometry and the curve are documented in the crate
 (`crates/omn-dock/src/main.rs`). `scripts/verify-dock-snapshots.sh` checks the captures in
-`crates/omn-dock/snapshots/`, including the separator/OMN and auto-hide cells; after a visual
+`crates/omn-dock/snapshots/`, including the separator/label and auto-hide cells; after a visual
 change regenerate them with `UPDATE=1 scripts/verify-dock-snapshots.sh`.
 
 `pinnedApps` is an ordered array of `{ "id": "..." }` or `{ "id": "...", "cmd": "..." }`, 0 to 60
@@ -87,12 +88,12 @@ settings instead. The running dock reloads the new list at once.
 
 A thin separator always divides the pinned apps on the left from the unpinned running apps on
 the right, with a Lucide cog settings icon immediately to its right as the first item after the
-rule, drawn over a translucent rounded tile that is near-white in the light theme. When no unpinned
-app is running, the configured
-message (`OMN` by default) follows the icon; an empty label keeps the hairline and icon and drops
-only the text. Plain left and Ctrl+left presses on the icon launch `omn-settings`; the separator
-rule itself is inert, Ctrl+pressing the message also opens settings, and a plain press on the
-message is reserved for a future `About OMN` popup and does nothing today. The settings icon
+rule, drawn over a translucent rounded tile that is near-white in the light theme. The optional
+`separator.label` message (empty by default, so no text is drawn) follows the icon only when no
+unpinned app is running; a non-empty label sits on its right and an empty label hides only the
+text. Plain left and Ctrl+left presses on the icon launch `omn-settings`; the separator rule
+itself is inert, Ctrl+pressing a non-empty message also opens settings, and a plain press on the
+message is reserved for a future About popup and does nothing today. The settings icon
 magnifies under the pointer like an app icon; the separator and message do not magnify, and none
 of the synthetic slots carry a dot or open the app menu. The bell stays continuous as the pointer
 crosses them and gaps between items, so neighbouring icons keep magnifying instead of the row

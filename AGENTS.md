@@ -102,7 +102,7 @@ component.
   (`--migrate-ags`), `fixtures.rs` (the embedded fixture apps);
   `crates/omn-dock/src/dock/` — `mod.rs` (geometry, curve, timing, `set_state`, the press/separator
   routing and the auto-hide state), `view.rs` (the pill, the row, the separator/cog settings
-  icon/OMN message, the dots, the trigger strip and the label), `layout.rs` (app slots plus the
+  icon/label message, the dots, the trigger strip and the label), `layout.rs` (app slots plus the
   synthetic separator, settings icon and message slots, magnification and worst-case surface),
   `settings_icon.rs` (the Rune-drawn Lucide cog), `menu.rs` (the window menu's state,
   placement and view), `config.rs` (`dock.jsonc`: path, parse, write-on-first-run, watcher stamp),
@@ -164,9 +164,9 @@ component.
   Ctrl presses and releases without waiting for pointer motion.
 - The dock's separator is a synthetic slot between the pins and the dynamic running apps; it is
   always present, never takes an app slot index. A Rune-drawn Lucide cog settings icon on a
-  translucent rounded tile sits immediately to its right as the first item after the rule,
-  followed by `separator.label` (`OMN`
-  by default) when there are no dynamic apps. Plain and Ctrl presses on the icon and Ctrl+press
+  translucent rounded tile sits immediately to its right as the first item after the rule.
+  `separator.label` (default empty, so no message text shows) follows the icon when there are no
+  dynamic apps. Plain and Ctrl presses on the icon and Ctrl+press
   on the message queue `omn-settings` through the launcher; the rule and a plain message press are
   inert. The settings icon magnifies like an app icon; the separator and message do not, and the
   bell is evaluated continuously across them and gaps instead of resting the row; only leaving the
@@ -222,7 +222,7 @@ window), `specialIcon` (app id or class to icon name; case and `.desktop` ignore
 and `tooltip.enabled` (both default `true`), the icon size, the magnification mode and anchor, the
 three exit timings, the glass and blur fills, the theme, `monitors` (all/selected plus remembered
 connector names), `autoHide` (`enabled`, `delay` 0..=5000 ms) and `separator.label` (default
-`OMN`, trimmed, capped at 24 scalars, empty hides only the message), plus the internal sweep. Same
+empty, trimmed, capped at 24 scalars, empty hides only the message), plus the internal sweep. Same
 contract: JSONC, a documented default on the first run, out-of-range values clamp, invalid values
 warn and keep the default. The anchor and the sweep are start-up only because they size the
 surface and decide the poll; newly connected displays need a restart, while selecting another

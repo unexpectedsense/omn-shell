@@ -93,17 +93,17 @@ fn ags_equivalence_at_base_24_with_30_items() {
     assert!(close(g.bottom_gap, 0.0), "flush with the bottom edge");
     assert!(close(g.pitch(), 28.0), "pitch 28");
     assert!(close(g.reach(), 84.0), "reach 84 per side");
-    assert!(close(g.pill_w(), 943.0), "rest pill 943 with rule, settings and OMN");
+    assert!(close(g.pill_w(), 899.0), "rest pill 899 with rule and settings");
     assert!(close(g.pill_h(), 37.0), "pill height 37");
     assert!(close(g.peak(), 59.136), "real peak base*max*expansion");
     assert!(close(g.rise_max(), 7.09632), "peak elevation 7.10");
     assert!(close(g.headroom(), 35.23232), "headroom from the real peak");
     assert!(close(g.window_h(), 72.23232), "window 72.23");
-    assert!(close(g.surface_w(), 1129.048), "worst-case surface");
+    assert!(close(g.surface_w(), 1085.048), "worst-case surface");
 
     let pose = g.pose(Some(g.item_center(14)), Magnify::Full);
     assert!(close(pose.total[14], 2.464), "peak scale 2.2 * 1.12");
-    assert!(close(pose.pill[2], 1129.048), "magnified pill 1129.05");
+    assert!(close(pose.pill[2], 1085.048), "magnified pill 1085.05");
     assert!(
         close(pose.pill[2], g.surface_w()),
         "at the centre the pill exactly fills the surface"
@@ -114,12 +114,12 @@ fn ags_equivalence_at_base_24_with_30_items() {
 fn fifteen_items_grow_by_the_bell_not_by_the_thirty_item_delta() {
     let g = Geometry::from_icon_size(24.0, EXPANSION).with_items(15);
     assert!(
-        close(g.pill_w(), 523.0),
-        "rest 15: 15*24 + rule 17 + settings 24 + OMN 40 + 16 gaps 4 + 14"
+        close(g.pill_w(), 479.0),
+        "rest 15: 15*24 + rule 17 + settings 24 + 16 gaps 4 + 14"
     );
     let pose = g.pose(Some(g.item_center(7)), Magnify::Full);
     assert!(
-        close(pose.pill[2], 665.848),
+        close(pose.pill[2], 621.848),
         "magnified 15: rest row plus 142.848"
     );
     assert!(
@@ -302,8 +302,9 @@ fn the_pill_sits_at_the_bottom_gap_and_centred() {
 
 #[test]
 fn the_rest_padding_is_the_asymmetric_one() {
-    let g = Geometry::from_icon_size(24.0, EXPANSION);
-    let mut rt = runtime(Dock::default());
+    let g = Geometry::from_icon_size(24.0, EXPANSION).with_message("OMN");
+    let dock = Dock::new(g, Magnify::Full).with_separator_label("OMN");
+    let mut rt = runtime(dock);
     rt.frame(0.0);
     let [px, py, pw, ph] = rt.presented("dock-pill").expect("the pill renders").0;
     let first = rt.presented("dock-item-0").expect("item 0 renders").0;
@@ -1084,7 +1085,7 @@ fn every_scene_reserves_the_tooltip_headroom() {
         "the pointer scene is 36 taller"
     );
     assert!(
-        close(dock.geometry.surface_w(), 623.8),
+        close(dock.geometry.surface_w(), 579.8),
         "and no wider"
     );
 }
@@ -1270,8 +1271,8 @@ fn the_pointer_surface_is_the_rest_row_plus_the_whole_bell() {
     );
     assert!(close(g.window_h(), 65.136), "window is headroom + 37");
     assert!(
-        close(g.pill_w(), 523.0),
-        "the rest row is 523 in both modes"
+        close(g.pill_w(), 479.0),
+        "the rest row is 479 in both modes"
     );
     assert!(
         close(g.side_growth(), 50.4),
@@ -1279,22 +1280,22 @@ fn the_pointer_surface_is_the_rest_row_plus_the_whole_bell() {
         g.side_growth()
     );
     assert!(
-        close(g.surface_w(), 623.8),
+        close(g.surface_w(), 579.8),
         "pointer surface {}",
         g.surface_w()
     );
 
     let c = display_centre(&g);
     let rest = g.pose_with(None, Magnify::Full, Anchor::Pointer);
-    assert!(close(rest.pill[0], c - 261.5), "rest left c-261.5");
+    assert!(close(rest.pill[0], c - 239.5), "rest left c-239.5");
     assert!(
-        close(rest.pill[0] + rest.pill[2], c + 261.5),
-        "rest right c+261.5"
+        close(rest.pill[0] + rest.pill[2], c + 239.5),
+        "rest right c+239.5"
     );
 
     let centre = Geometry::from_icon_size(24.0, EXPANSION).with_items(15);
     assert!(
-        close(centre.surface_w(), 665.848),
+        close(centre.surface_w(), 621.848),
         "the centred surface is unchanged"
     );
     assert!(g.window_h() < centre.window_h());
@@ -1346,15 +1347,15 @@ fn the_truncated_ends_contract_the_near_border() {
     let c = display_centre(&g);
     // (index, left, right, width), relative to the display centre.
     let table = [
-        (0usize, -275.6607, 311.9, 587.5607),
-        (1, -301.498, 311.9, 613.398),
-        (2, -311.3372, 311.9, 623.2372),
-        (3, -311.9, 311.9, 623.8),
-        (7, -311.9, 311.9, 623.8),
-        (9, -311.9, 311.9, 623.8),
-        (12, -311.9, 311.9, 623.8),
-        (13, -311.9, 311.9, 623.8),
-        (14, -311.9, 311.90005, 623.80005),
+        (0usize, -253.66072, 289.90005, 543.5608),
+        (1, -279.49796, 289.90005, 569.398),
+        (2, -289.33725, 289.90005, 579.2373),
+        (3, -289.9, 289.90005, 579.80005),
+        (7, -289.9, 289.90005, 579.80005),
+        (9, -289.9, 289.90005, 579.80005),
+        (12, -289.9, 289.90005, 579.80005),
+        (13, -289.9, 289.90005, 579.80005),
+        (14, -289.9, 288.26004, 578.16003),
     ];
     for (i, left, right, width) in table {
         let pose = at(&g, g.item_center(i));
@@ -1815,14 +1816,14 @@ fn the_pointer_scenes_pin_the_reference_pose() {
     let mut dock = Dock::default();
     let c = display_centre(&pointer_geometry());
     let table = [
-        ("dock-pointer-8", 8, -311.9, 311.9, 623.8),
-        ("dock-pointer-5", 5, -311.9, 311.9, 623.8),
-        ("dock-pointer-3", 3, -311.3372, 311.9, 623.2372),
-        ("dock-pointer-2", 2, -301.498, 311.9, 613.398),
-        ("dock-pointer-1", 1, -275.6607, 311.9, 587.5607),
-        ("dock-pointer-15", 15, -311.9, 311.90005, 623.80005),
-        ("dock-pointer-14", 14, -311.9, 311.9, 623.8),
-        ("dock-pointer-13", 13, -311.9, 311.9, 623.8),
+        ("dock-pointer-8", 8, -289.9, 289.90005, 579.80005),
+        ("dock-pointer-5", 5, -289.9, 289.90005, 579.80005),
+        ("dock-pointer-3", 3, -289.33725, 289.90005, 579.2373),
+        ("dock-pointer-2", 2, -279.49796, 289.90005, 569.398),
+        ("dock-pointer-1", 1, -253.66072, 289.90005, 543.5608),
+        ("dock-pointer-15", 15, -289.9, 288.26004, 578.16003),
+        ("dock-pointer-14", 14, -289.9, 289.90005, 579.80005),
+        ("dock-pointer-13", 13, -289.9, 289.90005, 579.80005),
     ];
     for (name, number, left, right, width) in table {
         let scene = previews::SCENES
@@ -1836,7 +1837,7 @@ fn the_pointer_scenes_pin_the_reference_pose() {
         assert!(close(dock.geometry.expansion, 1.0), "{name}: no ambient");
         assert_eq!(dock.geometry.items, 15, "{name}: 15 items");
         assert!(
-            close(dock.geometry.surface_w(), 623.8),
+            close(dock.geometry.surface_w(), 579.8),
             "{name}: the pointer surface"
         );
         assert_eq!(
@@ -2408,6 +2409,94 @@ fn a_dot_follows_the_spread_on_a_live_move() {
         close(after[1] + after[3] / 2.0, dot_centre_y(g)),
         "the dot stays in its strip and never rises"
     );
+}
+
+
+
+#[test]
+fn clicking_the_cog_with_a_settings_window_open_focuses_it() {
+    let g = Geometry::from_icon_size(24.0, EXPANSION)
+        .with_row(0, 0)
+        .with_message("");
+    let fake = Arc::new(crate::wm::Fake::new(vec![a_window("s", "omn-settings")]));
+    let launcher = Arc::new(apps::launch::Fake::default());
+    let mut dock = Dock::new(g, Magnify::Full)
+        .with_separator_label("")
+        .with_wm(fake.clone())
+        .with_launcher(launcher.clone());
+    dock.set_windows(vec![a_window("s", "omn-settings")]);
+    dock.settle(None);
+    let settings = dock.settings_hit_rect();
+    dock.pointer = Some(settings[0] + settings[2] / 2.0);
+    dock.press(false);
+    assert_eq!(fake.focused(), vec!["s".to_owned()]);
+    assert_eq!(
+        dock.last_action,
+        Some(Action::Focus("s".to_owned()))
+    );
+    assert!(
+        launcher.jobs().is_empty(),
+        "focusing an open settings window does not launch another"
+    );
+}
+
+#[test]
+fn a_settings_window_puts_its_dot_under_the_cog_and_no_extra_item() {
+    let g = Geometry::from_icon_size(24.0, EXPANSION)
+        .with_row(2, 0)
+        .with_message("");
+    let mut dock = Dock::new(g, Magnify::Full)
+        .with_separator_label("")
+        .with_apps(apps::fixtures::apps(2));
+    dock.set_windows(vec![a_window("s", "omn-settings")]);
+    assert!(dock.settings_open());
+    let mut rt = runtime(dock);
+    rt.frame(0.0);
+    let settings = rt.presented("dock-settings-icon").expect("cog").0;
+    let dot = rt
+        .presented("dock-dot-settings")
+        .expect("the settings dot renders")
+        .0;
+    assert!(
+        close(dot[0] + dot[2] / 2.0, settings[0] + settings[2] / 2.0),
+        "the dot sits under the cog: {dot:?} vs {settings:?}"
+    );
+    assert!(close(dot[1] + dot[3] / 2.0, dot_centre_y(g)));
+    assert!(
+        rt.presented("dock-dot-2").is_none(),
+        "the settings window is not a third app slot"
+    );
+}
+
+#[test]
+fn a_lone_settings_window_renders_the_cog_and_dot_with_no_app_icon() {
+    let g = Geometry::from_icon_size(24.0, EXPANSION)
+        .with_row(0, 0)
+        .with_message("")
+        .with_tooltip(true);
+    let mut dock = Dock::new(g, Magnify::Full).with_separator_label("");
+    dock.set_windows(vec![a_window("s", "omn-settings")]);
+    let x = g.rest_settings_rect()[0] + g.rest_settings_rect()[2] / 2.0;
+    let y = g.headroom() + g.pill_h() / 2.0;
+    let mut rt = runtime(dock);
+    rt.frame(0.0);
+    assert!(rt.presented("dock-item-0").is_none(), "no app slot is drawn");
+    assert!(rt.presented("dock-settings-icon").is_some());
+    assert!(rt.presented("dock-dot-settings").is_some());
+    rt.pointer_move(x, y);
+    settle_frames(&mut rt);
+    assert_eq!(tooltip_name(&rt).as_deref(), Some("Settings"));
+    assert!(
+        rt.presented("dock-tooltip").is_some(),
+        "the cog has its hover label"
+    );
+
+    let mut no_dots = Dock::new(g, Magnify::Full).with_separator_label("");
+    no_dots.set_windows(vec![a_window("s", "omn-settings")]);
+    no_dots.dots = false;
+    let mut rt = runtime(no_dots);
+    rt.frame(0.0);
+    assert!(rt.presented("dock-dot-settings").is_none());
 }
 
 fn a_window(id: &str, app_id: &str) -> crate::wm::Window {
@@ -3716,6 +3805,7 @@ fn a_control_modifier_key_freezes_and_restores_without_pointer_motion() {
     let mut tx = Tx::default();
     assert!(!on_key(&mut dock, &shift, &mut tx), "other modifiers pass through");
 }
+
 
 
 

@@ -184,7 +184,7 @@ impl Geometry {
             icon: size,
             items: ITEMS_DEFAULT,
             pinned: ITEMS_DEFAULT,
-            message_w: message_width("OMN"),
+            message_w: 0.0,
             gap: size * GAP_RATIO,
             pad_x: size * PAD_RATIO,
             pad_top: size * PAD_RATIO,

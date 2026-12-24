@@ -47,7 +47,7 @@ pub(crate) struct Separator {
 impl Default for Separator {
     fn default() -> Self {
         Self {
-            label: "OMN".to_owned(),
+            label: String::new(),
         }
     }
 }
@@ -428,7 +428,8 @@ impl Config {
   "theme": "{theme}",
 
   // The vertical rule between pinned apps and unpinned running apps. When no unpinned app is
-  // running, this text sits on its right. Empty text hides the message but keeps the rule.
+  // running, this optional text sits to the right of the settings icon. Empty text (the default)
+  // hides the message and keeps only the rule and icon.
   "separator": {{
     "label": {separator_label}
   }},
@@ -700,7 +701,7 @@ fn boolean(value: &Value, key: &str, default: bool, warnings: &mut Vec<String>) 
 fn separator_label(value: &Value, warnings: &mut Vec<String>) -> String {
     let Some(text) = value.as_str() else {
         warnings.push(
-            "`separator.label` is not a string; keeping \"OMN\"".to_owned(),
+            "`separator.label` is not a string; keeping the empty message".to_owned(),
         );
         return Separator::default().label;
     };
@@ -1314,7 +1315,7 @@ mod tests {
         assert_eq!(config.monitors, omn_config::Monitors::default());
         assert!(!config.auto_hide.enabled);
         assert!(close(config.auto_hide.delay, 0.5));
-        assert_eq!(config.separator.label, "OMN");
+        assert_eq!(config.separator.label, "");
         assert_eq!(config.render(), omn_config::defaults::DOCK);
     }
 
@@ -1368,8 +1369,9 @@ mod tests {
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         let (config, warnings) =
             Config::from_jsonc(r#"{"separator":{"label":3}}"#).expect("valid JSONC");
-        assert_eq!(config.separator.label, "OMN");
+        assert_eq!(config.separator.label, "");
         assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("empty message"), "{warnings:?}");
     }
 
     #[test]

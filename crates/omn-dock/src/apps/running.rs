@@ -12,7 +12,7 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
 
-use crate::apps::{Entry, IconSource, desktop, icon_candidates, icons, normalise};
+use crate::apps::{Entry, IconSource, desktop, icon_candidates, icons, launch, normalise};
 use crate::wm::Window;
 
 /// The most app ids the catalog remembers. Past it the whole map is cleared rather than a slot
@@ -156,6 +156,10 @@ pub(crate) fn running(
     for window in windows {
         let app_id = normalise(&window.app_id);
         if app_id.is_empty() || seen.contains(&app_id) {
+            continue;
+        }
+        // The settings window belongs to the synthetic cog icon, never to the dynamic app row.
+        if launch::is_settings_window(window) {
             continue;
         }
         if pinned.iter().any(|entry| entry.matches(window)) {
@@ -371,6 +375,24 @@ mod tests {
             row.is_empty(),
             "an unnamed window cannot be joined or pinned"
         );
+    }
+
+
+    #[test]
+    fn the_settings_window_never_becomes_a_dynamic_app_entry() {
+        let mut catalog = Catalog::new(dirs(), roots());
+        let row = running(
+            &mut catalog,
+            &[],
+            &[
+                window("1", "omn-settings"),
+                window("2", "other"),
+                window("3", "OMN-SETTINGS.desktop"),
+            ],
+            &BTreeMap::new(),
+        );
+        let ids: Vec<&str> = row.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids, ["other"], "the settings window belongs to the cog");
     }
 
     #[test]

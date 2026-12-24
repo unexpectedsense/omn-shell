@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use rune::{ExclusiveZone, OverlayHandle, WindowBackdrop};
 
-use crate::apps::Entry;
+use crate::apps::{Entry, launch};
 use crate::apps::running::{self, Catalog};
 use crate::dock::Dock;
 use crate::dock::config::Config;
@@ -38,15 +38,24 @@ pub(crate) struct Layout {
 /// floor keeps every size legal while the dock is hidden — a hidden dock may have no surface at
 /// all — and the push resizes it before the show that makes one.
 pub(crate) fn layout(config: &Config, row_len: usize, windows: &[Window]) -> Layout {
-    let items = config
-        .pinned
-        .len()
-        .max(row_len)
-        .max(crate::dock::layout::ITEMS_MIN);
+    // A lone settings window is shown by the synthetic cog and its dot, not by an app slot; keep
+    // the row empty so no phantom app icon sits beside the separator.
+    let settings_only = config.pinned.is_empty()
+        && row_len == 0
+        && windows.iter().any(launch::is_settings_window);
+    let items = if settings_only {
+        0
+    } else {
+        config
+            .pinned
+            .len()
+            .max(row_len)
+            .max(crate::dock::layout::ITEMS_MIN)
+    };
     // An empty hidden surface keeps the one-item floor as a pinned phantom, so the hidden size
     // matches the one-pinned row it grows from; once real content exists the first `pinned`
     // slots are the pins and the rest are dynamic running apps.
-    let pinned = if config.pinned.is_empty() && row_len == 0 {
+    let pinned = if config.pinned.is_empty() && row_len == 0 && !settings_only {
         items
     } else {
         config.pinned.len().min(items)
@@ -647,6 +656,15 @@ mod tests {
         let one = layout(&config, 1, &[window("1", "a")]);
         assert!(one.shown);
         assert!(one.geometry.surface_w() < three.geometry.surface_w());
+    }
+
+
+    #[test]
+    fn a_lone_settings_window_shows_the_dock_without_a_phantom_app_slot() {
+        let lay = layout(&Config::default(), 0, &[window("1", "omn-settings")]);
+        assert!(lay.shown, "the settings window is content");
+        assert_eq!(lay.geometry.items, 0, "no phantom app slot beside the cog");
+        assert_eq!(lay.geometry.pinned, 0);
     }
 
     #[test]

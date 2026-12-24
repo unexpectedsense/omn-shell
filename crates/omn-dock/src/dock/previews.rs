@@ -18,7 +18,7 @@
 //!
 //! ```sh
 //! cargo run -p omn-dock -- --scene dock-dark --snap /tmp/dock-dark.png \
-//!   --size 665.848x108.23232 --scale 2 --theme dark --at 1.0
+//!   --size 621.848x108.23232 --scale 2 --theme dark --at 1.0
 //! ```
 
 use super::layout::Geometry;
@@ -60,7 +60,7 @@ fn scene(s: &mut Dock, icon: f32, items: usize, mode: Magnify, focus: Option<usi
 }
 
 /// A fixed row with explicit pinned/dynamic counts, the separator label and no focus, for the
-/// separator/OMN cells.
+/// separator/label cells.
 fn separator_scene(s: &mut Dock, pinned: usize, dynamic: usize, label: &str) {
     let items = pinned + dynamic;
     let g = Geometry::from_icon_size(24.0, Anchor::Center.ambient())
@@ -78,11 +78,11 @@ fn separator_scene(s: &mut Dock, pinned: usize, dynamic: usize, label: &str) {
 }
 
 fn dock_separator(s: &mut Dock) {
-    separator_scene(s, 3, 4, "OMN");
+    separator_scene(s, 3, 4, "tools");
 }
 
 fn dock_separator_pins(s: &mut Dock) {
-    separator_scene(s, 3, 0, "OMN");
+    separator_scene(s, 3, 0, "tools");
 }
 
 fn dock_separator_empty(s: &mut Dock) {
