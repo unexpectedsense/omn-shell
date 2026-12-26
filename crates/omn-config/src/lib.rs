@@ -11,6 +11,7 @@ pub mod effects;
 pub mod files;
 pub mod lang;
 pub mod monitors;
+pub mod profiles;
 
 pub use edit::set_path;
 pub use effects::{
@@ -18,3 +19,4 @@ pub use effects::{
 };
 pub use files::{read_or_default, write_atomic};
 pub use monitors::{Mode, Monitors};
+pub use profiles::{EffectProfile, ProfileError, ProfileStore};
