@@ -19,6 +19,15 @@ accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "efd
 accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "efdfd97e11b2c22120014f495cb4ef3c198f9719" }
 accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "efdfd97e11b2c22120014f495cb4ef3c198f9719" }
 
+# Paired performance runs: release optimisations without LTO, matching Rune's own `perf` profile.
+[profile.perf]
+inherits = "release"
+opt-level = 3
+codegen-units = 16
+lto = false
+debug = false
+incremental = false
+
 # Rune's shared lints, inherited by every member.
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

@@ -66,8 +66,10 @@ impl Anchor {
     }
 }
 
-/// The entry easing: the AGS `lerpIn 0.4` at 60 Hz reaches 90 % in 75 ms and 99 % in 150 ms.
-/// TODO(tune): replace the 99 % figure with the measured curve once the dock runs on hardware.
+/// The entry easing: 150 ms `EASE_OUT` (`cubic-bezier(0, 0, .58, 1)`), which reaches 90 % at
+/// 111 ms and 99 % at 139 ms. On live 30-app runs at 60 Hz the row crossed 90 % after 6–7 frames
+/// (100–117 ms) and 99 % after 7–8 frames (117–150 ms); the nested 344 ms expansion settles
+/// later. Measured with a real pointer in `design/2026-12-26-dock-30-apps.md`.
 pub(crate) fn anim_in() -> rune::Anim {
     rune::Anim::new(rune::Curve::tween(ENTRY_SECONDS, rune::Easing::EASE_OUT))
 }
@@ -91,8 +93,9 @@ pub(crate) struct Timing {
 }
 
 impl Timing {
-    /// The default exit: 120 ms of grace, then 150/200 ms to rest. Measured from the pointer
-    /// leaving to 90 % of the descent is well under the 300 ms target (see `dock::tests`).
+    /// The default exit: 120 ms of grace, then 150/200 ms to rest. Real-pointer 30-app runs
+    /// measured the grace at 117-133 ms, 90 % of the descent 233-250 ms after leaving and full
+    /// rest by about 300 ms (`design/2026-12-26-dock-30-apps.md`).
     pub(crate) const DEFAULT: Self = Self {
         exit_delay: 0.120,
         out: 0.150,

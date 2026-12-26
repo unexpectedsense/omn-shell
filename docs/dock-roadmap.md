@@ -374,7 +374,7 @@ Depends on: step 4.
 
 Depends on: steps 1, 4 and 5.
 
-### [ ] Step 7 — Tune against 30 apps
+### [x] Step 7 — Tune against 30 apps
 
 - A full row of 30 entries as the AGS reference ships it: 28 pinned apps plus two extra items
   (`design/2026-12-11-dock-spike.md:329-332`). If the Settings and Cookies question below is
@@ -700,30 +700,18 @@ stays tracked in `TODO.md` under "other window managers".
 
 ## Pending from the spike
 
-These are known gaps in what ships today. Steps 0, 1, 2 and 7 close them; the blur check needs a
-live session, at step 7 or the step 9 parity run. Until then they are written here so they are not
-mistaken for finished work.
+These are known gaps in what ships today. Steps 0, 1, 2 and 7 closed their entries; the remaining
+ones are written here so they are not mistaken for finished work.
 
-- **The sticky exit is only measured internally.** The input band stays armed for 120 ms after the
-  pointer leaves, so a re-entry in the headroom does not restart from rest
-  (`crates/omn-dock/src/dock/mod.rs:70-88`). Every number so far comes from the internal sweep;
-  no real pointer has crossed the dock. `timing.exit_delay`, `timing.out` and `timing.base_out`
-  in `dock.jsonc` are the knobs, and step 7 has to re-measure the grace with a pointer and a
-  30-entry row.
-- **The sweep cost is a two-display worst case.** 60 fps on both displays and 37.5 % of one core,
-  0.00 % idle; the per-frame cost is mostly fixed, so 5 → 30 items costs 1.9x and a 4x wider
-  surface. In real use only the dock under the pointer animates and the other display rests, so
-  the reported number is not a live one. The sweep also drives both docks at once by design
-  (`design/2026-12-11-dock-spike.md:617-650`).
-- **Blur has never been seen against a wallpaper.** `style.glass` and `style.blur` paint
-  the same fill; blur adds Rune's `ext_background_effect_v1` request, and niri only applies it to a
-  namespace whose `layer-rule` sets `blur true`. The rule for `omn-dock` is documented and **not
-  applied** (`design/2026-12-11-dock-spike.md:674-701`). A headless frame has no compositor behind
-  it, so `dock-glass` and `dock-blur` are byte-identical and prove the fill, not the blur.
+- **Blur against a wallpaper is not visually confirmed yet.** The step-7 full-row runs checked the
+  glass, compositor-blur and simulated fills for geometry, CPU and frame cadence, and
+  `WAYLAND_DEBUG=client` shows Rune's `ext_background_effect_v1` `set_blur_region` request for the
+  compositor paths. niri only applies it to a namespace whose `layer-rule` sets `blur true`; the
+  `omn-dock` rule is documented and **not applied** to the user's config
+  (`design/2026-12-11-dock-spike.md:674-701`). The live visual check belongs to the step-9 parity
+  run; a headless frame only proves the fill, not the blur.
 - **`TODO(icons)`** in `design/2026-12-11-dock-spike.md:456` — `INK_RATIO` and glyph
   normalisation wait for the real icon pass.
-- **`TODO(tune)`** in `crates/omn-dock/src/dock/mod.rs:56` — the "99 % in 150 ms" entry figure is
-  AGS's curve, not a measurement of this dock.
 
 ## Not yet decided
 
