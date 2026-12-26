@@ -1,12 +1,12 @@
 //! The settings window's drawing: the glass card, the sidebar and the Bar/Dock pages.
 
-use omn_config::Mode;
+use omn_config::{EffectMode, Mode, SurfaceEffects};
 use rune::{
-    Align, Color, Cursor, Cx, El, Family, HasPopup, Key, KeyEvent, Mods, ScrollSpec, Side, Spring,
-    SystemMaterial, TextStyle, Tx, WindowBackdrop, col, el, row, text,
+    Align, Color, Cursor, Cx, Drag, El, Family, HasPopup, Key, KeyEvent, Mods, Phase, ScrollSpec,
+    Side, Spring, SystemMaterial, TextStyle, Tx, WindowBackdrop, col, el, row, text, text_input,
 };
 
-use crate::app::{App, LangChoice, MonitorRow, Page, SIDEBAR_W};
+use crate::app::{App, EffectSurface, LangChoice, MonitorRow, Page, SIDEBAR_W};
 use crate::icons::{self, SidebarIcon};
 use crate::theme::{self, Colors};
 
@@ -79,6 +79,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
         )
         .child(nav_row(s, &c, Page::Bar, "Bar", "nav-bar"))
         .child(nav_row(s, &c, Page::Dock, "Dock", "nav-dock"))
+        .child(nav_row(s, &c, Page::Effects, "Effects", "nav-effects"))
         .child(nav_row(s, &c, Page::Lens, "Lens", "nav-lens"))
         .child(el().grow(1.0));
 
@@ -95,6 +96,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     match s.page {
         Page::Dock => content = content.child(dock_page(s, &c)),
         Page::Bar => content = content.child(bar_page(s, &c)),
+        Page::Effects => content = content.child(effects_page(s, &c, blur)),
         Page::Lens => content = content.child(lens_page(&c)),
     }
     if let Some(error) = &s.error {
@@ -134,6 +136,7 @@ fn header(s: &App, c: &Colors) -> El {
     let title = match s.page {
         Page::Bar => "Bar",
         Page::Dock => "Dock",
+        Page::Effects => "Effects",
         Page::Lens => "Lens",
     };
     let close = row()
@@ -168,6 +171,7 @@ fn nav_row(s: &App, c: &Colors, page: Page, label: &str, key: &str) -> El {
     let icon = match page {
         Page::Bar => SidebarIcon::Bar,
         Page::Dock => SidebarIcon::Dock,
+        Page::Effects => SidebarIcon::Effects,
         Page::Lens => SidebarIcon::Lens,
     };
     let mut item = row()
@@ -745,6 +749,509 @@ fn language_option(choice: LangChoice, index: usize, total: usize, c: &Colors) -
     .child(right)
 }
 
+#[derive(Clone, Copy)]
+enum SliderField {
+    Opacity,
+    Border,
+    Blur,
+    Frost,
+}
+
+impl SliderField {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Opacity => "opacity",
+            Self::Border => "border",
+            Self::Blur => "blur",
+            Self::Frost => "frost",
+        }
+    }
+
+    fn visible_label(self) -> &'static str {
+        match self {
+            Self::Opacity => "Opacity",
+            Self::Border => "Border",
+            Self::Blur => "Blur sigma",
+            Self::Frost => "Frost",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Opacity => "opacity",
+            Self::Border => "border",
+            Self::Blur => "blur sigma",
+            Self::Frost => "frost",
+        }
+    }
+
+    fn min(self) -> f32 {
+        match self {
+            Self::Opacity => 0.05,
+            Self::Border => 0.0,
+            Self::Blur => 0.0,
+            Self::Frost => 0.0,
+        }
+    }
+
+    fn max(self) -> f32 {
+        match self {
+            Self::Opacity => 1.0,
+            Self::Border => 4.0,
+            Self::Blur => 80.0,
+            Self::Frost => 1.0,
+        }
+    }
+
+    fn step(self) -> f32 {
+        match self {
+            Self::Opacity | Self::Frost => 0.01,
+            Self::Border => 0.1,
+            Self::Blur => 1.0,
+        }
+    }
+
+    fn get(self, surface: SurfaceEffects) -> f32 {
+        match self {
+            Self::Opacity => surface.opacity,
+            Self::Border => surface.border,
+            Self::Blur => surface.blur_sigma,
+            Self::Frost => surface.frost,
+        }
+    }
+
+    fn set(self, surface: &mut SurfaceEffects, value: f32) {
+        match self {
+            Self::Opacity => surface.opacity = value,
+            Self::Border => surface.border = value,
+            Self::Blur => surface.blur_sigma = value,
+            Self::Frost => surface.frost = value,
+        }
+    }
+
+    fn format(self, value: f32) -> String {
+        match self {
+            Self::Opacity | Self::Frost => format!("{:.0}%", value * 100.0),
+            Self::Border => format!("{:.1} pt", value),
+            Self::Blur => format!("{:.0} pt", value),
+        }
+    }
+
+    fn fraction(self, value: f32) -> f32 {
+        ((value - self.min()) / (self.max() - self.min())).clamp(0.0, 1.0)
+    }
+}
+
+fn snap_step(value: f32, min: f32, max: f32, step: f32) -> f32 {
+    let clamped = value.clamp(min, max);
+    let steps = ((clamped - min) / step).round();
+    let snapped = (min + steps * step).clamp(min, max);
+    (snapped * 1000.0).round() / 1000.0
+}
+
+fn effects_page(s: &App, c: &Colors, blur: bool) -> El {
+    let capability = if blur {
+        "Compositor blur: available"
+    } else {
+        "Compositor blur: unavailable"
+    };
+    let mut body = col()
+        .key("effects-body")
+        .w_full()
+        .gap(8.0)
+        .child(
+            text(capability)
+                .key("effects-capability")
+                .font(HINT)
+                .color(if blur { c.muted } else { c.error_text }),
+        );
+    for surface in [EffectSurface::Bar, EffectSurface::Popups, EffectSurface::Dock] {
+        body = body
+            .child(section_label(surface.label(), c))
+            .child(surface_card(s, surface, c));
+    }
+    body = body
+        .child(section_label("Profiles", c))
+        .child(profiles_card(s, c));
+    col()
+        .key("effects-page")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(
+            col()
+                .key("effects-scroll")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec { stick_bottom: false })
+                .scroll_edge_fade(12.0)
+                .scroll_margin(12.0)
+                .child(body),
+        )
+}
+
+fn surface_card(s: &App, surface: EffectSurface, c: &Colors) -> El {
+    let surface_value = s.surface_effects(surface);
+    let mut modes = row().w_full().gap(2.0);
+    for (mode, label) in [
+        (EffectMode::Auto, "Auto"),
+        (EffectMode::Compositor, "Compositor"),
+        (EffectMode::Simulated, "Simulated"),
+        (EffectMode::Opaque, "Opaque"),
+    ] {
+        let key = format!("effects-{}-mode-{}", surface.key(), mode.as_str());
+        let accessible = format!("{} mode {label}", surface.label());
+        modes = modes.child(mode_button(
+            &key,
+            &accessible,
+            label,
+            surface_value.mode == mode,
+            c,
+            move |state: &mut App| {
+                let mut value = state.surface_effects(surface);
+                value.mode = mode;
+                state.set_surface_effects(surface, value);
+            },
+        ));
+    }
+    let mut content = col().w_full().gap(4.0).child(modes);
+    for field in [
+        SliderField::Opacity,
+        SliderField::Border,
+        SliderField::Blur,
+        SliderField::Frost,
+    ] {
+        content = content.child(slider_row(
+            surface,
+            field,
+            field.get(surface_value),
+            c,
+        ));
+    }
+    tile(content, c)
+}
+
+fn mode_button(
+    key: &str,
+    label: &str,
+    visible: &str,
+    checked: bool,
+    c: &Colors,
+    action: impl Fn(&mut App) + 'static,
+) -> El {
+    let mut item = row()
+        .key(key)
+        .grow(1.0)
+        .h(24.0)
+        .radius(theme::NAV_RADIUS)
+        .items_center()
+        .justify_center()
+        .hit()
+        .cursor(Cursor::Pointer)
+        .focusable(true)
+        .focus_ring(1.5, 1.0, c.accent)
+        .role("radio")
+        .label(label)
+        .checked(checked)
+        .on_press(action);
+    if checked {
+        item = item.fill(c.row_selected);
+    } else {
+        item = item.hover(c.row_hover);
+    }
+    item.child(
+        text(visible)
+            .font(if checked { SWITCH_LABEL } else { NAV_IDLE })
+            .color(if checked { c.heading } else { c.text })
+            .a11y_hidden(),
+    )
+}
+
+fn slider_row(surface: EffectSurface, field: SliderField, value: f32, c: &Colors) -> El {
+    let key = format!("effects-{}-{}", surface.key(), field.key());
+    let accessible = format!("{} {}", surface.label(), field.label());
+    let slider = slider_widget(&key, &accessible, value, field, surface, c);
+    row()
+        .w_full()
+        .h(22.0)
+        .gap(8.0)
+        .items_center()
+        .child(
+            text(field.visible_label())
+                .font(SMALL)
+                .color(c.text)
+                .w(74.0)
+                .a11y_hidden(),
+        )
+        .child(slider)
+        .child(
+            text(field.format(value))
+                .font(SMALL)
+                .color(c.muted)
+                .w(42.0)
+                .align(Align::End)
+                .a11y_hidden(),
+        )
+}
+
+fn slider_widget(
+    key: &str,
+    label: &str,
+    value: f32,
+    field: SliderField,
+    surface: EffectSurface,
+    c: &Colors,
+) -> El {
+    let min = field.min();
+    let max = field.max();
+    let step = field.step();
+    let fraction = field.fraction(value);
+    let fill_grow = fraction.max(0.0001);
+    let rest_grow = (1.0 - fraction).max(0.0001);
+    let track = row()
+        .grow(1.0)
+        .h(4.0)
+        .gap(0.0)
+        .child(
+            el()
+                .h(4.0)
+                .grow(fill_grow)
+                .radius(2.0)
+                .fill(c.accent),
+        )
+        .child(
+            el()
+                .h(4.0)
+                .grow(rest_grow)
+                .radius(2.0)
+                .fill(c.track_off),
+        );
+    let knob = el()
+        .w(10.0)
+        .h(10.0)
+        .radius(5.0)
+        .fill(c.accent)
+        .border(1.0, c.track_border);
+    row()
+        .key(key)
+        .role("slider")
+        .label(label)
+        .grow(1.0)
+        .h(16.0)
+        .gap(6.0)
+        .items_center()
+        .hit()
+        .cursor(Cursor::Pointer)
+        .focusable(true)
+        .focus_ring(1.5, 2.0, c.accent)
+        .range_value(f64::from(value), f64::from(min), f64::from(max))
+        .range_step(f64::from(step))
+        .a11y_value(field.format(value))
+        .on_drag(move |state: &mut App, d: &mut Drag, _tx: &mut Tx| match d.phase {
+            Phase::Down | Phase::Move => {
+                let width = d.w.max(1.0);
+                let fraction = (d.x / width).clamp(0.0, 1.0);
+                let raw = min + fraction * (max - min);
+                let next = snap_step(raw, min, max, step);
+                let mut surface_value = state.surface_effects(surface);
+                field.set(&mut surface_value, next);
+                state.preview_surface_effects(surface, surface_value);
+            }
+            Phase::Up => state.commit_effects(),
+        })
+        .on_step(move |state: &mut App, delta: i32, _tx: &mut Tx| {
+            let current = field.get(state.surface_effects(surface));
+            let next = snap_step(current + delta as f32 * step, min, max, step);
+            let mut surface_value = state.surface_effects(surface);
+            field.set(&mut surface_value, next);
+            state.set_surface_effects(surface, surface_value);
+        })
+        .on_set_value(move |state: &mut App, value: f64, _tx: &mut Tx| {
+            let next = snap_step(value as f32, min, max, step);
+            let mut surface_value = state.surface_effects(surface);
+            field.set(&mut surface_value, next);
+            state.set_surface_effects(surface, surface_value);
+        })
+        .child(track)
+        .child(knob)
+}
+
+fn profiles_card(s: &App, c: &Colors) -> El {
+    let active = s.profiles.active.as_deref();
+    let active_name = active.unwrap_or("None");
+    let active_row = row()
+        .key("profile-active")
+        .role("status")
+        .w_full()
+        .h(20.0)
+        .items_center()
+        .justify_between()
+        .label(format!("Active profile: {active_name}"))
+        .child(
+            text("Active profile")
+                .font(SMALL)
+                .color(c.muted)
+                .a11y_hidden(),
+        )
+        .child(
+            text(active_name)
+                .font(if active.is_some() { LABEL } else { SMALL })
+                .color(if active.is_some() {
+                    c.heading
+                } else {
+                    c.muted
+                })
+                .a11y_hidden(),
+        );
+    let field = text_input(&s.profile_name, VALUE)
+        .key("profile-name")
+        .single_line()
+        .label("Profile name")
+        .placeholder("Profile name", c.muted.alpha(0.7))
+        .h(28.0)
+        .grow(1.0)
+        .px(8.0)
+        .radius(theme::TILE_RADIUS)
+        .fill(c.tile_fill)
+        .border(1.0, c.tile_border)
+        .color(c.text)
+        .on_edit(|state: &mut App| &mut state.profile_name);
+    let actions = row()
+        .w_full()
+        .gap(6.0)
+        .child(text_button(
+            "profile-save",
+            "Save profile",
+            "Save",
+            true,
+            c,
+            |state| state.save_profile(),
+        ))
+        .child(text_button(
+            "profile-update",
+            "Update profile",
+            "Update",
+            active.is_some(),
+            c,
+            |state| state.update_profile(),
+        ))
+        .child(text_button(
+            "profile-unapply",
+            "Unapply profile",
+            "Unapply",
+            active.is_some(),
+            c,
+            |state| state.unapply_profile(),
+        ));
+    let mut list = col().w_full().gap(2.0);
+    if s.profiles.profiles.is_empty() {
+        list = list.child(
+            text("No saved profiles.")
+                .key("profiles-empty")
+                .font(SMALL)
+                .color(c.muted),
+        );
+    }
+    for profile in &s.profiles.profiles {
+        let name = profile.name.clone();
+        let is_active = active == Some(profile.name.as_str());
+        let apply_name = name.clone();
+        let delete_name = name.clone();
+        let mut item = row()
+            .key(format!("profile-row-{name}"))
+            .w_full()
+            .h(26.0)
+            .items_center()
+            .gap(6.0)
+            .child(
+                text(name.clone())
+                    .font(if is_active { LABEL } else { NAV_IDLE })
+                    .color(if is_active { c.heading } else { c.text })
+                    .grow(1.0),
+            );
+        if is_active {
+            item = item.child(text("Active").font(SMALL).color(c.accent));
+        }
+        item = item
+            .child(text_button(
+                &format!("profile-apply-{name}"),
+                &format!("Apply {name}"),
+                "Apply",
+                true,
+                c,
+                move |state| state.apply_profile(&apply_name),
+            ))
+            .child(text_button(
+                &format!("profile-delete-{name}"),
+                &format!("Delete {name}"),
+                "Delete",
+                !is_active,
+                c,
+                move |state| state.delete_profile(&delete_name),
+            ));
+        list = list.child(item);
+    }
+    let mut content = col()
+        .w_full()
+        .gap(5.0)
+        .child(active_row)
+        .child(field)
+        .child(actions)
+        .child(list);
+    if active.is_some() {
+        content = content.child(
+            text("Unapply the active profile before deleting it.")
+                .key("profile-delete-hint")
+                .font(SMALL)
+                .color(c.muted),
+        );
+    }
+    tile(content, c)
+}
+
+fn text_button(
+    key: &str,
+    label: &str,
+    visible: &str,
+    enabled: bool,
+    c: &Colors,
+    action: impl Fn(&mut App) + 'static,
+) -> El {
+    let mut button = row()
+        .key(key)
+        .h(24.0)
+        .px(9.0)
+        .items_center()
+        .justify_center()
+        .radius(theme::NAV_RADIUS)
+        .role("button")
+        .label(label)
+        .child(
+            text(visible)
+                .font(SWITCH_LABEL)
+                .color(if enabled { c.text } else { c.muted })
+                .a11y_hidden(),
+        );
+    if enabled {
+        button = button
+            .hit()
+            .cursor(Cursor::Pointer)
+            .focusable(true)
+            .focus_ring(1.5, 1.0, c.accent)
+            .hover(c.row_hover)
+            .fill(c.tile_fill)
+            .border(1.0, c.track_border)
+            .on_press(action);
+    } else {
+        button = button
+            .disabled(true)
+            .fill(c.track_off)
+            .border(1.0, c.track_border.alpha(0.5));
+    }
+    button
+}
+
 fn lens_page(c: &Colors) -> El {
     col()
         .key("lens-page")
@@ -780,13 +1287,16 @@ fn error_banner(message: &str, c: &Colors) -> El {
 
 #[cfg(test)]
 mod tests {
-    use omn_config::Monitors;
+    use std::sync::mpsc;
+
     use omn_config::lang::CatalogMeta;
+    use omn_config::{EffectMode, Effects, Monitors};
     use rune::{Env, Key, KeyEvent, Mods, Runtime, WheelEvent};
     use serde_json::Value;
 
     use super::*;
     use crate::app::{DisplayInfo, Page};
+    use crate::worker::Job;
 
     fn catalog(code: &str, name: &str) -> CatalogMeta {
         CatalogMeta {
@@ -868,6 +1378,7 @@ mod tests {
         key: Option<String>,
         bounds: Option<[f32; 4]>,
         scroll: Option<[f32; 3]>,
+        range: Option<[f64; 4]>,
     }
 
     fn f32_list<const N: usize>(value: Option<&Value>) -> Option<[f32; N]> {
@@ -878,6 +1389,18 @@ mod tests {
         let mut out = [0.0; N];
         for (slot, item) in out.iter_mut().zip(array) {
             *slot = item.as_f64()? as f32;
+        }
+        Some(out)
+    }
+
+    fn f64_list<const N: usize>(value: Option<&Value>) -> Option<[f64; N]> {
+        let array = value.and_then(Value::as_array)?;
+        if array.len() != N {
+            return None;
+        }
+        let mut out = [0.0; N];
+        for (slot, item) in out.iter_mut().zip(array) {
+            *slot = item.as_f64()?;
         }
         Some(out)
     }
@@ -951,6 +1474,7 @@ mod tests {
         let position = tree.get("position").and_then(Value::as_u64);
         let bounds = f32_list::<4>(tree.get("bounds"));
         let scroll = f32_list::<3>(tree.get("scroll"));
+        let range = f64_list::<4>(tree.get("range"));
         out.push(Node {
             role,
             name,
@@ -966,6 +1490,7 @@ mod tests {
             key,
             bounds,
             scroll,
+            range,
         });
         if let Some(children) = tree.get("children").and_then(Value::as_array) {
             for child in children {
@@ -1028,6 +1553,22 @@ mod tests {
         click_at(rt, x, y);
     }
 
+    fn reveal(rt: &mut Runtime<App>, key: &str) {
+        let target = key.to_owned();
+        rt.update(|_, tx| tx.scroll_key_center_at(target, 180.0));
+        rt.frame(0.0);
+        let (rect, _) = rt
+            .presented(&key)
+            .unwrap_or_else(|| panic!("no presented element with key {key:?}"));
+        assert!(rect[1] >= 0.0 && rect[1] + rect[3] <= crate::app::HEIGHT, "{key:?} not visible: {rect:?}");
+    }
+
+    fn effects_state() -> App {
+        let mut state = app();
+        state.page = Page::Effects;
+        state
+    }
+
     fn focused_key(rt: &Runtime<App>) -> Option<String> {
         rt.elements()
             .into_iter()
@@ -1077,21 +1618,23 @@ mod tests {
         let nodes = tree(&rt);
         let bar = find(&nodes, "radio-button", "Bar");
         let dock = find(&nodes, "radio-button", "Dock");
+        let effects = find(&nodes, "radio-button", "Effects");
         let lens = find(&nodes, "radio-button", "Lens");
         assert!(bar.key.as_deref() == Some("nav-bar"));
         assert!(dock.key.as_deref() == Some("nav-dock"));
+        assert!(effects.key.as_deref() == Some("nav-effects"));
         assert!(lens.key.as_deref() == Some("nav-lens"));
         assert_eq!(bar.checked, Some(false));
         assert_eq!(dock.checked, Some(true));
+        assert_eq!(effects.checked, Some(false));
         assert_eq!(lens.checked, Some(false));
-        let positions: Vec<&str> = nodes
-            .iter()
-            .filter_map(|node| node.name.as_deref())
-            .collect();
-        let bar_at = positions.iter().position(|name| *name == "Bar").unwrap();
-        let dock_at = positions.iter().position(|name| *name == "Dock").unwrap();
-        let lens_at = positions.iter().position(|name| *name == "Lens").unwrap();
-        assert!(bar_at < dock_at && dock_at < lens_at, "sidebar order Bar, Dock, Lens");
+        let at = |key: &str| nodes.iter().position(|node| node.key.as_deref() == Some(key)).unwrap();
+        assert!(
+            at("nav-bar") < at("nav-dock")
+                && at("nav-dock") < at("nav-effects")
+                && at("nav-effects") < at("nav-lens"),
+            "sidebar order Bar, Dock, Effects, Lens"
+        );
         let all = names(&rt);
         for expected in ["Monitors", "All monitors", "Selected monitors"] {
             assert!(all.iter().any(|name| name == expected), "{all:?}");
@@ -1852,4 +2395,288 @@ mod tests {
             "{alert:?}"
         );
     }
+    #[test]
+    fn effects_page_lists_surfaces_profiles_and_backdrop_capability() {
+        let mut rt = runtime(app());
+        click(&mut rt, "nav-effects");
+        assert_eq!(rt.state.page, Page::Effects);
+        let nodes = tree(&rt);
+        let at = |key: &str| {
+            nodes
+                .iter()
+                .position(|node| node.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing {key}"))
+        };
+        assert!(
+            at("nav-bar") < at("nav-dock")
+                && at("nav-dock") < at("nav-effects")
+                && at("nav-effects") < at("nav-lens")
+        );
+        let all = names(&rt);
+        assert!(
+            all.iter().any(|name| name == "Compositor blur: unavailable"),
+            "{all:?}"
+        );
+        for (surface, title, default_mode) in [
+            ("bar", "Bar", "auto"),
+            ("popups", "Popups", "auto"),
+            ("dock", "Dock", "opaque"),
+        ] {
+            for (mode, mode_title) in [
+                ("auto", "Auto"),
+                ("compositor", "Compositor"),
+                ("simulated", "Simulated"),
+                ("opaque", "Opaque"),
+            ] {
+                let key = format!("effects-{surface}-mode-{mode}");
+                let node = by_key(&nodes, &key);
+                assert_eq!(node.role, "radio-button", "{key}");
+                assert_eq!(node.checked, Some(mode == default_mode), "{key}");
+                assert_eq!(
+                    node.name.as_deref(),
+                    Some(format!("{title} mode {mode_title}").as_str()),
+                    "{key}"
+                );
+            }
+            let surface_effects = match surface {
+                "bar" => omn_config::SurfaceEffects::bar_defaults(),
+                "popups" => omn_config::SurfaceEffects::popups_defaults(),
+                _ => omn_config::SurfaceEffects::dock_defaults(),
+            };
+            for (field, label, value, min, max) in [
+                ("opacity", "opacity", surface_effects.opacity, 0.05, 1.0),
+                ("border", "border", surface_effects.border, 0.0, 4.0),
+                ("blur", "blur sigma", surface_effects.blur_sigma, 0.0, 80.0),
+                ("frost", "frost", surface_effects.frost, 0.0, 1.0),
+            ] {
+                let key = format!("effects-{surface}-{field}");
+                let node = by_key(&nodes, &key);
+                assert_eq!(node.role, "slider", "{key}");
+                assert_eq!(
+                    node.name.as_deref(),
+                    Some(format!("{title} {label}").as_str()),
+                    "{key}"
+                );
+                let range = node.range.unwrap_or_else(|| panic!("{key} reports a range"));
+                assert!((range[0] as f32 - value).abs() < 1e-4, "{key}: {range:?}");
+                assert!((range[1] - min).abs() < 1e-4, "{key}: {range:?}");
+                assert!((range[2] - max).abs() < 1e-4, "{key}: {range:?}");
+            }
+        }
+        let active = by_key(&nodes, "profile-active");
+        assert_eq!(active.name.as_deref(), Some("Active profile: None"));
+        let name = by_key(&nodes, "profile-name");
+        assert_eq!(name.role, "text-input");
+        assert_eq!(name.name.as_deref(), Some("Profile name"));
+        let save = by_key(&nodes, "profile-save");
+        assert_eq!((save.role.as_str(), save.name.as_deref()), ("button", Some("Save profile")));
+        assert!(!save.disabled);
+        let update = by_key(&nodes, "profile-update");
+        assert_eq!((update.role.as_str(), update.name.as_deref()), ("button", Some("Update profile")));
+        assert!(update.disabled);
+        let unapply = by_key(&nodes, "profile-unapply");
+        assert_eq!(
+            (unapply.role.as_str(), unapply.name.as_deref()),
+            ("button", Some("Unapply profile"))
+        );
+        assert!(unapply.disabled);
+
+        rt.set_window_backdrop_supported(WindowBackdrop::Blur, true);
+        rt.frame(0.0);
+        let all = names(&rt);
+        assert!(all.iter().any(|name| name == "Compositor blur: available"), "{all:?}");
+        assert!(!all.iter().any(|name| name == "Compositor blur: unavailable"));
+    }
+
+    #[test]
+    fn effects_mode_controls_and_slider_update_state_and_queue_jobs() {
+        let mut state = effects_state();
+        let (sender, receiver) = mpsc::channel();
+        state.attach_worker(sender);
+        let mut rt = runtime(state);
+
+        reveal(&mut rt, "effects-bar-mode-simulated");
+        click(&mut rt, "effects-bar-mode-simulated");
+        assert_eq!(rt.state.effects.bar.mode, EffectMode::Simulated);
+        assert!(rt.state.bar_glass);
+        let nodes = tree(&rt);
+        assert_eq!(by_key(&nodes, "effects-bar-mode-simulated").checked, Some(true));
+        assert_eq!(by_key(&nodes, "effects-bar-mode-auto").checked, Some(false));
+        match receiver.try_recv().expect("bar mode job") {
+            Job::Effects { generation, effects } => {
+                assert_eq!(generation, 1);
+                assert_eq!(effects.bar.mode, EffectMode::Simulated);
+            }
+            other => panic!("unexpected job: {other:?}"),
+        }
+
+        reveal(&mut rt, "effects-dock-mode-simulated");
+        click(&mut rt, "effects-dock-mode-simulated");
+        assert_eq!(rt.state.effects.dock.mode, EffectMode::Simulated);
+        assert!(rt.state.glass, "a non-opaque dock mode mirrors the glass switch");
+        assert!(matches!(
+            receiver.try_recv().unwrap(),
+            Job::Effects { generation: 2, effects } if effects.dock.mode == EffectMode::Simulated
+        ));
+
+        reveal(&mut rt, "effects-bar-mode-opaque");
+        click(&mut rt, "effects-bar-mode-opaque");
+        assert_eq!(rt.state.effects.bar.mode, EffectMode::Opaque);
+        assert!(!rt.state.bar_glass);
+        assert!(matches!(
+            receiver.try_recv().unwrap(),
+            Job::Effects { generation: 3, effects } if effects.bar.mode == EffectMode::Opaque
+        ));
+
+        reveal(&mut rt, "effects-bar-opacity");
+        let (rect, _) = rt.presented("effects-bar-opacity").unwrap();
+        let x = rect[0] + rect[2] * 0.75;
+        let y = rect[1] + rect[3] / 2.0;
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.frame(1.0 / 60.0);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+        let opacity = rt.state.effects.bar.opacity;
+        assert!(
+            (opacity - 0.7625).abs() < 0.03,
+            "clicking three quarters along sets opacity near 0.76, got {opacity}"
+        );
+        assert!(matches!(
+            receiver.try_recv().expect("slider release queues one job"),
+            Job::Effects { effects, .. } if (effects.bar.opacity - opacity).abs() < 1e-6
+        ));
+        assert!(receiver.try_recv().is_err(), "the drag preview queues no extra jobs");
+        let nodes = tree(&rt);
+        let range = by_key(&nodes, "effects-bar-opacity").range.unwrap();
+        assert!((range[0] as f32 - opacity).abs() < 1e-3, "{range:?}");
+    }
+
+    #[test]
+    fn profile_field_keyboard_editing_and_profile_buttons_drive_effect_profiles() {
+        let mut state = effects_state();
+        let (sender, receiver) = mpsc::channel();
+        state.attach_worker(sender);
+        let mut rt = runtime(state);
+
+        reveal(&mut rt, "profile-name");
+        let nodes = tree(&rt);
+        assert_eq!(by_key(&nodes, "profile-name").role, "text-input");
+        click(&mut rt, "profile-name");
+        for ch in "Night".chars() {
+            key_press(&mut rt, Key::Text(ch.to_string()));
+        }
+        assert_eq!(rt.state.profile_name.text, "Night");
+        assert_eq!(
+            by_key(&tree(&rt), "profile-name").value.as_deref(),
+            Some("Night")
+        );
+        click(&mut rt, "profile-save");
+        assert!(rt.state.error.is_none(), "{:?}", rt.state.error);
+        assert!(rt.state.profiles.profile("Night").is_some());
+        assert!(matches!(
+            receiver.try_recv().unwrap(),
+            Job::ProfileAdd { generation: 1, name, .. } if name == "Night"
+        ));
+
+        reveal(&mut rt, "profile-apply-Night");
+        let nodes = tree(&rt);
+        let apply = by_key(&nodes, "profile-apply-Night");
+        assert_eq!((apply.role.as_str(), apply.name.as_deref()), ("button", Some("Apply Night")));
+        assert!(!by_key(&nodes, "profile-delete-Night").disabled);
+        click(&mut rt, "profile-apply-Night");
+        assert_eq!(rt.state.profiles.active.as_deref(), Some("Night"));
+        assert!(matches!(
+            receiver.try_recv().unwrap(),
+            Job::ProfileApply { generation: 2, name } if name == "Night"
+        ));
+
+        reveal(&mut rt, "profile-unapply");
+        let nodes = tree(&rt);
+        assert_eq!(
+            by_key(&nodes, "profile-active").name.as_deref(),
+            Some("Active profile: Night")
+        );
+        assert!(!by_key(&nodes, "profile-update").disabled);
+        assert!(!by_key(&nodes, "profile-unapply").disabled);
+        let delete = by_key(&nodes, "profile-delete-Night");
+        assert_eq!(
+            (delete.role.as_str(), delete.name.as_deref()),
+            ("button", Some("Delete Night"))
+        );
+        assert!(delete.disabled, "deleting the active profile is disabled");
+        let (x, y) = center(&rt, "profile-delete-Night");
+        click_at(&mut rt, x, y);
+        assert!(rt.state.profiles.profile("Night").is_some());
+        assert!(receiver.try_recv().is_err());
+
+        rt.update(|state, _| {
+            state.effects.bar.opacity = 0.8;
+        });
+        rt.frame(0.0);
+        click(&mut rt, "profile-update");
+        match receiver.try_recv().expect("update job") {
+            Job::ProfileUpdate {
+                generation,
+                name,
+                effects,
+            } => {
+                assert_eq!(generation, 3);
+                assert_eq!(name, "Night");
+                assert!((effects.bar.opacity - 0.8).abs() < 1e-6);
+            }
+            other => panic!("unexpected job: {other:?}"),
+        }
+
+        click(&mut rt, "profile-unapply");
+        assert_eq!(rt.state.profiles.active, None);
+        assert_eq!(rt.state.effects, Effects::default());
+        assert!(matches!(
+            receiver.try_recv().unwrap(),
+            Job::ProfileUnapply { generation: 4 }
+        ));
+        reveal(&mut rt, "profile-unapply");
+        let nodes = tree(&rt);
+        assert!(by_key(&nodes, "profile-unapply").disabled);
+        assert!(!by_key(&nodes, "profile-delete-Night").disabled);
+        click(&mut rt, "profile-delete-Night");
+        assert!(rt.state.profiles.profile("Night").is_none());
+        assert!(matches!(
+            receiver.try_recv().unwrap(),
+            Job::ProfileDelete { generation: 5, name } if name == "Night"
+        ));
+    }
+
+    #[test]
+    fn effects_preview_scenes_render_the_effects_page_and_profiles() {
+        for name in ["effects-default", "effects-simulated", "effects-profiles"] {
+            let scene = crate::previews::SCENES
+                .iter()
+                .find(|(scene_name, _)| *scene_name == name)
+                .unwrap_or_else(|| panic!("{name} scene is registered"));
+            let mut state = crate::previews::preview_init();
+            (scene.1)(&mut state);
+            assert_eq!(state.page, Page::Effects, "{name}");
+            if name == "effects-simulated" {
+                assert_eq!(state.effects.bar.mode, EffectMode::Simulated);
+                assert_eq!(state.effects.popups.mode, EffectMode::Simulated);
+                assert_eq!(state.effects.dock.mode, EffectMode::Simulated);
+            }
+            if name == "effects-profiles" {
+                assert_eq!(state.profiles.active.as_deref(), Some("Night"));
+                assert!(state.profiles.profile("Day").is_some());
+            }
+            let mut rt = runtime(state);
+            let nodes = tree(&rt);
+            by_key(&nodes, "effects-bar-mode-auto");
+            by_key(&nodes, "effects-dock-opacity");
+            by_key(&nodes, "profile-name");
+            by_key(&nodes, "profile-save");
+            if name == "effects-profiles" {
+                reveal(&mut rt, "profile-apply-Day");
+                assert!(by_key(&tree(&rt), "profile-delete-Night").disabled);
+            }
+        }
+    }
+
 }

@@ -1579,9 +1579,15 @@ mod tests {
         assert!(matches!(jobs[3], Job::Dots { value: false, .. }));
         assert!(matches!(jobs[4], Job::Tooltip { value: false, .. }));
         assert!(matches!(jobs[5], Job::Theme { value: true, .. }));
-        assert!(matches!(jobs[6], Job::Glass { value: true, .. }));
+        assert!(matches!(
+            jobs[6],
+            Job::Effects { effects, .. } if effects.dock.mode == omn_config::EffectMode::Auto
+        ));
         assert!(matches!(jobs[7], Job::BarTheme { value: true, .. }));
-        assert!(matches!(jobs[8], Job::BarGlass { value: false, .. }));
+        assert!(matches!(
+            jobs[8],
+            Job::Effects { effects, .. } if effects.bar.mode == omn_config::EffectMode::Opaque
+        ));
     }
 
     #[test]
@@ -1705,6 +1711,10 @@ mod tests {
         let mut state = app();
         state.choose_monitor_mode(omn_config::Mode::Selected);
         assert_eq!(state.generation, 1);
+        let mut external_effects = omn_config::Effects::default();
+        external_effects.bar.mode = omn_config::EffectMode::Opaque;
+        external_effects.popups.mode = omn_config::EffectMode::Opaque;
+        external_effects.dock.mode = omn_config::EffectMode::Auto;
         let external = DiskState {
             monitors: selected(&["DP-9"]),
             thick_borders: false,
@@ -1715,7 +1725,7 @@ mod tests {
             glass: true,
             bar_light_theme: true,
             bar_glass: false,
-            effects: omn_config::Effects::default(),
+            effects: external_effects,
             profiles: omn_config::ProfileStore::default(),
             warnings: Vec::new(),
         };

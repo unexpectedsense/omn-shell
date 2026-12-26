@@ -14,6 +14,7 @@ const STROKE: f32 = 2.0 * SLOT / GRID;
 pub(crate) enum SidebarIcon {
     Bar,
     Dock,
+    Effects,
     Lens,
 }
 
@@ -27,6 +28,9 @@ const BAR_DASH_RIGHT: &str = "M19 9h2";
 const DOCK_FRAME: &str = "M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z";
 const DOCK_TOP: &str = "M2 8h20";
 const DOCK_BOTTOM: &str = "M6 16h12";
+const EFFECTS_SPARK: &str = "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8Z";
+const EFFECTS_PLUS_V: &str = "M19 3v4";
+const EFFECTS_PLUS_H: &str = "M21 5h-4";
 const LENS_RING: &str = "M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0Z";
 const LENS_ARC: &str = "M6 12a6 6 0 0 1 6-6";
 const LENS_GLINT: &str = "M15.725 7.296h.01";
@@ -59,6 +63,10 @@ impl SidebarIcon {
                 .stroke_svg(DOCK_FRAME, STROKE, LineCap::Round, color)
                 .stroke_svg(DOCK_TOP, STROKE, LineCap::Round, color)
                 .stroke_svg(DOCK_BOTTOM, STROKE, LineCap::Round, color),
+            SidebarIcon::Effects => Shape::new()
+                .stroke_svg(EFFECTS_SPARK, STROKE, LineCap::Round, color)
+                .stroke_svg(EFFECTS_PLUS_V, STROKE, LineCap::Round, color)
+                .stroke_svg(EFFECTS_PLUS_H, STROKE, LineCap::Round, color),
             SidebarIcon::Lens => Shape::new()
                 .stroke_svg(LENS_RING, STROKE, LineCap::Round, color)
                 .stroke_svg(LENS_ARC, STROKE, LineCap::Round, color)
@@ -121,7 +129,12 @@ mod tests {
 
     #[test]
     fn both_icons_draw_something() {
-        for icon in [SidebarIcon::Bar, SidebarIcon::Dock, SidebarIcon::Lens] {
+        for icon in [
+            SidebarIcon::Bar,
+            SidebarIcon::Dock,
+            SidebarIcon::Effects,
+            SidebarIcon::Lens,
+        ] {
             assert!(!icon.shape(Color::WHITE).is_empty(), "{icon:?} drew nothing");
         }
     }

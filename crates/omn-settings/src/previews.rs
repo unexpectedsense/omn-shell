@@ -2,7 +2,7 @@
 //! depends on the machine or the user's files.
 
 use omn_config::lang::{CatalogMeta, catalogs};
-use omn_config::Monitors;
+use omn_config::{EffectMode, Effects, Monitors, ProfileStore};
 
 use crate::app::{App, DisplayInfo, Page};
 
@@ -121,6 +121,52 @@ fn scene_dock_error(s: &mut App) {
     );
 }
 
+fn scene_effects_default(s: &mut App) {
+    s.page = Page::Effects;
+}
+
+fn scene_effects_simulated(s: &mut App) {
+    s.page = Page::Effects;
+    let mut simulated = Effects::default();
+    simulated.bar.mode = EffectMode::Simulated;
+    simulated.bar.opacity = 0.58;
+    simulated.popups.mode = EffectMode::Simulated;
+    simulated.popups.opacity = 0.64;
+    simulated.dock.mode = EffectMode::Simulated;
+    simulated.dock.opacity = 0.72;
+    s.effects = simulated;
+    s.saved_effects = simulated;
+    s.bar_glass = true;
+    s.glass = true;
+}
+
+fn scene_effects_profiles(s: &mut App) {
+    s.page = Page::Effects;
+    let base = Effects::default();
+    let mut night = base;
+    night.bar.mode = EffectMode::Simulated;
+    night.bar.opacity = 0.58;
+    night.popups.mode = EffectMode::Simulated;
+    night.popups.opacity = 0.64;
+    night.dock.mode = EffectMode::Compositor;
+    night.dock.opacity = 0.78;
+    let mut day = base;
+    day.bar.mode = EffectMode::Auto;
+    day.bar.opacity = 0.5;
+    day.dock.mode = EffectMode::Opaque;
+    let mut store = ProfileStore::default();
+    store.add_profile("Night", night).expect("preview profile");
+    store.add_profile("Day", day).expect("preview profile");
+    store.active = Some("Night".to_owned());
+    store.base = Some(base);
+    s.profiles = store.clone();
+    s.saved_profiles = store;
+    s.effects = night;
+    s.saved_effects = night;
+    s.bar_glass = true;
+    s.glass = true;
+}
+
 #[allow(clippy::type_complexity)]
 pub(crate) const SCENES: &[(&str, fn(&mut App))] = &[
     ("settings-dock", |_| {}),
@@ -138,4 +184,29 @@ pub(crate) const SCENES: &[(&str, fn(&mut App))] = &[
     ("settings-bar-light-solid", scene_bar_light_solid),
     ("settings-bar-unavailable", scene_bar_unavailable),
     ("settings-bar-open", scene_bar_open),
+    ("effects-default", scene_effects_default),
+    ("effects-simulated", scene_effects_simulated),
+    ("effects-profiles", scene_effects_profiles),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn effects_scenes_are_registered_and_open_the_effects_page() {
+        for name in ["effects-default", "effects-simulated", "effects-profiles"] {
+            let scene = SCENES
+                .iter()
+                .find(|(scene_name, _)| *scene_name == name)
+                .unwrap_or_else(|| panic!("{name} scene is registered"));
+            let mut state = preview_init();
+            (scene.1)(&mut state);
+            assert_eq!(state.page, Page::Effects, "{name}");
+        }
+        let mut state = preview_init();
+        scene_effects_profiles(&mut state);
+        assert_eq!(state.profiles.active.as_deref(), Some("Night"));
+        assert!(state.profiles.profile("Day").is_some());
+    }
+}

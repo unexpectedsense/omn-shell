@@ -12,7 +12,7 @@ use omn_config::{
     EffectMode, Effects, Monitors, Mode, ProfileStore, SurfaceEffects, legacy_mode, parse_effects,
 };
 use omn_theme::jsonc;
-use rune::{Key, KeyEvent, Tx};
+use rune::{Key, KeyEvent, TextEdit, Tx};
 use serde_json::Value;
 
 use crate::theme::Palette;
@@ -24,13 +24,40 @@ pub(crate) const HEIGHT: f32 = 480.0;
 /// The sidebar's width.
 pub(crate) const SIDEBAR_W: f32 = 190.0;
 
-/// The two pages, in sidebar order: Bar first, then Dock; the window opens on Dock.
+/// The sidebar pages in order: Bar, Dock, Effects, then Lens; the window opens on Dock.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Page {
     Bar,
     #[default]
     Dock,
+    Effects,
     Lens,
+}
+
+/// One of the three effect surfaces edited on the Effects page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EffectSurface {
+    Bar,
+    Popups,
+    Dock,
+}
+
+impl EffectSurface {
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Self::Bar => "bar",
+            Self::Popups => "popups",
+            Self::Dock => "dock",
+        }
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Bar => "Bar",
+            Self::Popups => "Popups",
+            Self::Dock => "Dock",
+        }
+    }
 }
 
 /// One connected display as captured from Rune's start-up display list.
@@ -108,6 +135,8 @@ pub(crate) struct App {
     pub(crate) effects: Effects,
     /// Named effect profile library.
     pub(crate) profiles: ProfileStore,
+    /// The new-profile name field on the Effects page.
+    pub(crate) profile_name: TextEdit,
     /// Discovered catalog metadata (code and display name), in the bar's order.
     pub(crate) catalogs: Vec<CatalogMeta>,
     /// The optional colour overrides from `colors.jsonc`; empty keeps the built-in palette.
@@ -169,6 +198,7 @@ impl App {
             saved_bar_glass: true,
             effects: Effects::default(),
             profiles: ProfileStore::default(),
+            profile_name: TextEdit::default(),
             saved_effects: Effects::default(),
             saved_profiles: ProfileStore::default(),
             catalogs,
@@ -323,10 +353,16 @@ impl App {
         self.queue_job(JobKind::Theme);
     }
 
-    /// Flip the dock's translucent glass style.
+    /// Flip the dock's translucent glass shortcut: off sets opaque, on restores auto.
     pub(crate) fn toggle_glass(&mut self) {
-        self.glass = !self.glass;
-        self.queue_job(JobKind::Glass);
+        let on = !self.glass;
+        self.glass = on;
+        self.effects.dock.mode = if on {
+            EffectMode::Auto
+        } else {
+            EffectMode::Opaque
+        };
+        self.queue_job(JobKind::Effects);
     }
 
     /// Flip the bar's palette between dark and light.
@@ -335,10 +371,150 @@ impl App {
         self.queue_job(JobKind::BarTheme);
     }
 
-    /// Flip the bar's translucent glass style.
+    /// Flip the bar's translucent glass shortcut: off sets opaque, on restores auto.
     pub(crate) fn toggle_bar_glass(&mut self) {
-        self.bar_glass = !self.bar_glass;
-        self.queue_job(JobKind::BarGlass);
+        let on = !self.bar_glass;
+        self.bar_glass = on;
+        self.effects.bar.mode = if on {
+            EffectMode::Auto
+        } else {
+            EffectMode::Opaque
+        };
+        self.queue_job(JobKind::Effects);
+    }
+
+    /// The displayed effects of one surface.
+    pub(crate) fn surface_effects(&self, surface: EffectSurface) -> SurfaceEffects {
+        match surface {
+            EffectSurface::Bar => self.effects.bar,
+            EffectSurface::Popups => self.effects.popups,
+            EffectSurface::Dock => self.effects.dock,
+        }
+    }
+
+    /// Store one surface's displayed effects, clamp its values, mirror the glass switches and
+    /// queue a save.
+    pub(crate) fn set_surface_effects(&mut self, surface: EffectSurface, value: SurfaceEffects) {
+        if !self.write_surface_effects(surface, value) {
+            return;
+        }
+        self.queue_job(JobKind::Effects);
+    }
+
+    /// Update a slider's displayed value while it is being dragged without queuing a write yet.
+    pub(crate) fn preview_surface_effects(&mut self, surface: EffectSurface, value: SurfaceEffects) {
+        if self.write_surface_effects(surface, value) {
+            self.next_generation();
+        }
+    }
+
+    /// Commit the displayed effects after a drag gesture finishes.
+    pub(crate) fn commit_effects(&mut self) {
+        self.queue_job(JobKind::Effects);
+    }
+
+    fn write_surface_effects(&mut self, surface: EffectSurface, value: SurfaceEffects) -> bool {
+        let value = clamp_surface(value);
+        if self.surface_effects(surface) == value {
+            return false;
+        }
+        match surface {
+            EffectSurface::Bar => self.effects.bar = value,
+            EffectSurface::Popups => self.effects.popups = value,
+            EffectSurface::Dock => self.effects.dock = value,
+        }
+        self.sync_glass_flags();
+        true
+    }
+
+    fn sync_glass_flags(&mut self) {
+        self.bar_glass = self.effects.bar.mode != EffectMode::Opaque;
+        self.glass = self.effects.dock.mode != EffectMode::Opaque;
+    }
+
+    pub(crate) fn save_profile(&mut self) {
+        let raw = self.profile_name.text.clone();
+        let effects = self.effects;
+        match self.profiles.add_profile(&raw, effects) {
+            Ok(name) => {
+                self.error = None;
+                self.profile_name = TextEdit::default();
+                let generation = self.next_generation();
+                self.send_job(Job::ProfileAdd {
+                    generation,
+                    name,
+                    effects,
+                });
+            }
+            Err(err) => self.error = Some(err.to_string()),
+        }
+    }
+
+    pub(crate) fn update_profile(&mut self) {
+        let Some(name) = self.profiles.active.clone() else {
+            return;
+        };
+        let effects = self.effects;
+        match self.profiles.update_profile(&name, effects) {
+            Ok(()) => {
+                self.error = None;
+                let generation = self.next_generation();
+                self.send_job(Job::ProfileUpdate {
+                    generation,
+                    name,
+                    effects,
+                });
+            }
+            Err(err) => self.error = Some(err.to_string()),
+        }
+    }
+
+    pub(crate) fn apply_profile(&mut self, name: &str) {
+        let Some(effects) = self.profiles.profile(name).copied() else {
+            self.error = Some("profile not found".to_owned());
+            return;
+        };
+        let current = self.effects;
+        if self.profiles.active.is_none() {
+            self.profiles.base = Some(current);
+        }
+        self.profiles.active = Some(name.to_owned());
+        self.effects = clamp_effects(effects);
+        self.sync_glass_flags();
+        self.error = None;
+        let generation = self.next_generation();
+        self.send_job(Job::ProfileApply {
+            generation,
+            name: name.to_owned(),
+        });
+    }
+
+    pub(crate) fn delete_profile(&mut self, name: &str) {
+        match self.profiles.delete_profile(name) {
+            Ok(()) => {
+                self.error = None;
+                let generation = self.next_generation();
+                self.send_job(Job::ProfileDelete {
+                    generation,
+                    name: name.to_owned(),
+                });
+            }
+            Err(err) => self.error = Some(err.to_string()),
+        }
+    }
+
+    pub(crate) fn unapply_profile(&mut self) {
+        if self.profiles.active.is_none() {
+            return;
+        }
+        let Some(base) = self.profiles.unapply() else {
+            return;
+        };
+        self.effects = clamp_effects(base);
+        self.sync_glass_flags();
+        self.error = None;
+        let generation = self.next_generation();
+        self.send_job(Job::ProfileUnapply { generation });
     }
 
     /// Choose one language catalog (or `auto`).
@@ -356,13 +532,24 @@ impl App {
         self.jobs = Some(sender);
     }
 
-    /// Update the displayed value, bump the generation and queue one job. No file work here.
-    fn queue_job(&mut self, kind: JobKind) {
+    fn next_generation(&mut self) -> u64 {
         let generation = self.shared_generation.fetch_add(1, Ordering::SeqCst) + 1;
         self.generation = generation;
+        generation
+    }
+
+    fn send_job(&self, job: Job) {
         let Some(sender) = &self.jobs else {
             return;
         };
+        if sender.send(job).is_err() {
+            eprintln!("omn-settings: the save worker is not running");
+        }
+    }
+
+    /// Update the displayed value, bump the generation and queue one job. No file work here.
+    fn queue_job(&mut self, kind: JobKind) {
+        let generation = self.next_generation();
         let job = match kind {
             JobKind::Monitors => Job::Monitors {
                 generation,
@@ -410,9 +597,7 @@ impl App {
             | JobKind::ProfileApply
             | JobKind::ProfileUnapply => return,
         };
-        if sender.send(job).is_err() {
-            eprintln!("omn-settings: the save worker is not running");
-        }
+        self.send_job(job);
     }
 
     /// Record one worker completion. A stale completion never changes the displayed value or the
@@ -420,6 +605,14 @@ impl App {
     pub(crate) fn apply_completion(&mut self, completion: Completion) -> bool {
         match completion.outcome {
             Outcome::Saved(saved) => {
+                let saved_effects_value = match &saved {
+                    Saved::Effects(value) => Some(*value),
+                    _ => None,
+                };
+                let saved_profiles_value = match &saved {
+                    Saved::Profiles(value) => Some(value.clone()),
+                    _ => None,
+                };
                 if completion.generation > self.saved_generation {
                     match saved {
                         Saved::Monitors(value) => self.saved_monitors = value,
@@ -431,12 +624,23 @@ impl App {
                         Saved::Glass(value) => self.saved_glass = value,
                         Saved::BarTheme(value) => self.saved_bar_light_theme = value,
                         Saved::BarGlass(value) => self.saved_bar_glass = value,
-                        Saved::Effects(value) => self.saved_effects = value,
+                        Saved::Effects(value) => {
+                            self.saved_effects = value;
+                            self.saved_bar_glass = value.bar.mode != EffectMode::Opaque;
+                            self.saved_glass = value.dock.mode != EffectMode::Opaque;
+                        }
                         Saved::Profiles(value) => self.saved_profiles = value,
                     }
                     self.saved_generation = completion.generation;
                 }
                 if completion.generation == self.generation {
+                    if let Some(value) = saved_effects_value {
+                        self.effects = value;
+                        self.sync_glass_flags();
+                    }
+                    if let Some(value) = saved_profiles_value {
+                        self.profiles = value;
+                    }
                     return self.error.take().is_some();
                 }
                 false
@@ -479,6 +683,7 @@ impl App {
                     | JobKind::ProfileUnapply => {
                         self.effects = self.saved_effects;
                         self.profiles = self.saved_profiles.clone();
+                        self.sync_glass_flags();
                     }
                 }
                 self.error = Some(error);
@@ -553,6 +758,9 @@ impl App {
             self.profiles = state.profiles.clone();
             self.saved_profiles = state.profiles.clone();
             changed = true;
+        }
+        if changed {
+            self.sync_glass_flags();
         }
         if changed && self.error.take().is_some() {
             changed = true;
@@ -729,6 +937,23 @@ fn auto_language(env: &[(&str, &str)]) -> String {
         }
     }
     "en".to_owned()
+}
+
+fn clamp_surface(mut value: SurfaceEffects) -> SurfaceEffects {
+    value.opacity = value.opacity.clamp(0.05, 1.0);
+    value.radius = value.radius.clamp(0.0, 64.0);
+    value.border = value.border.clamp(0.0, 4.0);
+    value.blur_sigma = value.blur_sigma.clamp(0.0, 80.0);
+    value.frost = value.frost.clamp(0.0, 1.0);
+    value
+}
+
+fn clamp_effects(effects: Effects) -> Effects {
+    Effects {
+        bar: clamp_surface(effects.bar),
+        popups: clamp_surface(effects.popups),
+        dock: clamp_surface(effects.dock),
+    }
 }
 
 /// Escape closes the window; other keys are left to the focused control.
@@ -1117,8 +1342,8 @@ mod tests {
     use std::sync::mpsc;
 
     use super::*;
-    use omn_config::Mode;
-    use rune::{Key, KeyEvent, Mods};
+    use omn_config::{EffectMode, Mode, SurfaceEffects};
+    use rune::{Key, KeyEvent, Mods, TextEdit};
 
     fn catalog(code: &str, name: &str) -> CatalogMeta {
         CatalogMeta {
@@ -1316,20 +1541,25 @@ mod tests {
         assert!(!state.glass, "theme does not touch glass");
         state.toggle_glass();
         assert!(state.glass);
+        assert_eq!(state.effects.dock.mode, EffectMode::Auto);
         assert!(state.light_theme, "glass does not touch theme");
         assert!(!state.saved_light_theme && !state.saved_glass);
         let jobs: Vec<Job> = receiver.try_iter().collect();
         assert_eq!(jobs.len(), 2);
         assert!(matches!(jobs[0], Job::Theme { value: true, generation: 1 }));
-        assert!(matches!(jobs[1], Job::Glass { value: true, generation: 2 }));
+        assert!(matches!(
+            jobs[1],
+            Job::Effects { generation: 2, effects } if effects.dock.mode == EffectMode::Auto
+        ));
 
         state.apply_completion(Completion {
             generation: 1,
             outcome: Outcome::Saved(Saved::Theme(true)),
         });
+        let saved_effects = state.effects;
         state.apply_completion(Completion {
             generation: 2,
-            outcome: Outcome::Saved(Saved::Glass(true)),
+            outcome: Outcome::Saved(Saved::Effects(saved_effects)),
         });
         assert!(state.saved_light_theme && state.saved_glass);
     }
@@ -1385,12 +1615,13 @@ mod tests {
         assert!(state.apply_completion(Completion {
             generation: 2,
             outcome: Outcome::Failed {
-                kind: JobKind::Glass,
-                error: "/tmp/dock.jsonc: could not edit `style.glass`".to_owned(),
+                kind: JobKind::Effects,
+                error: "/tmp/dock.jsonc: could not edit `effects.dock`".to_owned(),
             },
         }));
         assert!(state.light_theme, "theme stays as chosen");
-        assert!(!state.glass, "only glass restores");
+        assert!(!state.glass, "only the effect switch restores");
+        assert_eq!(state.effects.dock.mode, EffectMode::Opaque);
         assert!(state.error.is_some());
     }
 
@@ -1468,6 +1699,11 @@ mod tests {
             .ends_with("settings.jsonc"));
         let fallback = bar_path_from(Some(OsString::new())).expect("a config folder");
         assert!(fallback.ends_with("omynix/apps/omn-bar/settings.jsonc"));
+        assert!(profile_path_from(Some(OsString::from("/tmp/effect-profiles.jsonc")))
+            .unwrap()
+            .ends_with("effect-profiles.jsonc"));
+        let fallback = profile_path_from(Some(OsString::new())).expect("a config folder");
+        assert!(fallback.ends_with("omynix/apps/omn-settings/effect-profiles.jsonc"));
     }
 
     #[test]
@@ -1597,19 +1833,24 @@ mod tests {
         assert!(state.bar_glass, "bar theme does not touch bar glass");
         state.toggle_bar_glass();
         assert!(!state.bar_glass);
+        assert_eq!(state.effects.bar.mode, EffectMode::Opaque);
         assert!(state.bar_light_theme, "bar glass does not touch bar theme");
         assert!(!state.saved_bar_light_theme && state.saved_bar_glass);
         let jobs: Vec<Job> = receiver.try_iter().collect();
         assert_eq!(jobs.len(), 2);
         assert!(matches!(jobs[0], Job::BarTheme { value: true, generation: 1 }));
-        assert!(matches!(jobs[1], Job::BarGlass { value: false, generation: 2 }));
+        assert!(matches!(
+            jobs[1],
+            Job::Effects { generation: 2, effects } if effects.bar.mode == EffectMode::Opaque
+        ));
         state.apply_completion(Completion {
             generation: 1,
             outcome: Outcome::Saved(Saved::BarTheme(true)),
         });
+        let saved_effects = state.effects;
         state.apply_completion(Completion {
             generation: 2,
-            outcome: Outcome::Saved(Saved::BarGlass(false)),
+            outcome: Outcome::Saved(Saved::Effects(saved_effects)),
         });
         assert!(state.saved_bar_light_theme && !state.saved_bar_glass);
     }
@@ -1652,7 +1893,7 @@ mod tests {
         state.apply_completion(Completion {
             generation: state.generation,
             outcome: Outcome::Failed {
-                kind: JobKind::BarGlass,
+                kind: JobKind::Effects,
                 error: "settings.jsonc: malformed".to_owned(),
             },
         });
@@ -1667,6 +1908,310 @@ mod tests {
             },
         });
         assert!(!state.bar_light_theme);
+    }
+
+    #[test]
+    fn effects_surface_accessors_clamp_and_queue_effects_jobs() {
+        let mut state = app();
+        assert_eq!(
+            state.surface_effects(EffectSurface::Bar),
+            SurfaceEffects::bar_defaults()
+        );
+        assert_eq!(
+            state.surface_effects(EffectSurface::Popups),
+            SurfaceEffects::popups_defaults()
+        );
+        assert_eq!(
+            state.surface_effects(EffectSurface::Dock),
+            SurfaceEffects::dock_defaults()
+        );
+        assert!(state.bar_glass);
+        assert!(!state.glass);
+
+        let (sender, receiver) = mpsc::channel();
+        state.attach_worker(sender);
+        let mut simulated = SurfaceEffects::bar_defaults();
+        simulated.mode = EffectMode::Simulated;
+        simulated.opacity = 0.31;
+        state.set_surface_effects(EffectSurface::Bar, simulated);
+        assert_eq!(state.effects.bar, simulated);
+        assert!(state.bar_glass, "simulated is still non-opaque");
+        match receiver.try_recv().expect("effect job") {
+            Job::Effects { generation, effects } => {
+                assert_eq!(generation, 1);
+                assert_eq!(effects.bar, simulated);
+            }
+            other => panic!("unexpected job: {other:?}"),
+        }
+        state.set_surface_effects(EffectSurface::Bar, simulated);
+        assert!(receiver.try_recv().is_err(), "unchanged effects queue nothing");
+
+        let mut opaque = simulated;
+        opaque.mode = EffectMode::Opaque;
+        state.set_surface_effects(EffectSurface::Bar, opaque);
+        assert!(!state.bar_glass, "opaque turns the bar glass switch off");
+        assert!(matches!(
+            receiver.try_recv().unwrap(),
+            Job::Effects { generation: 2, .. }
+        ));
+
+        let mut dock = state.surface_effects(EffectSurface::Dock);
+        dock.mode = EffectMode::Compositor;
+        state.set_surface_effects(EffectSurface::Dock, dock);
+        assert!(state.glass, "compositor turns the dock glass switch on");
+        assert!(matches!(
+            receiver.try_recv().unwrap(),
+            Job::Effects { generation: 3, effects } if effects.dock.mode == EffectMode::Compositor
+        ));
+
+        let mut wild = SurfaceEffects::popups_defaults();
+        wild.opacity = 0.0;
+        wild.border = 99.0;
+        wild.blur_sigma = 1000.0;
+        wild.frost = 2.0;
+        state.set_surface_effects(EffectSurface::Popups, wild);
+        let clamped = state.surface_effects(EffectSurface::Popups);
+        assert_eq!(clamped.opacity, 0.05);
+        assert_eq!(clamped.border, 4.0);
+        assert_eq!(clamped.blur_sigma, 80.0);
+        assert_eq!(clamped.frost, 1.0);
+    }
+
+    #[test]
+    fn glass_switches_update_effect_modes_and_queue_effects_jobs() {
+        let mut state = app();
+        let (sender, receiver) = mpsc::channel();
+        state.attach_worker(sender);
+        state.toggle_glass();
+        assert!(state.glass);
+        assert_eq!(state.effects.dock.mode, EffectMode::Auto);
+        assert!(matches!(
+            receiver.try_recv().unwrap(),
+            Job::Effects { generation: 1, effects } if effects.dock.mode == EffectMode::Auto
+        ));
+        state.toggle_glass();
+        assert!(!state.glass);
+        assert_eq!(state.effects.dock.mode, EffectMode::Opaque);
+        assert!(matches!(
+            receiver.try_recv().unwrap(),
+            Job::Effects { generation: 2, effects } if effects.dock.mode == EffectMode::Opaque
+        ));
+
+        state.toggle_bar_glass();
+        assert!(!state.bar_glass);
+        assert_eq!(state.effects.bar.mode, EffectMode::Opaque);
+        assert!(matches!(
+            receiver.try_recv().unwrap(),
+            Job::Effects { generation: 3, effects } if effects.bar.mode == EffectMode::Opaque
+        ));
+        state.toggle_bar_glass();
+        assert!(state.bar_glass);
+        assert_eq!(state.effects.bar.mode, EffectMode::Auto);
+        assert!(matches!(
+            receiver.try_recv().unwrap(),
+            Job::Effects { generation: 4, effects } if effects.bar.mode == EffectMode::Auto
+        ));
+    }
+
+    #[test]
+    fn profile_actions_queue_jobs_update_display_and_reject_invalid_names() {
+        let initial = Effects::default();
+        let mut night = initial;
+        night.bar.mode = EffectMode::Simulated;
+        night.bar.opacity = 0.66;
+        night.popups.mode = EffectMode::Simulated;
+        night.dock.mode = EffectMode::Compositor;
+        night.dock.opacity = 0.72;
+
+        let mut state = app();
+        let (sender, receiver) = mpsc::channel();
+        state.attach_worker(sender);
+
+        state.profile_name = TextEdit::new("   ");
+        state.save_profile();
+        assert!(state.profiles.profiles.is_empty());
+        assert!(
+            state
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("empty")),
+            "empty name reports inline: {:?}",
+            state.error
+        );
+        assert!(receiver.try_recv().is_err(), "an invalid name queues no write");
+
+        state.error = None;
+        state.effects = night;
+        state.bar_glass = true;
+        state.glass = true;
+        state.profile_name = TextEdit::new("  Night  ");
+        state.save_profile();
+        assert!(state.error.is_none(), "{:?}", state.error);
+        assert_eq!(state.profiles.profiles.len(), 1);
+        assert_eq!(state.profiles.profiles[0].name, "Night");
+        assert_eq!(state.profiles.profile("Night"), Some(&night));
+        match receiver.try_recv().expect("profile add job") {
+            Job::ProfileAdd {
+                generation,
+                name,
+                effects,
+            } => {
+                assert_eq!(generation, 1);
+                assert_eq!(name, "Night");
+                assert_eq!(effects, night);
+            }
+            other => panic!("unexpected job: {other:?}"),
+        }
+
+        state.profile_name = TextEdit::new("Night");
+        state.save_profile();
+        assert!(
+            state
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("already exists")),
+            "duplicate name reports inline: {:?}",
+            state.error
+        );
+        assert!(receiver.try_recv().is_err());
+
+        state.error = None;
+        state.effects = initial;
+        state.bar_glass = true;
+        state.glass = false;
+        state.apply_profile("Night");
+        assert_eq!(state.profiles.active.as_deref(), Some("Night"));
+        assert_eq!(state.profiles.base, Some(initial));
+        assert_eq!(state.effects, night);
+        assert!(state.bar_glass && state.glass, "apply mirrors glass switches");
+        match receiver.try_recv().expect("profile apply job") {
+            Job::ProfileApply { generation, name } => {
+                assert_eq!(generation, 2);
+                assert_eq!(name, "Night");
+            }
+            other => panic!("unexpected job: {other:?}"),
+        }
+
+        let mut updated = night;
+        updated.bar.opacity = 0.81;
+        updated.popups.mode = EffectMode::Opaque;
+        state.effects = updated;
+        state.update_profile();
+        assert!(state.error.is_none(), "{:?}", state.error);
+        assert_eq!(state.profiles.profile("Night"), Some(&updated));
+        assert_eq!(state.profiles.base, Some(initial), "update keeps the base");
+        match receiver.try_recv().expect("profile update job") {
+            Job::ProfileUpdate {
+                generation,
+                name,
+                effects,
+            } => {
+                assert_eq!(generation, 3);
+                assert_eq!(name, "Night");
+                assert_eq!(effects, updated);
+            }
+            other => panic!("unexpected job: {other:?}"),
+        }
+
+        let mut day = updated;
+        day.dock.mode = EffectMode::Opaque;
+        day.dock.opacity = 0.9;
+        state.effects = day;
+        state.glass = false;
+        state.profile_name = TextEdit::new("Day");
+        state.save_profile();
+        assert_eq!(state.profiles.profiles.len(), 2);
+        assert!(matches!(
+            receiver.try_recv().unwrap(),
+            Job::ProfileAdd { generation: 4, name, .. } if name == "Day"
+        ));
+
+        state.error = None;
+        state.delete_profile("Night");
+        assert_eq!(
+            state.error.as_deref(),
+            Some("unapply the active profile before deleting it")
+        );
+        assert!(receiver.try_recv().is_err());
+        assert!(state.profiles.profile("Night").is_some());
+
+        state.error = None;
+        state.delete_profile("Day");
+        assert!(state.error.is_none(), "{:?}", state.error);
+        assert!(state.profiles.profile("Day").is_none());
+        assert!(matches!(
+            receiver.try_recv().unwrap(),
+            Job::ProfileDelete { generation: 5, name } if name == "Day"
+        ));
+
+        state.unapply_profile();
+        assert_eq!(state.effects, initial);
+        assert_eq!(state.profiles.active, None);
+        assert_eq!(state.profiles.base, None);
+        assert!(state.bar_glass);
+        assert!(!state.glass);
+        assert_eq!(receiver.try_recv().unwrap(), Job::ProfileUnapply { generation: 6 });
+
+        state.unapply_profile();
+        assert!(receiver.try_recv().is_err(), "unapply without active is a no-op");
+    }
+
+    #[test]
+    fn failing_effect_or_profile_action_restores_display_and_flags() {
+        let mut initial = Effects::default();
+        initial.bar.opacity = 0.33;
+        let mut night = initial;
+        night.bar.mode = EffectMode::Simulated;
+        night.dock.mode = EffectMode::Compositor;
+
+        let mut state = app();
+        state.effects = initial;
+        state.saved_effects = initial;
+        state.bar_glass = true;
+        state.glass = false;
+        state.profiles.add_profile("Night", night).unwrap();
+        state.saved_profiles = state.profiles.clone();
+
+        state.apply_profile("Night");
+        assert_eq!(state.effects, night);
+        assert_eq!(state.profiles.active.as_deref(), Some("Night"));
+        assert!(state.bar_glass && state.glass);
+        assert!(state.apply_completion(Completion {
+            generation: state.generation,
+            outcome: Outcome::Failed {
+                kind: JobKind::ProfileApply,
+                error: "/tmp/effect-profiles.jsonc: permission denied".to_owned(),
+            },
+        }));
+        assert_eq!(state.effects, initial);
+        assert_eq!(state.profiles, state.saved_profiles);
+        assert_eq!(state.profiles.active, None);
+        assert!(state.bar_glass);
+        assert!(!state.glass);
+        assert!(
+            state
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("effect-profiles.jsonc"))
+        );
+
+        let mut changed = initial;
+        changed.bar.mode = EffectMode::Opaque;
+        changed.dock.mode = EffectMode::Auto;
+        state.set_surface_effects(EffectSurface::Bar, changed.bar);
+        state.set_surface_effects(EffectSurface::Dock, changed.dock);
+        assert!(!state.bar_glass && state.glass);
+        assert!(state.apply_completion(Completion {
+            generation: state.generation,
+            outcome: Outcome::Failed {
+                kind: JobKind::Effects,
+                error: "settings.jsonc: disk full".to_owned(),
+            },
+        }));
+        assert_eq!(state.effects, initial);
+        assert!(state.bar_glass);
+        assert!(!state.glass);
+        assert!(state.error.is_some());
     }
 
 }
