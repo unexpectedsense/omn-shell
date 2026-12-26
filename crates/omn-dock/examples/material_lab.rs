@@ -818,6 +818,9 @@ impl Compositor<Lab> for LabGfx {
         let fx = self
             .fx
             .get_or_insert_with(|| FxRenderer::new(device, f.format, FxOptions { dither: false }));
+        // A newly keyed effect slot fades in, so Rune draws it inside an isolated Rgba16Float
+        // layer; FxRenderer must know that target format before drawing the slot.
+        fx.add_format(device, wgpu::TextureFormat::Rgba16Float);
         fx.set_srgb_blend(f.srgb_blend());
         fx.prepare_with_slots(
             device,
