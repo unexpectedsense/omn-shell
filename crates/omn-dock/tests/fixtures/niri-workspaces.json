@@ -1,0 +1,4 @@
+[
+  {"id": 10, "idx": 1, "name": null, "output": "DP-1", "is_active": true, "is_focused": true, "is_urgent": false},
+  {"id": 11, "idx": 2, "name": "web", "output": "HDMI-A-1", "is_active": false, "is_focused": false, "is_urgent": true}
+]

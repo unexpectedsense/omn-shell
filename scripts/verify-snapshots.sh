@@ -52,19 +52,31 @@ for s in list secret connecting error scanning details details-portal details-cu
   run "$BIN" --window omn-bar-panel --scene "panel-$s" --snap "$SNAPSHOTS/panel-$s.png" \
     --size 270x540 --scale 2 --at 1.0
 done
+for s in panel-light panel-light-solid; do
+  run "$BIN" --window omn-bar-panel --scene "$s" --snap "$SNAPSHOTS/$s.png" \
+    --size 270x540 --scale 2 --at 1.0
+done
 
 # Control centre, including the language selector.
 for s in off on; do
   run "$BIN" --window omn-bar-controls --scene "controls-$s" \
-    --snap "$SNAPSHOTS/controls-dark-$s.png" --size 220x180 --scale 2 --theme dark --at 1.0
+    --snap "$SNAPSHOTS/controls-dark-$s.png" --size 220x252 --scale 2 --theme dark --at 1.0
 done
 run "$BIN" --window omn-bar-controls --scene controls-language \
-  --snap "$SNAPSHOTS/controls-dark-language.png" --size 220x270 --scale 2 --theme dark --at 1.0
+  --snap "$SNAPSHOTS/controls-dark-language.png" --size 220x342 --scale 2 --theme dark --at 1.0
+for s in controls-light controls-solid controls-light-solid; do
+  run "$BIN" --window omn-bar-controls --scene "$s" \
+    --snap "$SNAPSHOTS/$s.png" --size 220x252 --scale 2 --theme dark --at 1.0
+done
 
 # Sound panel, slider and device glyphs.
 for s in "" "-muted" "-input-muted"; do
   run "$BIN" --window omn-bar-sound --scene "panel-sound$s" \
     --snap "$SNAPSHOTS/panel-sound-dark$s.png" --size 320x360 --scale 2 --theme dark --at 1.0
+done
+for s in panel-sound-light panel-sound-light-solid; do
+  run "$BIN" --window omn-bar-sound --scene "$s" --snap "$SNAPSHOTS/$s.png" \
+    --size 320x360 --scale 2 --at 1.0
 done
 for t in dark light; do
   for s in 0 18 65 100; do
@@ -82,8 +94,10 @@ for s in dark-0 dark-7 dark-63 dark-63-5 dark-64 dark-100; do
 done
 run "$BIN" --window omn-bar-wheel --scene wheel-light-63 \
   --snap "$SNAPSHOTS/wheel-light-63.png" --size 56x45 --scale 4 --theme light --at 1.0
-run "$BIN" --window omn-bar --scene bar-dark --snap "$SNAPSHOTS/bar-dark.png" \
-  --size 1280x33 --scale 2 --theme dark --at 1.0
+for s in bar-dark bar-light bar-solid bar-light-solid; do
+  run "$BIN" --window omn-bar --scene "$s" --snap "$SNAPSHOTS/$s.png" \
+    --size 1280x33 --scale 2 --theme dark --at 1.0
+done
 
 # The toggle and the volume icon: the groups README leaves out.
 for s in toggle-dark-off toggle-dark-on toggle-light-off toggle-light-on; do
@@ -92,6 +106,12 @@ for s in toggle-dark-off toggle-dark-on toggle-light-off toggle-light-on; do
 done
 run "$BIN" --window omn-bar-volume --scene volume --snap "$SNAPSHOTS/volume-dark.png" \
   --size 120x80 --scale 4 --theme dark --at 1.0
+
+if [ "${UPDATE:-0}" = 1 ]; then
+  sha256sum "$SNAPSHOTS"/*.png > "$SNAPSHOTS/SHA256SUMS"
+  echo "snapshots: rewritten"
+  exit 0
+fi
 
 if sha256sum -c --quiet "$SNAPSHOTS/SHA256SUMS"; then
   echo "snapshots: all identical"

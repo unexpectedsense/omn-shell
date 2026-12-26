@@ -111,6 +111,8 @@
     "control.title": "Control Center",
     "control.look_and_feel": "Look & feel",
     "control.thick_borders": "Thick borders",
+    "control.light_theme": "Light theme",
+    "control.glass": "Glass",
     "control.language": "Language",
     "control.language_auto": "Automatic"
   }

@@ -1,0 +1,8 @@
+{"WorkspacesChanged":{"workspaces":[{"id":10,"idx":1,"name":null,"output":"DP-1","is_active":true,"is_focused":true,"is_urgent":false}]}}
+{"WindowsChanged":{"windows":[{"id":1,"title":"Untitled","app_id":"org.example.Editor","workspace_id":10,"is_focused":true,"is_urgent":false}]}}
+{"WindowOpenedOrChanged":{"window":{"id":2,"title":"Notes","app_id":"org.example.Notes","workspace_id":10,"is_focused":false,"is_urgent":false}}}
+{"WindowFocusChanged":{"id":2}}
+{"WindowUrgencyChanged":{"id":2,"urgent":true}}
+{"WindowClosed":{"id":1}}
+{"WindowFocusChanged":{"id":null}}
+{"OutputsChanged":{"outputs":[]}}

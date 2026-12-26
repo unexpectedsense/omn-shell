@@ -13,7 +13,7 @@ use crate::{
     },
     modules::usage::wheel,
     modules::{battery, items, network, usage},
-    theme::palette,
+    theme::{palette, settings},
 };
 
 pub(crate) mod center_group;
@@ -34,6 +34,8 @@ pub(crate) struct Bar {
     output: Option<String>,
     pub(crate) clock: Clock,
     pub(crate) palette: palette::Palette,
+    /// The shared bar settings: border weight, language, appearance and monitors.
+    pub(crate) borders: settings::Borders,
     /// The rules that translate window ids into title names, as `apps.jsonc` describes them.
     pub(crate) names: Arc<apps::Names>,
     /// The rules' icons, decoded once per display in [`apps::Icons::load`].
@@ -95,6 +97,7 @@ pub(crate) struct Setup {
     pub(crate) width: f32,
     pub(crate) scale: f32,
     pub(crate) palette: palette::Palette,
+    pub(crate) borders: settings::Borders,
     pub(crate) names: Arc<apps::Names>,
     pub(crate) specs: Arc<items::Specs>,
     pub(crate) battery_config: battery::config::Config,
@@ -115,6 +118,7 @@ impl Bar {
             output: setup.output,
             clock: Clock::now(),
             palette: setup.palette,
+            borders: setup.borders,
             names: setup.names,
             icons: apps::Icons::default(),
             specs: setup.specs,
@@ -248,6 +252,7 @@ pub(crate) fn init() -> Bar {
         width: 1280.0,
         scale: 1.0,
         palette: palette::Palette::default(),
+        borders: settings::Borders::detached(true),
         names: Arc::new(apps::Names::default()),
         specs: Arc::new(items::Specs::shipped()),
         battery_config: battery::config::Config::default(),

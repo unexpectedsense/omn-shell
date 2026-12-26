@@ -85,7 +85,9 @@ pub(crate) fn run() {
         let mut panels: Vec<OverlayHandle<network::panel::State>> = Vec::new();
         let mut controls: Vec<OverlayHandle<control_center::State>> = Vec::new();
         let mut sounds: Vec<OverlayHandle<SoundState>> = Vec::new();
+        let mut display_names: Vec<Option<String>> = Vec::new();
         for display in displays {
+            display_names.push(display.name.clone());
             let width = (display.size.0 as f32 / display.scale.max(0.1) as f32).max(64.0);
             let height = (display.size.1 as f32 / display.scale.max(0.1) as f32).max(64.0);
             let panel_handle = overlays::wifi(
@@ -124,6 +126,7 @@ pub(crate) fn run() {
                 width,
                 scale: display.scale as f32,
                 palette,
+                borders: borders.clone(),
                 names: names.clone(),
                 specs: specs.clone(),
                 battery_config: battery_config.clone(),
@@ -137,6 +140,16 @@ pub(crate) fn run() {
             let handle = overlays::bar(&mut app, display, setup);
             bars.push(handle);
         }
+        // The monitor mask starts on the saved selection; a display not selected hides its bar
+        // and cards without reserving the top zone, while the manual flag stays process-wide.
+        let group = overlays::BarGroup::new(
+            bars.clone(),
+            panels.clone(),
+            controls.clone(),
+            sounds.clone(),
+            display_names,
+        );
+        group.apply(&borders.monitors());
         // A language change reaches every surface through this hook: the bar relabels its clock
         // and repaints, and the two panels plus the control card redraw with the new text.
         let bars_for_language = bars.clone();
@@ -154,6 +167,24 @@ pub(crate) fn run() {
                 control.update(|_, _| {});
             }
             for sound in &sounds_for_language {
+                sound.update(|_, _| {});
+            }
+        }));
+        let bars_for_appearance = bars.clone();
+        let panels_for_appearance = panels.clone();
+        let controls_for_appearance = controls.clone();
+        let sounds_for_appearance = sounds.clone();
+        settings::on_appearance_change(Arc::new(move || {
+            for bar in &bars_for_appearance {
+                bar.update(|_, _| {});
+            }
+            for panel in &panels_for_appearance {
+                panel.update(|_, _| {});
+            }
+            for control in &controls_for_appearance {
+                control.update(|_, _| {});
+            }
+            for sound in &sounds_for_appearance {
                 sound.update(|_, _| {});
             }
         }));
@@ -176,8 +207,16 @@ pub(crate) fn run() {
                 &usage_slot,
             );
         }
-        ipc::server::serve(bars.clone(), usage_commands.clone());
-        config_watch::watch_config(bars.clone(), panels, controls, sounds, language);
+        ipc::server::serve(group.clone(), usage_commands.clone());
+        config_watch::watch_config(
+            bars.clone(),
+            panels,
+            controls,
+            sounds,
+            language,
+            borders.clone(),
+            group.clone(),
+        );
         if background {
             let feeds = bars;
             niri::watch(move |model| {

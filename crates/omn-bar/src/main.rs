@@ -59,8 +59,11 @@
 //! on the first run and followed while the bar runs: `background`, `base`, `accent`, `variant`
 //! and an optional `heading`, plus the centre pill's `clock_*` and `app_*` keys (fill, border and
 //! ink, with `_alone` and `_empty` states for the title half), each in `#rgb`, `#rrggbb` or
-//! `#rrggbbaa`, so matugen can generate them from the desktop's theme. Anything the file leaves
-//! out keeps the theme's own colour; see [`theme::palette`].
+//! `#rrggbbaa`, so matugen can generate them from the desktop's theme. Top-level keys are the dark
+//! theme's overrides; an optional `"light"` object holds the same keys for light and omitted keys
+//! keep the theme's built-in colour; see [`theme::palette`]. The theme (`"theme": "dark" |
+//! "light"`) and frosted glass switch (`"style": { "glass": true | false }`) live in
+//! [`theme::settings`] (`settings.jsonc`) and apply live to the bar and its popup cards.
 //!
 //! The title's names come from `~/.config/omynix/apps/omn-bar/apps.jsonc` (or `$OMN_BAR_APPS`):
 //! an ordered list of globs over the window's `app_id`, the first match winning, each rule

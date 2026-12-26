@@ -1,6 +1,7 @@
 //! The headless states the snapshot runs render. Each `--scene <name>` picks one mutator from
 //! the tables below, and `--window <name>` picks the view the state is drawn with.
 
+use omn_config::{EffectMode, Effects};
 use crate::{
     Bar, Clock, modules::battery, bar::control_center, modules::network,
     modules::usage::Reading as UsageReading, modules::usage::wheel, theme::palette,
@@ -71,6 +72,7 @@ fn scene_network_unavailable(s: &mut Bar) {
 /// wheels. The clock strings are literals rather than [`Clock::from`] so the capture reads no
 /// time zone and no catalog, and the wheels skip the sampler.
 fn scene_bar_dark(s: &mut Bar) {
+    s.borders = settings::Borders::detached_with(true, false, true);
     s.clock = Clock {
         // The scene's own fixed value: `poll` must not replace it with the wall clock.
         pinned: true,
@@ -88,9 +90,49 @@ fn scene_bar_dark(s: &mut Bar) {
     };
 }
 
+fn scene_bar_light(s: &mut Bar) {
+    scene_bar_dark(s);
+    s.borders = settings::Borders::detached_with(true, true, true);
+}
+
+fn scene_bar_solid(s: &mut Bar) {
+    scene_bar_dark(s);
+    s.borders = settings::Borders::detached_with(true, false, false);
+}
+
+fn scene_bar_light_solid(s: &mut Bar) {
+    scene_bar_dark(s);
+    s.borders = settings::Borders::detached_with(true, true, false);
+}
+
+fn effect_scene_effects(mode: EffectMode, opacity: f32, blur_sigma: f32) -> Effects {
+    let mut effects = Effects::default();
+    effects.bar.mode = mode;
+    effects.bar.opacity = opacity;
+    effects.bar.blur_sigma = blur_sigma;
+    effects.bar.frost = 0.72;
+    effects.popups.mode = mode;
+    effects.popups.opacity = opacity;
+    effects.popups.blur_sigma = blur_sigma;
+    effects.popups.frost = 0.72;
+    effects
+}
+
+fn scene_bar_simulated(s: &mut Bar) {
+    scene_bar_dark(s);
+    s.borders
+        .remember_effects(effect_scene_effects(EffectMode::Simulated, 0.58, 24.0));
+}
+
+fn scene_bar_opaque(s: &mut Bar) {
+    scene_bar_dark(s);
+    s.borders
+        .remember_effects(effect_scene_effects(EffectMode::Opaque, 0.88, 18.0));
+}
+
 /// The control card's headless preview; `--window omn-bar-controls` renders it.
 pub(crate) fn controls_preview_init() -> control_center::State {
-    let borders = settings::Borders::detached(true);
+    let borders = settings::Borders::detached_compositor(true);
     control_center::State::for_display(
         palette::Palette::default(),
         borders.clone(),
@@ -99,15 +141,41 @@ pub(crate) fn controls_preview_init() -> control_center::State {
 }
 
 fn scene_controls_off(state: &mut control_center::State) {
-    state.borders = settings::Borders::detached(false);
+    state.borders = settings::Borders::detached_compositor(false);
 }
 
 fn scene_controls_on(state: &mut control_center::State) {
-    state.borders = settings::Borders::detached(true);
+    state.borders = settings::Borders::detached_compositor(true);
 }
 
 fn scene_controls_language(state: &mut control_center::State) {
     state.language_open = true;
+}
+
+fn scene_controls_light(state: &mut control_center::State) {
+    state.borders = settings::Borders::detached_compositor_with(true, true);
+}
+
+fn scene_controls_solid(state: &mut control_center::State) {
+    state.borders = settings::Borders::detached_with(true, false, false);
+}
+
+fn scene_controls_light_solid(state: &mut control_center::State) {
+    state.borders = settings::Borders::detached_with(true, true, false);
+}
+
+fn scene_controls_simulated(state: &mut control_center::State) {
+    state.borders = settings::Borders::detached(true);
+    state
+        .borders
+        .remember_effects(effect_scene_effects(EffectMode::Simulated, 0.64, 22.0));
+}
+
+fn scene_controls_opaque(state: &mut control_center::State) {
+    state.borders = settings::Borders::detached(true);
+    state
+        .borders
+        .remember_effects(effect_scene_effects(EffectMode::Opaque, 0.9, 18.0));
 }
 
 /// The control card's headless scenes; `--window omn-bar-controls --scene controls-*`.
@@ -115,6 +183,11 @@ pub(crate) const CONTROL_SCENES: &[(&str, fn(&mut control_center::State))] = &[
     ("controls-off", scene_controls_off),
     ("controls-on", scene_controls_on),
     ("controls-language", scene_controls_language),
+    ("controls-light", scene_controls_light),
+    ("controls-solid", scene_controls_solid),
+    ("controls-light-solid", scene_controls_light_solid),
+    ("controls-simulated", scene_controls_simulated),
+    ("controls-opaque", scene_controls_opaque),
 ];
 
 /// The headless states `--scene battery-*` and `--scene network-*` render; `--crop` keeps one
@@ -122,6 +195,11 @@ pub(crate) const CONTROL_SCENES: &[(&str, fn(&mut control_center::State))] = &[
 #[allow(clippy::type_complexity)]
 pub(crate) const SCENES: &[(&str, fn(&mut Bar))] = &[
     ("bar-dark", scene_bar_dark),
+    ("bar-light", scene_bar_light),
+    ("bar-solid", scene_bar_solid),
+    ("bar-light-solid", scene_bar_light_solid),
+    ("bar-simulated", scene_bar_simulated),
+    ("bar-opaque", scene_bar_opaque),
     ("battery-85", scene_battery_85),
     ("battery-15", scene_battery_15),
     ("battery-5", scene_battery_5),

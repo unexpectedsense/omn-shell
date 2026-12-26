@@ -1,7 +1,9 @@
 # omn-shell
 
 A desktop shell for [niri](https://github.com/YaLTeR/niri), built with
-[Rune](https://github.com/anomalyco/rune). Today it holds one component, `omn-bar`.
+[Rune](https://github.com/anomalyco/rune). It holds three components today: `omn-bar`,
+`omn-dock` and the shared `omn-settings` window, with component-neutral code in `omn-theme` and
+`omn-config`.
 
 ## omn-bar
 
@@ -9,7 +11,215 @@ A frosted top bar for niri: one `wlr-layer-shell` surface per display, anchored 
 and full width, reserving its height so maximized windows and tiled columns start below it
 instead of underneath. It draws the workspaces, the focused window's title, a clock, two inset
 CPU and RAM wheels, the Wi-Fi fan and the battery, plus whatever items `items.jsonc` adds, with a
-translucent tint over compositor blur where the compositor offers it.
+translucent tint over compositor blur where the compositor offers it, a Rune-only simulated glass,
+or a dense solid tint. Its dark/light theme, `effects.bar`/`effects.popups` settings and named
+effect profiles live in `settings.jsonc` and the profile library, and apply to the bar and all
+three popup cards.
+
+## omn-dock
+
+A bottom dock, also drawn with Rune: one `wlr-layer-shell` surface per display, anchored to the
+bottom edge, a pill centred on the display whose row magnifies under the pointer with the AGS
+curve and shows the icons of the apps in `pinnedApps`, followed by the unpinned apps that have a
+window. It reserves only the pill's height. The surface is wider than the pill so a magnified
+icon can grow upward without a resize; the transparent headroom takes no input.
+
+```sh
+cargo run -p omn-dock          # ./target/debug/omn-dock
+OMN_DOCK_CONFIG=/tmp/dock.jsonc cargo run -p omn-dock
+```
+
+The dock's settings live in `~/.config/omynix/apps/omn-dock/dock.jsonc` (or `$OMN_DOCK_CONFIG`):
+the pinned apps, the per-app icon overrides, the running dots (`dots.show`), the hover label and
+its 36 pt of headroom (`tooltip.enabled`), the icon size, the magnification mode and anchor, the
+three exit timings, the legacy glass and blur fills, the portable `effects.dock` block (mode,
+opacity, radius, border, `blur_sigma`, frost), the dark or light theme, the display selection
+(`monitors`: `all` or `selected` connector names), auto-hide (`autoHide.enabled` and
+`autoHide.delay`, 0..=5000 ms) and the optional separator message (`separator.label`, default
+`""`, trimmed and capped at 24 Unicode scalars; empty hides the message and keeps the rule and
+cog icon). It is JSONC, written with
+documented defaults on the first run and followed while the dock runs; a bad value warns and keeps
+the default, and an out-of-range one clamps. The anchor and the sweep are read at start-up because
+they size the surface and decide the poll, and newly connected or disconnected displays are not
+picked up until a restart; the other keys, including a changed pinned list, apply to a running
+dock. The geometry and the curve are documented in the crate
+(`crates/omn-dock/src/main.rs`). `scripts/verify-dock-snapshots.sh` checks the captures in
+`crates/omn-dock/snapshots/`, including the separator/label and auto-hide cells; after a visual
+change regenerate them with `UPDATE=1 scripts/verify-dock-snapshots.sh`.
+
+`pinnedApps` is an ordered array of `{ "id": "..." }` or `{ "id": "...", "cmd": "..." }`, 0 to 60
+entries. The dock hides when there is neither a pin nor an open window. Each `id` resolves like
+this:
+
+1. `<id>.desktop`, matched case-insensitively, in `$XDG_DATA_HOME/applications` and then every
+   `$XDG_DATA_DIRS/*/applications`; failing that, the entry whose `Name` matches exactly, and then
+   the entry whose `StartupWMClass` matches. The entry supplies the label, `Icon`, `Exec` and
+   `StartupWMClass`.
+2. The `Icon` name, or the id's entry in `specialIcon`, is looked up in the GTK icon theme named by
+   `gtk-icon-theme-name` (`gtk-4.0`, then `gtk-3.0`, then `org.gnome.desktop.interface icon-theme`
+   from GSettings/dconf, default `hicolor`), its `Inherits` chain, and the icon directories
+   declared by the theme's `index.theme` (scalable first, then rasters largest first, flat `apps`
+   last; the freedesktop layout when it declares none) under `$XDG_DATA_HOME/icons`, `~/.icons`
+   and `<XDG_DATA_DIRS>/icons` plus their `pixmaps`. `specialIcon` matches the pin's id first and
+   then its `StartupWMClass`, ignoring case and a `.desktop` suffix; the first value the theme
+   actually has wins. The icon draws in its theme box, as AGS draws it, not cropped to its ink,
+   and an SVG rasterizes at the size the magnified icon reaches, so the zoom never upscales a
+   rest-size bitmap; at rest Rune minifies it with its mip chain.
+3. An id that resolves to nothing draws its first letter on a muted tint, so the slot stays legible.
+
+The scans happen off the UI thread, and the decoded images are cached by app list, icon size and
+display scale, so a reload that only changes a colour reads no icon file again. No `.desktop` or
+icon file is read during a frame. The first run writes an empty `pinnedApps`, so a fresh install
+shows the dock only while an app has a window, until you add a pin.
+
+A left click focuses the app's first window, or launches it when none is open: the pin's `cmd`
+when it has one, then the `.desktop` `Exec`, then the id. A right click opens a card above that
+item listing the app's windows, the focused one in bold, then `Pin It`/`Unpin It` and, when there
+are windows, `Close`; pressing a window focuses it, and Escape, a press outside, a change in the
+entry's window count or a row change closes the card. The card's left edge sits on the item's,
+flipping to the item's right edge near the screen's edge, its tail points at the item's centre and
+floats clear of the magnified icon, and the row holds its magnification while the card is up. Each
+entry with a window carries one dot in the strip under the icons, and the entry under the pointer
+shows its name above the peak. Holding Ctrl freezes the whole row at its rest layout so left and
+right presses land on the unmagnified icons and the card anchors to the rest icon; releasing Ctrl
+restores magnification. On Wayland the dock takes keyboard focus only while the pointer is over
+its band so it can receive the modifier state; moving the pointer off the dock returns the keys to
+the window underneath. `Pin It` rewrites the `pinnedApps` array in `dock.jsonc` in place,
+so comments and every other key survive; a file with no such key is re-rendered from the parsed
+settings instead. The running dock reloads the new list at once.
+
+A thin separator always divides the pinned apps on the left from the unpinned running apps on
+the right, with a Lucide cog settings icon immediately to its right as the first item after the
+rule, drawn over a translucent rounded tile that is near-white in the light theme. The optional
+`separator.label` message (empty by default, so no text is drawn) follows the icon only when no
+unpinned app is running; a non-empty label sits on its right and an empty label hides only the
+text. Plain left and Ctrl+left presses on the icon launch `omn-settings`; the separator rule
+itself is inert, Ctrl+pressing a non-empty message also opens settings, and a plain press on the
+message is reserved for a future About popup and does nothing today. The settings icon
+magnifies under the pointer like an app icon; the separator and message do not magnify, and none
+of the synthetic slots carry a dot or open the app menu. The bell stays continuous as the pointer
+crosses them and gaps between items, so neighbouring icons keep magnifying instead of the row
+collapsing to rest.
+
+Manual visibility and auto-hide are separate: `omn-dock hide` unmaps the dock manually and only
+`show`/`toggle` undoes that, while `autoHide` collapses the dock to a transparent 6 pt trigger
+strip at the bottom edge after the pointer leaves and reveals it when the pointer enters the
+strip. `monitors` masks the docks created at start-up by connector name (`all` includes an unnamed
+display; `selected` matches exact names and omits unnamed displays with a warning). The bar and
+dock do not hot-plug displays: a new display needs a restart to get a surface, while selecting a
+different existing display applies live.
+
+### Compositor
+
+The dock detects the session's compositor from the environment only; it never probes a socket or
+runs a compositor command to find out. `OMN_WM=niri|hypr|mango|none` wins when set. Otherwise the
+compositor's own signal is read and kept only if its path exists: `NIRI_SOCKET`,
+`MANGO_INSTANCE_SIGNATURE`, or Hyprland's second socket at
+`$XDG_RUNTIME_DIR/hypr/<signature>/.socket2.sock`. The desktop names `XDG_CURRENT_DESKTOP`,
+`XDG_SESSION_DESKTOP` and `DESKTOP_SESSION` are the fallback. Crossed signals take the fixed order
+Hyprland, niri, Mango and one warning lists every compositor that validated, not just the winner;
+`OMN_WM` chooses instead. With nothing found the dock is a launcher and says so once.
+
+Only niri has a backend today. At connect it runs `niri msg --json windows` and `niri msg --json
+workspaces`, then follows `niri msg --json event-stream`; a stream that ends is retried after 1, 2,
+4, 8 and then 10 seconds, and a decoded event resets the wait. Nothing polls. A compositor restart
+is not a reconnect: the dock is a Wayland client and, like any client, ends with the compositor;
+the next dock detects the new session at start-up. A Mango or Hyprland session lands in the
+no-window-manager backend with one warning until step 8 of the roadmap.
+
+The window set lands in each dock and feeds the join: an entry with a window gets its dot, a left
+click focuses that window, the menu lists them, and an unpinned app with a window takes a row
+after the pins. The event names and JSON shapes are **read in source** (`niri-ipc/src/lib.rs`);
+they are evidence, not a guarantee, and a stream that cannot be read warns once and retries.
+
+### Migrating the AGS dock
+
+The AGS dock keeps its pinned list in `~/.config/omn-dock-ags/config.json` under `dock.pinnedApps`
+and `dock.specialIcon`; this dock reads the same two keys from `dock.jsonc`. `omn-dock
+--migrate-ags` copies them across:
+
+```sh
+omn-dock --migrate-ags                        # reads ~/.config/omn-dock-ags/config.json
+omn-dock --migrate-ags /tmp/ags-config.json   # or an explicit source
+```
+
+It writes `dock.jsonc.new` beside your settings (or beside `$OMN_DOCK_CONFIG`), keeping every
+other key the settings already had, and never edits `dock.jsonc` itself. Diff the two files,
+rename `.new` over the original when it looks right, and restart the dock. Without the command,
+open both files and copy `pinnedApps` and `specialIcon` into `dock.jsonc` by hand: pins keep
+their `id` and optional `cmd`, and `specialIcon` maps an app id to an icon-theme name.
+
+[`docs/dock-roadmap.md`](docs/dock-roadmap.md) is the step-by-step plan to parity with the AGS
+dock, and the only place that work is tracked.
+
+## omn-settings
+
+The shared settings window for the bar and the dock:
+
+```sh
+cargo run -p omn-settings     # or omn-settings, or ./result/bin/omn-settings
+omn-settings focus            # focus the running window through its activation socket
+```
+
+It opens one centred, floating, borderless glass window (about 720 × 480 pt) with `Bar`, `Dock`,
+`Effects` and `Lens` pages in sidebar order; it starts on `Dock`. Its dark/light palette follows the
+dock's `theme` value read from `dock.jsonc` and switches live with the `Light theme` toggle. A
+second `omn-settings`
+invocation sends `focus` over `$OMN_SETTINGS_SOCKET`, else
+`$XDG_RUNTIME_DIR/omn-settings.sock`; when the running window answers the new process exits `0`
+and the first focuses its window (`omn-settings focus` exits `1` when no window answers and `2` for
+unknown verbs). Without a runtime folder the window still opens and the failure is logged once.
+
+- **Dock page**: the shared `Monitors` selection: `All monitors` (keeps the remembered list) or
+  `Selected monitors` with a checklist of the start-up displays. Unnamed displays are shown
+  disabled under `Selected monitors`; stored names that are not currently attached appear checked
+  as `Not connected` and are preserved until unchecked. Empty and disconnected states explain
+  that the bar and dock will be hidden. The `Show dots` and `Show tooltip` switches edit
+  `dots.show` and `tooltip.enabled` in `dock.jsonc`. The `Light theme` and `Glass` switches edit
+  `theme` (`"light"`/`"dark"`) and the dock glass shortcut (`style.glass` plus `effects.dock.mode`,
+  writing `"opaque"` off and `"auto"` on); they are independent, giving dark, light, dark glass and
+  light glass variants. `theme` also changes the settings window's own dark/light palette live, and
+  both axes style the dock pill, the hover tooltip and the right-click window menu. Turning `Glass`
+  off also clears `style.blur`, since blur implies glass. Every press updates the window immediately
+  and queues a save; the save worker edits only the changed leaves in `dock.jsonc` and/or
+  `settings.jsonc`, preflighting both from the documented defaults when a file is missing. If
+  either file is malformed or an edit fails, neither is written and the inline error names the
+  failing path; a failed second rename restores the first file best-effort.
+- **Bar page**: the `Appearance` section adds `Light theme` and `Glass` switches writing `theme`
+  and the bar glass shortcut (`style.glass` plus `effects.bar.mode`, `"opaque"` off and `"auto"` on)
+  in the bar's `settings.jsonc` (independent of the dock's switches; defaults are dark and glass
+  on), alongside the `Thick borders` switch (`thick_borders`) and the
+  `Language` dropdown (`language`) with the same targeted edit. The closed combobox shows the
+  current choice; opening it lists `Automatic` plus every discovered catalog in an anchored,
+  height-capped scrollable list. A saved code with no catalog stays visible as a disabled,
+  unavailable choice until another is selected.
+- **Effects page**: three surface cards (`Bar`, `Popups` and `Dock`), each with a mode selector
+  (`Auto`, `Compositor`, `Simulated`, `Opaque`) and opacity, border, blur sigma and frost sliders,
+  plus a read-only `Compositor blur: available/unavailable` capability note from Rune's
+  `window_backdrop_supported(WindowBackdrop::Blur)`. The `Profiles` section shows the active
+  profile (`None` or its name), a name field with `Save` and `Update`, per-profile `Apply` and
+  `Delete` actions, and `Unapply` while active. `Save` snapshots the current displayed effect
+  values under a trimmed 1..=40-scalar name; `Update` overwrites the active profile; `Apply` writes
+  the profile into both component files; `Unapply` restores the snapshot captured before the first
+  apply. Deleting the active profile is disabled until it is unapplied. Profiles store only effect
+  settings, never themes or colours. The library is
+  `~/.config/omynix/apps/omn-settings/effect-profiles.jsonc` (override `$OMN_SETTINGS_PROFILES`),
+  accepted as JSONC and written atomically as pretty JSON at version 1; its watcher refreshes the
+  list and active state on external edits.
+
+Saving never happens on the UI thread: one worker drains generation-numbered jobs in order, a
+2 s watcher picks up external edits (pausing while a save is in flight), and stale completions
+cannot overwrite a newer choice. Neither the bar nor the dock has to be restarted for a setting
+change; a changed monitor list applies live to the surfaces that already exist.
+
+The window's sidebar glass tint is themeable through an optional
+`~/.config/omynix/apps/omn-settings/colors.jsonc` (or `$OMN_SETTINGS_COLORS`), read at start-up.
+Its key is `sidebar_fill`, a `#rgb`, `#rrggbb` or `#rrggbbaa` colour; a value without alpha takes
+the sidebar's own glass alpha for the current mode. Missing keys, a missing file or an invalid
+value keep the built-in defaults (dark `#3a494f` at 65% over blur, light `#d8dfe4` at 58%; the
+light blurred content pane uses 68% alpha). The sidebar sits translucently over the card's
+per-element backdrop blur with a subtle top sheen, so the wallpaper shows through as in Nautilus;
+`design/2026-12-21-window-shadow-and-blur.md` records how the effect is put together.
 
 ## Requirements
 
@@ -23,12 +233,18 @@ translucent tint over compositor blur where the compositor offers it.
 ```sh
 nix develop          # runtime libraries and the pinned toolchain
 cargo build -p omn-bar --release
+cargo build -p omn-dock
+cargo build -p omn-settings
 cargo test --workspace
 
-# or the package directly
-nix build .#omn-bar
-nix run .#omn-bar
+# or the packages directly
+nix build .#omn-bar .#omn-dock .#omn-settings
+nix build .#omn-shell           # one symlinkJoin with all three binaries
+nix run .#omn-bar               # default; also .#omn-dock and .#omn-settings
 ```
+
+All three binaries have Nix packages built from the same workspace recipe, with the runtime
+libraries wrapped through `LD_LIBRARY_PATH`; `omn-shell` bundles them together.
 
 The Nix package bundles the runtime libraries the windowing, graphics and font backends load:
 Wayland, X11, GL/EGL, the Vulkan loader, fontconfig and FreeType. GPU drivers and Vulkan ICDs come
@@ -37,8 +253,9 @@ from the host system. On systems where adapter detection needs help, set `VK_ICD
 
 `scripts/verify-snapshots.sh` renders every capture in `crates/omn-bar/snapshots/` with the
 commands below, checks them against `crates/omn-bar/snapshots/SHA256SUMS` and exits non-zero on
-any diff. Run it inside `nix develop` after a visual change; it finds the repository root, so it
-works from the root and from `crates/omn-bar`.
+any diff. After an intended visual change run `UPDATE=1 scripts/verify-snapshots.sh` to rewrite
+the list; run the plain script inside `nix develop` to verify a committed tree. It finds the
+repository root, so it works from the root and from `crates/omn-bar`.
 
 ## Run
 
@@ -148,6 +365,11 @@ for s in list secret connecting error scanning details details-portal details-cu
     --snap "crates/omn-bar/snapshots/panel-$s.png" --size 270x540 \
     --scale 2 --at 1.0
 done
+for s in panel-light panel-light-solid; do
+  cargo run -p omn-bar -- --window omn-bar-panel --scene "$s" \
+    --snap "crates/omn-bar/snapshots/$s.png" --size 270x540 \
+    --scale 2 --at 1.0
+done
 ```
 
 Limitations: there is no secret agent, so a new protected network is typed in the panel; the
@@ -178,16 +400,42 @@ compositor give the reserved height back; showing remaps at once and brings the 
 back the same way. One socket moves every display together. Without `XDG_RUNTIME_DIR` and without
 `OMN_BAR_SOCKET` the bar runs without a socket, and clients exit `1`.
 
+The dock mirrors the same interface:
+
+```sh
+omn-dock show
+omn-dock hide
+omn-dock toggle
+omn-dock status
+```
+
+It listens on `$OMN_DOCK_SOCKET`, else `$XDG_RUNTIME_DIR/omn-dock.sock`, with the same line
+protocol and exit codes (`0` answered, `1` no dock/socket, `2` unknown command). The reply is
+always the effective aggregate state after the command (`shown` or `hidden`): `shown` when at
+least one selected content display is visible, `hidden` otherwise. `hide` sets the process-wide
+manual hidden flag, cancels timers and closes menus; `show` clears manual and auto-hide on every
+display; `toggle` hides all when any display is visible and shows all otherwise. A display with
+no pin and no open window is hidden regardless, and a `monitors` mask that selects no content
+display answers `hidden`.
+
+The settings window has its own activation socket (`$OMN_SETTINGS_SOCKET`, else
+`$XDG_RUNTIME_DIR/omn-settings.sock`) and the `omn-settings focus` verb; it focuses the existing
+window rather than opening a second one, and exits `1` when none runs.
+
 A niri binding:
 
 ```kdl
 Mod+Shift+ArrowUp { spawn "omn-bar" "toggle"; }
+Mod+Shift+ArrowDown { spawn "omn-dock" "toggle"; }
+Mod+comma { spawn "omn-settings"; }
 ```
 
 ## Control centre
 
-The switch icon right of the battery opens a small card. It holds a `Look & feel` switch for
-thick popup borders and a `Language` selector. The selector shows `Automatic` (follow the system
+The switch icon right of the battery opens a small card. Its `Look & feel` section has switches
+for thick popup borders, `Light theme` and `Glass`, and a `Language` selector. The theme and glass
+switches share the bar's `settings.jsonc` handle with the Wi-Fi, sound and control-centre cards, so
+a change repaints every bar surface at once. The selector shows `Automatic` (follow the system
 locale) or one catalog's `<name> (<abbr>)`, and pressing it drops a row per language in `lang/`;
 opening the card rescans that folder. A choice is saved in `settings.jsonc` and applies to the
 bar and both panels at once. Escape, a primary press outside the card, or the icon again closes
@@ -197,12 +445,17 @@ and the reverse works too. Its snapshots regenerate with:
 ```sh
 for s in off on; do
   cargo run -p omn-bar -- --window omn-bar-controls --scene "controls-$s" \
-    --snap "crates/omn-bar/snapshots/controls-dark-$s.png" --size 220x180 \
+    --snap "crates/omn-bar/snapshots/controls-dark-$s.png" --size 220x252 \
     --scale 2 --theme dark --at 1.0
 done
 cargo run -p omn-bar -- --window omn-bar-controls --scene controls-language \
-  --snap "crates/omn-bar/snapshots/controls-dark-language.png" --size 220x270 \
+  --snap "crates/omn-bar/snapshots/controls-dark-language.png" --size 220x342 \
   --scale 2 --theme dark --at 1.0
+for s in controls-light controls-solid controls-light-solid; do
+  cargo run -p omn-bar -- --window omn-bar-controls --scene "$s" \
+    --snap "crates/omn-bar/snapshots/$s.png" --size 220x252 \
+    --scale 2 --theme dark --at 1.0
+done
 ```
 
 The switch itself has its own preview, one scene per mode; the scene picks the mode, so the
@@ -279,6 +532,11 @@ Its snapshots regenerate with:
 for s in "" "-muted" "-input-muted"; do
   cargo run -p omn-bar -- --window omn-bar-sound --scene "panel-sound$s" \
     --snap "crates/omn-bar/snapshots/panel-sound-dark$s.png" --size 320x360 \
+    --scale 2 --theme dark --at 1.0
+done
+for s in panel-sound-light panel-sound-light-solid; do
+  cargo run -p omn-bar -- --window omn-bar-sound --scene "$s" \
+    --snap "crates/omn-bar/snapshots/$s.png" --size 320x360 \
     --scale 2 --theme dark --at 1.0
 done
 for t in dark light; do
@@ -364,13 +622,16 @@ for s in dark-0 dark-7 dark-63 dark-63-5 dark-64 dark-100; do
 done
 cargo run -p omn-bar -- --window omn-bar-wheel --scene wheel-light-63 \
   --snap crates/omn-bar/snapshots/wheel-light-63.png --size 56x45 --scale 4 --theme light --at 1.0
-cargo run -p omn-bar -- --window omn-bar --scene bar-dark \
-  --snap crates/omn-bar/snapshots/bar-dark.png --size 1280x33 --scale 2 --theme dark --at 1.0
+for s in bar-dark bar-light bar-solid bar-light-solid; do
+  cargo run -p omn-bar -- --window omn-bar --scene "$s" \
+    --snap "crates/omn-bar/snapshots/$s.png" --size 1280x33 --scale 2 --theme dark --at 1.0
+done
 ```
 
 `wheel-dark-63-5` is the halfway point of the real `63 → 64` spin. `bar-dark` is the whole bar with
 every live value pinned: the clock stays at `TUE DEC 01 11:41` as literal English strings, and the
-CPU and RAM wheels rest at 63 and 88. It reads no clock, time zone, language or sampler, so it is
+CPU and RAM wheels rest at 63 and 88. `bar-light`, `bar-solid` and `bar-light-solid` pin the
+configured light and glass-off appearances. It reads no clock, time zone, language or sampler, so it is
 byte-identical across runs and is checked by `crates/omn-bar/snapshots/SHA256SUMS` like the other
 captures.
 
@@ -387,22 +648,38 @@ key where it sits.
 
 ```jsonc
 {
-  // The bar's glass tint; without alpha it takes the glass alpha (0.42 with blur, 0.78 without).
+  // Top-level keys are the dark theme's overrides. For light, add an optional "light" object with
+  // the same keys; omitted keys keep the built-in light colours, and top-level keys never change
+  // light.
+  // The bar's glass tint; without alpha it takes the glass alpha for the mode (dark 0.42 with
+  // blur, 0.78 without; light 0.50 / 0.86). With style.glass false the tint is opaque.
   "background": "#151619",
   "base": "#eff0f2",
   "accent": "#4392f7",
   "variant": "#a2a5aa",
-  "heading": "#becdd4"
+  "heading": "#becdd4",
+  // Optional example of the light overrides; same keys and formats as above.
+  // "light": {
+  //   "background": "#f4f6f8",
+  //   "base": "#1f2933",
+  //   "accent": "#2f6fed",
+  //   "variant": "#5c6672",
+  //   "heading": "#1f2933"
+  // }
 }
 ```
 
-`#rgb`, `#rrggbb` and `#rrggbbaa` all parse. A `background` without alpha takes the glass alpha for
-the current mode, so the blur still shows through; an `#rrggbbaa` one keeps its own. `heading` is
-optional and falls back to `base`; the centre date and, unless `app_ink` overrides it, the window
-title draw with it. A missing key or a colour that does not parse keeps that part's built-in colour
-and prints one warning. A palette generator (matugen, pywal) can write the file from the desktop's
-theme and the bar follows without a rebuild. The battery picks its colours by token name in
-[`battery.jsonc`](#battery-signals), not here.
+`#rgb`, `#rrggbb` and `#rrggbbaa` all parse. The top-level keys are the legacy **dark** overrides;
+a `"light"` object accepts the same keys for the light theme (including `clock_fill`,
+`clock_border`, the `app_*` pill/title tokens and their `_alone`/`_empty` states). If `"light"` is
+missing or omits a key, light uses the built-in light colour, so an existing dark palette file
+never leaks into light. A `background` without alpha takes the glass alpha for the current mode
+when glass is on; an `#rrggbbaa` one keeps its own alpha; with `style.glass: false` the tint is
+opaque. `heading` is optional and falls back to `base`; the centre date and, unless `app_ink`
+overrides it, the window title draw with it. A missing key or a colour that does not parse keeps
+that part's built-in colour and prints one warning. A palette generator (matugen, pywal) can write
+the file from the desktop's theme and the bar follows without a rebuild. The battery picks its
+colours by token name in [`battery.jsonc`](#battery-signals), not here.
 
 ### Battery signals
 
@@ -470,20 +747,88 @@ on the first run.
 ### Settings
 
 `~/.config/omynix/apps/omn-bar/settings.jsonc`, or `$OMN_BAR_SETTINGS`. It holds the popup border
-weight and the language:
+weight, the language and the shared monitor selection:
 
 ```jsonc
 {
   // Popup cards: a 2 pt border when true, the 1 pt one when false.
   "thick_borders": true,
   // "auto" follows the system locale; any code in lang/ selects that catalog.
-  "language": "auto"
+  "language": "auto",
+  // The bar's appearance: "dark" (the default slate) or "light". Applies live to the bar and its
+  // Wi-Fi, sound and control-centre cards.
+  "theme": "dark",
+  // The frosted glass treatment. true draws the translucent tint and asks the compositor for
+  // behind-window blur when available; false skips the blur material and uses a dense solid
+  // tint.
+  "style": {
+    "glass": true
+  },
+  // Portable glass effects. "mode" is auto, compositor, simulated or opaque; colors still come
+  // from the theme/palette. opacity is 0.05..=1, radius 0..=64 pt, border 0..=4 pt, blur_sigma
+  // 0..=80 pt (simulated mode) and frost 0..=1. An effects block wins over legacy style keys.
+  "effects": {
+    "bar": { "mode": "auto", "opacity": 0.42, "radius": 0, "border": 1, "blur_sigma": 18, "frost": 0.55 },
+    "popups": { "mode": "auto", "opacity": 0.42, "radius": 6, "border": 1, "blur_sigma": 18, "frost": 0.55 }
+  },
+  // Which displays draw the bar. "all" draws every display; "selected" draws only the listed
+  // connector names (Display.name, e.g. "DP-1"). A newly connected display needs a restart.
+  "monitors": {
+    "mode": "all",
+    "selected": []
+  }
 }
 ```
 
-A missing key keeps its default, an unknown key is ignored, and a value of the wrong type warns
-and keeps the default. The switch and the selector rewrite the whole file together, so one choice
-never loses the other. Deleting the file brings back both defaults.
+A missing key keeps its default (`thick_borders: true`, `language: "auto"`, `theme: "dark"`,
+`style.glass: true`, `effects.bar`/`effects.popups` auto at the values above), an unknown key is
+ignored, and a value of the wrong type warns and keeps the default. Out-of-range effect numbers
+clamp to their documented ranges. The switches and the selector edit only their own leaf in the
+file, keeping comments, key order and unknown keys; the settings window edits the monitor block in
+both this file and `dock.jsonc` as one preflighted transaction, and writes `effects.bar`/
+`effects.popups`/`effects.dock` plus the profile library through the same worker with rollback on
+failure. External edits are picked up by the watchers: `thick_borders`, `theme`, `style.glass` and
+the `effects` blocks are remembered by the bar's shared settings handle, `language` reloads the
+catalogs, `monitors` masks the displays live, and profile-file edits refresh the active profile.
+Deleting the file brings back the defaults.
+The settings file's display precedence in `omn-settings` is a valid `monitors` in `dock.jsonc`,
+then a valid one here, then `all`.
+
+### Effects and profiles
+
+The same effect schema is available per surface: `effects.bar` and `effects.popups` in
+`settings.jsonc`, and `effects.dock` in `dock.jsonc`. Each object has `mode` (`"auto"`,
+`"compositor"`, `"simulated"` or `"opaque"`), `opacity` (`0.05..=1`), `radius` (`0..=64` pt),
+`border` (`0..=4` pt), `blur_sigma` (`0..=80` pt) and `frost` (`0..=1`). Defaults preserve the old
+appearance: bar and popups are `auto` at opacity `0.42`, radius `0` / `6`, border `1`,
+`blur_sigma` `18`, frost `0.55`; the dock is `opaque` at opacity `0.86`, radius `5` and the same
+border/blur/frost values. Missing `effects` blocks map legacy keys: `style.blur: true` becomes
+`compositor`, `style.glass: false` becomes `opaque`, and bar glass on or dock `style.glass: true`
+becomes `auto`; an `effects` block takes precedence over the legacy keys.
+
+- `auto` uses compositor blur when Rune reports the compositor supports it, otherwise the dense
+  opaque fallback.
+- `compositor` always requests the compositor material/backdrop; the compositor may ignore it.
+- `simulated` draws a Rune-only themed underlay inside the surface and blurs it with
+  `El::backdrop_blur`; it never blurs the desktop or asks the compositor for material.
+- `opaque` paints a dense solid themed tint with neither material nor blur.
+
+The capability check stays behind Rune's `window_backdrop_supported(WindowBackdrop::Blur)`; the
+bar, dock and settings views contain no compositor-specific protocol code. The compositor boundary
+is a request, not a guarantee: a compositor may ignore a requested blur/material, and in that case
+`auto` is the mode that falls back to opaque, while `compositor` keeps requesting it.
+
+Named profiles live in `~/.config/omynix/apps/omn-settings/effect-profiles.jsonc`, overridable with
+`$OMN_SETTINGS_PROFILES`. The file is JSONC at version `1` with `active` (name or `null`), an
+optional `base` snapshot while a profile is active, and a `profiles` array of `{ name, effects }`.
+Applying a profile captures the current active effects in `base` only on the first apply, then
+writes the profile's effects into both component files and sets `active`. Applying a second profile
+replaces `active` and keeps the original `base`; manual effect edits remain allowed while one is
+active. Unapplying restores `base` to both component files and clears `active`/`base`; it is a
+no-op when no profile is active. Profiles contain only effect settings — themes and colours stay in
+the component config and palette files. Names are trimmed, non-empty and at most 40 Unicode scalar
+values; duplicates are rejected, and deleting the active profile is rejected until unapplied. The
+file is written atomically as pretty JSON and watched alongside the component files.
 
 ### Languages
 
@@ -602,7 +947,30 @@ layer-rule {
 ```
 
 Compositors without behind-window blur draw the tint alone, a little denser so content stays
-readable. `RUNE_SYSTEM_MATERIAL=off` forces that path.
+readable. `RUNE_SYSTEM_MATERIAL=off` forces that path. The portable `effects` modes build on the
+same boundary: `auto` asks for the material/backdrop only when Rune reports it available and falls
+back to the dense tint, `compositor` still requests it, `simulated` stays entirely inside Rune's
+drawn surface with `backdrop_blur` (it never blurs the desktop), and `opaque` requests nothing.
+
+The settings window uses the same blur, requested per element so it covers only its rounded glass
+card, and draws its own tight shadow inside a transparent margin. A global niri window shadow
+would add a second, larger halo around the whole window and grain over the blur, so match the
+window (after any global window rules) to turn both off:
+
+```kdl
+window-rule {
+    match app-id="^omn-settings$"
+
+    background-effect {
+        xray false
+        noise 0.0
+    }
+    shadow {
+        off
+    }
+    geometry-corner-radius 0
+}
+```
 
 ## Fonts
 
@@ -617,10 +985,13 @@ against a real black `Hello`.
 
 ## Architecture
 
-`omn-shell` is a Cargo workspace with one member, `crates/omn-bar`; `omn-bar` is its only
-component today. The root manifest holds the shared dependencies, one `[patch]` table and the
-shared lints. The code is arranged in layers, and a file may import its own layer or anything
-below it:
+`omn-shell` is a Cargo workspace with five members: the shared crates `crates/omn-theme` and
+`crates/omn-config`, and the binaries `crates/omn-bar`, `crates/omn-dock` and
+`crates/omn-settings`. The root manifest holds the shared dependencies, one `[patch]` table and
+the shared lints. The shared crates never name a component: `omn-theme` holds the colour type,
+JSONC reader and palette; `omn-config` holds the surgical JSONC editor, atomic file helpers,
+canonical default texts, the monitor selection value and language catalog metadata. The bar's
+code is arranged in layers, and a file may import its own layer or anything below it:
 
 ```text
 runtime ──▶ bar ──▶ modules ──▶ ui, desktop ──▶ theme, i18n
@@ -630,7 +1001,16 @@ runtime ──▶ bar ──▶ modules ──▶ ui, desktop ──▶ theme, i
 - `bar` is the bar's state, layout, regions and popups;
 - `modules` holds each feature's model, parsers, backends, providers, panels and previews;
 - `ui` and `desktop` are component-neutral widgets and the compositor/app integration;
-- `theme` and `i18n` are the base: the palette, the JSONC reader and the language tables.
+- `theme` and `i18n` are the base: the palette, the JSONC reader and the language tables. The
+  reader and the palette loader are re-exported from `omn-theme`, so the dock can parse its own
+  files with the same code.
+
+The dock is a separate member with its own `dock`/`runtime` split and its own snapshots, and its
+own layer check (`crates/omn-dock/tests/layers.rs`). It must not import from `omn-bar`, which is a
+binary crate: anything both need lives in `omn-theme` or `omn-config`. The settings window is a
+separate binary too, depending only on `omn-config`, `omn-theme` and `rune`; neither component
+imports it, and it edits the two config files for them. The layer checks reject `omn_bar`,
+`omn_dock` and `omn_settings` inside the shared crates.
 
 `crates/omn-bar/tests/architecture.rs` checks every `crate::`/`super::` path under
 `crates/omn-bar/src/`, resolves reexports, and fails on a new upward import. A short allowlist
@@ -644,7 +1024,7 @@ thousand lines) are in [`docs/architecture.md`](docs/architecture.md).
 
 The root `Cargo.toml` pins `anomalyco/rune` at
 `efdfd97e11b2c22120014f495cb4ef3c198f9719` in `[workspace.dependencies]`. Cargo does not inherit
-`[patch.crates-io]` from a dependency, so the eight patched crates sit in that same manifest at
+`[patch.crates-io]` from a dependency, so the nine patched crates sit in that same manifest at
 the same rev; bump them together. `8fd139591` on `dev` does not compile (a duplicate `Gradient`
 re-export in `rune-core`), which is why the pin stops one commit short of it.
 

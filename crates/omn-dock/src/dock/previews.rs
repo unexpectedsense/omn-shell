@@ -1,41 +1,55 @@
 //! The headless states `--scene` renders.
 //!
-//! The live dock has one geometry (from `OMN_DOCK_ICON_SIZE`, `OMN_DOCK_ITEMS` and
-//! `OMN_DOCK_ANCHOR`); these scenes pin the icon size, the item count, the anchor and the pointer,
-//! and snap the `Live`s, so a capture never depends on `--at` or on an animation still running.
-//! `dock-dark` is the golden the verify script checks; the others show the full bell, the
-//! truncated bells at the ends, both rest states, the size range, the opt-in glass and the exit
-//! sequence. The eight `dock-pointer-*` scenes are the pointer-anchored row at items 8, 5, 3, 2
-//! and 1 and the mirrored 15, 14 and 13; they use the smaller pointer-mode surface. The six
-//! `dock-exit-*` scenes run the real runtime on a 1 ms clock and freeze the presented frame at 0,
-//! 60, 120, 180, 240 and 300 ms after the pointer leaves. `dock-glass` and `dock-blur` pin the
-//! white 18 % fill; the compositor blur itself has no pixels in a headless frame, so the two are
-//! identical.
+//! The live dock has one geometry (from `dock.jsonc`); these scenes pin the icon size, the item
+//! count, the anchor and the pointer, and snap the `Live`s, so a capture never depends on `--at`,
+//! on an animation still running, or on the user's settings. `dock-dark` is the golden the verify
+//! script checks; the others show the full bell, the
+//! truncated bells at the ends, both rest states, the size range, the four theme/glass variants
+//! and the exit sequence. The eight `dock-pointer-*` scenes are the pointer-anchored row at items
+//! 8, 5, 3, 2 and 1 and the mirrored 15, 14 and 13; they use the smaller pointer-mode surface.
+//! The six `dock-exit-*` scenes run the real runtime on a 1 ms clock and freeze the presented
+//! frame at 0, 60, 120, 180, 240 and 300 ms after the pointer leaves. `dock-glass` and
+//! `dock-blur` pin the dark glass fill; `dock-light` and `dock-light-glass` pin the light theme
+//! with and without glass; `dock-simulated` draws the Rune-only underlay and pill blur, and
+//! `dock-opaque` the dense solid pill. The compositor blur itself has no pixels in a headless
+//! frame, so `dock-blur` is identical to `dock-glass`.
 //!
 //! Each scene is captured with its own surface size (`--size`), which the verify script and the
 //! doc comment keep in sync with [`Geometry`]:
 //!
 //! ```sh
 //! cargo run -p omn-dock -- --scene dock-dark --snap /tmp/dock-dark.png \
-//!   --size 569.968x72.23232 --scale 2 --theme dark --at 1.0
+//!   --size 613.848x108.23232 --scale 2 --theme dark --at 1.0
 //! ```
 
 use super::layout::Geometry;
+use super::theme::Theme;
 use super::view::view;
 use super::{Anchor, Capture, Dock, Magnify, Timing};
+use crate::apps;
 
 use rune::{Env, Runtime};
 
+/// The display scale a scene decodes its icons at, matching the verify script's `--scale 2`.
+const SCENE_SCALE: f32 = 2.0;
+
 /// Pin one scene: icon size, item count, mode, opaque backdrop (so the headroom reads in a PNG)
-/// and the pointer over icon `focus` (or at rest).
+/// and the pointer over icon `focus` (or at rest). The eight fixture apps are decoded before the
+/// capture, so the PNG shows their real drawings, not the fallback glyphs. Every scene carries the
+/// hover label's headroom, so the capture and the live surface are the same height.
 fn scene(s: &mut Dock, icon: f32, items: usize, mode: Magnify, focus: Option<usize>) {
     // A new Dock, not a mutated one: the per-icon `Live`s are sized from the item count.
     *s = Dock::new(
-        Geometry::from_icon_size(icon, Anchor::Center.ambient()).with_items(items),
+        Geometry::from_icon_size(icon, Anchor::Center.ambient())
+            .with_items(items)
+            .with_tooltip(true),
         mode,
-    );
+    )
+    .with_scale(SCENE_SCALE)
+    .with_apps(apps::fixtures::apps(items));
+    s.load_icons_blocking();
     s.backdrop = true;
-    // A capture must not be driven by the internal sweep, even if it is enabled in the env.
+    // A capture must not be driven by the internal sweep, even if `dock.jsonc` enables it.
     s.sweep = false;
     match focus {
         Some(i) => {
@@ -44,6 +58,45 @@ fn scene(s: &mut Dock, icon: f32, items: usize, mode: Magnify, focus: Option<usi
         }
         None => s.settle(None),
     }
+}
+
+/// A fixed row with explicit pinned/dynamic counts, the separator label and no focus, for the
+/// separator/label cells.
+fn separator_scene(s: &mut Dock, pinned: usize, dynamic: usize, label: &str) {
+    let items = pinned + dynamic;
+    let g = Geometry::from_icon_size(24.0, Anchor::Center.ambient())
+        .with_row(pinned, dynamic)
+        .with_message(label)
+        .with_tooltip(true);
+    *s = Dock::new(g, Magnify::Full)
+        .with_scale(SCENE_SCALE)
+        .with_separator_label(label)
+        .with_apps(apps::fixtures::apps(items));
+    s.load_icons_blocking();
+    s.backdrop = true;
+    s.sweep = false;
+    s.settle(None);
+}
+
+fn dock_separator(s: &mut Dock) {
+    separator_scene(s, 3, 4, "tools");
+}
+
+fn dock_separator_pins(s: &mut Dock) {
+    separator_scene(s, 3, 0, "tools");
+}
+
+fn dock_separator_empty(s: &mut Dock) {
+    separator_scene(s, 3, 0, "");
+}
+
+fn dock_auto_hidden(s: &mut Dock) {
+    scene(s, 24.0, 15, Magnify::Full, None);
+    s.auto_hidden = true;
+}
+
+fn dock_auto_reveal(s: &mut Dock) {
+    scene(s, 24.0, 15, Magnify::Full, Some(7));
 }
 
 fn dock_dark(s: &mut Dock) {
@@ -86,10 +139,15 @@ fn dock_30_rest(s: &mut Dock) {
 /// with no ambient expansion. The scene snaps the pointer to `focus`'s rest centre.
 fn pointer_scene(s: &mut Dock, focus: usize) {
     *s = Dock::new(
-        Geometry::from_icon_size(24.0, Anchor::Pointer.ambient()).with_items(15),
+        Geometry::from_icon_size(24.0, Anchor::Pointer.ambient())
+            .with_items(15)
+            .with_tooltip(true),
         Magnify::Full,
     )
-    .with_anchor(Anchor::Pointer);
+    .with_anchor(Anchor::Pointer)
+    .with_scale(SCENE_SCALE)
+    .with_apps(apps::fixtures::apps(15));
+    s.load_icons_blocking();
     s.backdrop = true;
     s.sweep = false;
     s.settle(Some(s.item_center(focus)));
@@ -127,27 +185,66 @@ fn dock_pointer_13(s: &mut Dock) {
     pointer_scene(s, 12);
 }
 
-/// The opt-in glass: the same pose as `dock-dark`, with the white 18 % fill and its hairline.
-/// `OMN_DOCK_GLASS=1` draws exactly this against the desktop.
+/// The opt-in glass on the dark theme: the same pose as `dock-dark`, with the dark translucent
+/// fill and its hairline. `style.glass` draws this against the desktop in dark mode.
 fn dock_glass(s: &mut Dock) {
     scene(s, 24.0, 15, Magnify::Full, Some(7));
     s.style.glass = true;
+    s.style.effects.mode = omn_config::EffectMode::Compositor;
 }
 
-/// `OMN_DOCK_BLUR=1`: the same glass fill plus `WindowBackdrop::Blur`. The compositor blur is not
+/// `style.blur`: the same glass fill plus `WindowBackdrop::Blur`. The compositor blur is not
 /// part of a headless frame, so this PNG is byte-identical to `dock-glass`; it pins the fill the
 /// blur sits behind, not a simulated blur.
 fn dock_blur(s: &mut Dock) {
     dock_glass(s);
 }
 
+/// The light theme on the solid panel.
+fn dock_light(s: &mut Dock) {
+    scene(s, 24.0, 15, Magnify::Full, Some(7));
+    s.theme = Theme::Light;
+}
+
+/// The light theme with the white translucent glass fill.
+fn dock_light_glass(s: &mut Dock) {
+    scene(s, 24.0, 15, Magnify::Full, Some(7));
+    s.theme = Theme::Light;
+    s.style.glass = true;
+    s.style.effects.mode = omn_config::EffectMode::Compositor;
+}
+
+/// The Rune-only simulated glass: an in-window underlay and pill backdrop blur.
+fn dock_simulated(s: &mut Dock) {
+    scene(s, 24.0, 15, Magnify::Full, Some(7));
+    s.style.glass = true;
+    s.style.effects.mode = omn_config::EffectMode::Simulated;
+    s.style.effects.opacity = 0.72;
+    s.style.effects.blur_sigma = 24.0;
+    s.style.effects.frost = 0.72;
+}
+
+/// The dense opaque pill: no compositor material, no simulated underlay.
+fn dock_opaque(s: &mut Dock) {
+    scene(s, 24.0, 15, Magnify::Full, Some(7));
+    s.style.glass = false;
+    s.style.effects.mode = omn_config::EffectMode::Opaque;
+    s.style.effects.opacity = 0.92;
+}
+
 /// Capture the real exit sequence at `ms` after the pointer leaves. A live `Runtime` is stepped
 /// with a 1 ms clock — the same animation and hover-delay machinery the shipped dock runs — and
 /// the presented rects are frozen into a [`Capture`], so the snapshot is that frame, not a guess.
 fn exit_scene(s: &mut Dock, ms: u32) {
-    let g = Geometry::from_icon_size(24.0, Anchor::Center.ambient()).with_items(15);
-    let mut live = Dock::new(g, Magnify::Full).with_timing(Timing::DEFAULT);
+    let g = Geometry::from_icon_size(24.0, Anchor::Center.ambient())
+        .with_items(15)
+        .with_tooltip(true);
+    let mut live = Dock::new(g, Magnify::Full)
+        .with_timing(Timing::DEFAULT)
+        .with_scale(SCENE_SCALE)
+        .with_apps(apps::fixtures::apps(15));
     live.sweep = false;
+    live.load_icons_blocking();
     let x = live.item_center(7);
     let mut rt = Runtime::new(
         live,
@@ -186,14 +283,38 @@ fn exit_scene(s: &mut Dock, ms: u32) {
     let Some((band, _)) = rt.presented("dock-band") else {
         panic!("the exit scene did not present the band");
     };
+    let rest_pose = g.pose(None, Magnify::Full);
+    let separator = rt
+        .presented("dock-separator-slot")
+        .map(|(rect, _)| rect)
+        .unwrap_or(rest_pose.separator);
+    let rest_settings = g.rest_settings_rect();
+    let Some((settings_icon_rect, _)) = rt.presented("dock-settings-icon") else {
+        panic!("the exit scene did not present the settings icon");
+    };
+    let settings_scale = settings_icon_rect[2] / g.icon;
+    let settings_offset = [
+        settings_icon_rect[0] + settings_icon_rect[2] / 2.0 - (rest_settings[0] + g.icon / 2.0),
+        settings_icon_rect[1] + settings_icon_rect[3] - (rest_settings[1] + g.icon),
+    ];
+    let message = rest_pose
+        .message
+        .map(|fallback| rt.presented("dock-message").map(|(rect, _)| rect).unwrap_or(fallback));
     let capture = Capture {
         scales,
         offsets,
         pill,
         band,
+        separator,
+        settings_scale,
+        settings_offset,
+        message,
     };
 
-    *s = Dock::new(g, Magnify::Full);
+    *s = Dock::new(g, Magnify::Full)
+        .with_scale(SCENE_SCALE)
+        .with_apps(apps::fixtures::apps(15));
+    s.load_icons_blocking();
     s.backdrop = true;
     s.sweep = false;
     s.capture = Some(capture);
@@ -242,8 +363,17 @@ pub(crate) const SCENES: &[(&str, fn(&mut Dock))] = &[
     ("dock-pointer-15", dock_pointer_15),
     ("dock-pointer-14", dock_pointer_14),
     ("dock-pointer-13", dock_pointer_13),
+    ("dock-separator", dock_separator),
+    ("dock-separator-pins", dock_separator_pins),
+    ("dock-separator-empty", dock_separator_empty),
+    ("dock-auto-hidden", dock_auto_hidden),
+    ("dock-auto-reveal", dock_auto_reveal),
     ("dock-glass", dock_glass),
     ("dock-blur", dock_blur),
+    ("dock-light", dock_light),
+    ("dock-light-glass", dock_light_glass),
+    ("dock-simulated", dock_simulated),
+    ("dock-opaque", dock_opaque),
     ("dock-exit-0", dock_exit_0),
     ("dock-exit-60", dock_exit_60),
     ("dock-exit-120", dock_exit_120),

@@ -63,50 +63,80 @@
         "wgpu-hal-30.0.1"
         "winit-0.30.13"
       ];
-      omn-bar = rustPlatform.buildRustPackage {
+      # One package recipe for every shell binary: the shared workspace source, its crate
+      # selected with buildAndTestSubdir, the same runtime library wrapper and the same
+      # documented metadata. The whole-repository source filter stays (one vendor tree, not
+      # three) until a crate-local filter proves it saves enough to pay for the workspace copy.
+      mkShellPackage = { pname, description }:
+        rustPlatform.buildRustPackage {
+          inherit pname;
+          version = "0.0.1";
+          src = source;
+          buildAndTestSubdir = "crates/${pname}";
+          cargoLock = {
+            lockFile = ./Cargo.lock;
+            outputHashes = pkgs.lib.genAttrs gitPackages (_: "sha256-F86bnJwt58kJ3zkZCeUklQ+HViWcRTekFuFjdOF+pN4=");
+          };
+          nativeBuildInputs = with pkgs; [ pkg-config makeWrapper ];
+          buildInputs = runtimeLibraries;
+          doCheck = true;
+          # Cargo vendors a git workspace member as `<name>-<version>/`, but `rune-text`
+          # includes `../../../rune/assets/*.ttf`; alias whichever `rune-<version>` the
+          # lock resolved back to `rune`.
+          preBuild = ''
+            for dir in "$NIX_BUILD_TOP"/cargo-vendor-dir/rune-[0-9]*; do
+              if [ -d "$dir" ]; then
+                ln -sfn "$dir" "$NIX_BUILD_TOP/cargo-vendor-dir/rune"
+              fi
+            done
+          '';
+          # Only the runtime libraries are wrapped; compositor CLIs (`niri`, `mmsg`,
+          # `hyprctl`) stay on the session PATH so a missing backend still reports itself.
+          postFixup = ''
+            wrapProgram $out/bin/${pname} \
+              --prefix LD_LIBRARY_PATH : "${pkgs.lib.makeLibraryPath runtimeLibraries}"
+          '';
+          meta = {
+            inherit description;
+            platforms = [ system ];
+            mainProgram = pname;
+          };
+        };
+      omn-bar = mkShellPackage {
         pname = "omn-bar";
-        version = "0.0.1";
-        src = source;
-        buildAndTestSubdir = "crates/omn-bar";
-        cargoLock = {
-          lockFile = ./Cargo.lock;
-          outputHashes = pkgs.lib.genAttrs gitPackages (_: "sha256-F86bnJwt58kJ3zkZCeUklQ+HViWcRTekFuFjdOF+pN4=");
-        };
-        nativeBuildInputs = with pkgs; [ pkg-config makeWrapper ];
-        buildInputs = runtimeLibraries;
-        doCheck = true;
-        # Cargo vendors a git workspace member as `<name>-<version>/`, but `rune-text`
-        # includes `../../../rune/assets/*.ttf`; alias whichever `rune-<version>` the
-        # lock resolved back to `rune`.
-        preBuild = ''
-          for dir in "$NIX_BUILD_TOP"/cargo-vendor-dir/rune-[0-9]*; do
-            if [ -d "$dir" ]; then
-              ln -sfn "$dir" "$NIX_BUILD_TOP/cargo-vendor-dir/rune"
-            fi
-          done
-        '';
-        postFixup = ''
-          wrapProgram $out/bin/omn-bar \
-            --prefix LD_LIBRARY_PATH : "${pkgs.lib.makeLibraryPath runtimeLibraries}"
-        '';
+        description = "Frosted Wayland bar built with Rune";
+      };
+      omn-dock = mkShellPackage {
+        pname = "omn-dock";
+        description = "Bottom dock for niri built with Rune";
+      };
+      omn-settings = mkShellPackage {
+        pname = "omn-settings";
+        description = "Shared settings window for the omn-shell bar and dock";
+      };
+      omn-shell = pkgs.symlinkJoin {
+        name = "omn-shell";
+        paths = [ omn-bar omn-dock omn-settings ];
         meta = {
-          description = "Frosted Wayland bar built with Rune";
+          description = "The omn-shell shell: bar, dock and settings window";
           platforms = [ system ];
-          mainProgram = "omn-bar";
         };
+      };
+      app = program: {
+        type = "app";
+        inherit program;
       };
     in
     {
       packages.${system} = {
         default = omn-bar;
-        omn-bar = omn-bar;
+        inherit omn-bar omn-dock omn-settings omn-shell;
       };
       apps.${system} = {
-        default = {
-          type = "app";
-          program = "${omn-bar}/bin/omn-bar";
-        };
+        default = app "${omn-bar}/bin/omn-bar";
         omn-bar = self.apps.${system}.default;
+        omn-dock = app "${omn-dock}/bin/omn-dock";
+        omn-settings = app "${omn-settings}/bin/omn-settings";
       };
       devShells.${system}.default = pkgs.mkShell {
         packages = [ rustToolchain pkgs.pkg-config ];

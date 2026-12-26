@@ -580,3 +580,164 @@ fn opening_one_popup_closes_the_other_two() {
     assert!(Popup::Wifi.is_closed_by(Popup::Sound));
     assert!(Popup::Sound.is_closed_by(Popup::Wifi));
 }
+
+#[test]
+fn the_bar_view_follows_the_configured_theme_and_glass() {
+    let render = |light: bool, glass: bool| {
+        let mut bar = init();
+        bar.borders = settings::Borders::detached_with(true, light, glass);
+        let mut rt = rune::Runtime::new(
+            bar,
+            view,
+            (1280.0, WINDOW_H),
+            rune::Env::new(true, 1.0),
+        );
+        rt.set_window_backdrop_supported(rune::WindowBackdrop::Blur, true);
+        rt.frame(0.0);
+        rt.elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some("bar"))
+            .expect("the bar element renders")
+            .fill
+    };
+    let dark_glass = render(false, true);
+    let dark_solid = render(false, false);
+    let light_glass = render(true, true);
+    let light_solid = render(true, false);
+    let palette = palette::Palette::default();
+    assert_eq!(dark_glass, palette.tint_with_glass(true, true, true));
+    assert_eq!(dark_solid, palette.tint_with_glass(true, false, true));
+    assert_eq!(light_glass, palette.tint_with_glass(false, true, true));
+    assert_eq!(light_solid, palette.tint_with_glass(false, false, true));
+    assert!(!dark_solid.a.is_nan() && dark_solid.a == 1.0);
+    assert_eq!(light_solid.a, 1.0, "glass off is an opaque solid");
+    assert!(dark_glass.a < dark_solid.a, "glass is more translucent");
+    assert!(light_glass.a < light_solid.a, "light glass is more translucent");
+    assert!(light_solid.r > dark_solid.r, "light theme paints the light tint");
+}
+
+#[test]
+fn the_bar_view_uses_the_configured_effect_backend() {
+    use omn_config::{EffectMode, SurfaceEffects};
+
+    let render = |mode: EffectMode, supported: bool| {
+        let mut bar = init();
+        let mut effects = SurfaceEffects::bar_defaults();
+        effects.mode = mode;
+        effects.blur_sigma = 24.0;
+        let borders = settings::Borders::detached(true);
+        borders.set_bar_effects(effects);
+        bar.borders = borders;
+        let mut rt = rune::Runtime::new(
+            bar,
+            view,
+            (1280.0, WINDOW_H),
+            rune::Env::new(true, 1.0),
+        );
+        rt.set_window_backdrop_supported(rune::WindowBackdrop::Blur, supported);
+        rt.frame(0.0);
+        let blur = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some("bar"))
+            .expect("the bar element renders")
+            .backdrop_blur;
+        (blur, !rt.system_materials().is_empty())
+    };
+
+    let (blur, material) = render(EffectMode::Auto, true);
+    assert_eq!(blur, 0.0);
+    assert!(material, "auto with support uses system_material");
+    let (blur, material) = render(EffectMode::Auto, false);
+    assert_eq!(blur, 0.0);
+    assert!(!material, "auto without support falls back to opaque");
+    let (blur, material) = render(EffectMode::Compositor, false);
+    assert_eq!(blur, 0.0);
+    assert!(material, "compositor always requests the material");
+    let (blur, material) = render(EffectMode::Simulated, true);
+    assert_eq!(blur, 24.0);
+    assert!(!material, "simulated never requests the compositor material");
+    let (blur, material) = render(EffectMode::Opaque, true);
+    assert_eq!(blur, 0.0);
+    assert!(!material, "opaque uses no blur or material");
+}
+
+#[test]
+fn the_effect_preview_scenes_pin_simulated_and_opaque_modes() {
+    use omn_config::EffectMode;
+
+    let find = |name: &str| {
+        previews::SCENES
+            .iter()
+            .find(|(scene_name, _)| *scene_name == name)
+            .map(|(_, scene)| *scene)
+            .unwrap_or_else(|| panic!("the {name} scene exists"))
+    };
+    for (name, mode) in [
+        ("bar-simulated", EffectMode::Simulated),
+        ("bar-opaque", EffectMode::Opaque),
+    ] {
+        let mut bar = init();
+        find(name)(&mut bar);
+        assert_eq!(bar.borders.bar_effects().mode, mode, "{name}");
+        assert_eq!(bar.borders.popups_effects().mode, mode, "{name}");
+    }
+
+    let mut bar = init();
+    find("bar-simulated")(&mut bar);
+    let mut rt = rune::Runtime::new(
+        bar,
+        view,
+        (1280.0, WINDOW_H),
+        rune::Env::new(true, 1.0),
+    );
+    rt.set_window_backdrop_supported(rune::WindowBackdrop::Blur, true);
+    rt.frame(0.0);
+    let elements = rt.elements();
+    let bar_el = elements
+        .iter()
+        .find(|element| element.key.as_deref() == Some("bar"))
+        .expect("the bar element renders");
+    assert_eq!(bar_el.backdrop_blur, 24.0);
+    assert!(rt.system_materials().is_empty(), "simulated never asks the compositor");
+    assert!(elements
+        .iter()
+        .any(|element| element.key.as_deref() == Some("simulated-bar-backdrop")));
+
+    let mut bar = init();
+    find("bar-opaque")(&mut bar);
+    let mut rt = rune::Runtime::new(
+        bar,
+        view,
+        (1280.0, WINDOW_H),
+        rune::Env::new(true, 1.0),
+    );
+    rt.set_window_backdrop_supported(rune::WindowBackdrop::Blur, true);
+    rt.frame(0.0);
+    let elements = rt.elements();
+    let bar_el = elements
+        .iter()
+        .find(|element| element.key.as_deref() == Some("bar"))
+        .expect("the bar element renders");
+    assert_eq!(bar_el.backdrop_blur, 0.0);
+    assert!(rt.system_materials().is_empty());
+    assert!(!elements
+        .iter()
+        .any(|element| element.key.as_deref() == Some("simulated-bar-backdrop")));
+
+    let find_control = |name: &str| {
+        previews::CONTROL_SCENES
+            .iter()
+            .find(|(scene_name, _)| *scene_name == name)
+            .map(|(_, scene)| *scene)
+            .unwrap_or_else(|| panic!("the {name} scene exists"))
+    };
+    for (name, mode) in [
+        ("controls-simulated", EffectMode::Simulated),
+        ("controls-opaque", EffectMode::Opaque),
+    ] {
+        let mut state = previews::controls_preview_init();
+        find_control(name)(&mut state);
+        assert_eq!(state.borders.popups_effects().mode, mode, "{name}");
+    }
+}

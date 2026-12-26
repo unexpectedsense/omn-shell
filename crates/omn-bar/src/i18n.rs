@@ -16,9 +16,9 @@ use serde_json::Value;
 use crate::theme::jsonc;
 
 /// The only catalog format this build understands.
-pub const FORMAT_VERSION: u32 = 1;
+pub const FORMAT_VERSION: u32 = omn_config::lang::FORMAT_VERSION;
 /// The largest catalog the loader reads, in bytes.
-pub const MAX_BYTES: u64 = 256 * 1024;
+pub const MAX_BYTES: u64 = omn_config::lang::MAX_BYTES;
 
 pub const EN: &str = include_str!("../assets/lang/en.jsonc");
 pub const ES: &str = include_str!("../assets/lang/es.jsonc");
@@ -74,6 +74,8 @@ pub struct Choice {
 pub struct Registry {
     languages: BTreeMap<String, Lang>,
     fallback: Lang,
+    /// The embedded English catalog, the last fallback for keys missing from an older user file.
+    embedded: Lang,
     warnings: Vec<String>,
 }
 
@@ -109,7 +111,8 @@ impl Registry {
         languages.insert(es.meta.code.clone(), es);
         Registry {
             languages,
-            fallback: en,
+            fallback: en.clone(),
+            embedded: en,
             warnings: Vec::new(),
         }
     }
@@ -117,7 +120,14 @@ impl Registry {
     /// Seed the folder and load the embedded catalogs plus every valid file in `dir`.
     pub fn load_from(dir: &Path) -> Registry {
         let mut warnings = seed(dir);
+        // The shared discovery helper validates the folder and reports bad, oversized and
+        // conflicting files; this pass then parses the full message tables for every discovered
+        // catalog.
+        let mut discovery = Vec::new();
+        let discovered = omn_config::lang::catalogs(Some(dir), &mut discovery);
+        warnings.extend(discovery);
         let (en, es) = embedded_pair();
+        let embedded = en.clone();
         let mut languages = BTreeMap::new();
         languages.insert(en.meta.code.clone(), en);
         languages.insert(es.meta.code.clone(), es);
@@ -137,43 +147,43 @@ impl Registry {
                         .unwrap_or_default();
                     let size = std::fs::metadata(&file).map(|meta| meta.len()).unwrap_or(0);
                     if size > MAX_BYTES {
-                        warnings.push(format!(
-                            "{name}: larger than {} KiB; ignored",
-                            MAX_BYTES / 1024
-                        ));
                         continue;
                     }
                     let text = match std::fs::read_to_string(&file) {
                         Ok(text) => text,
-                        Err(err) => {
-                            warnings.push(format!("{name}: {err}"));
-                            continue;
-                        }
+                        Err(_) => continue,
                     };
                     match parse(&name, &text) {
                         Ok(lang) => {
                             let code = lang.meta.code.clone();
-                            if !from_folder.insert(code.clone()) {
-                                warnings.push(format!(
-                                    "{name}: language \"{code}\" conflicts with an earlier file; ignored"
-                                ));
-                            } else {
+                            if !discovered.iter().any(|meta| meta.code == code) {
+                                continue;
+                            }
+                            if from_folder.insert(code.clone()) {
                                 languages.insert(code, lang);
                             }
                         }
-                        Err(why) => warnings.push(why),
+                        Err(why) => {
+                            if !warnings.contains(&why) {
+                                warnings.push(why);
+                            }
+                        }
                     }
                 }
             }
-            Err(err) => warnings.push(format!("{}: {err}", dir.display())),
+            Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
+                warnings.push(format!("{}: {err}", dir.display()));
+            }
+            Err(_) => {}
         }
         let fallback = languages
             .get("en")
             .cloned()
-            .unwrap_or_else(|| embedded_pair().0);
+            .unwrap_or_else(|| embedded.clone());
         Registry {
             languages,
             fallback,
+            embedded,
             warnings,
         }
     }
@@ -214,6 +224,7 @@ impl Registry {
             .get(code)
             .and_then(|lang| lang.string(key))
             .or_else(|| self.fallback.string(key))
+            .or_else(|| self.embedded.string(key))
     }
 
     /// The text for `key` in `code` with no placeholders, for the fallback test.
@@ -374,11 +385,7 @@ pub fn path() -> Option<PathBuf> {
 }
 
 fn path_from(env: Option<OsString>) -> Option<PathBuf> {
-    if let Some(path) = env.filter(|path| !path.is_empty()) {
-        return Some(PathBuf::from(path));
-    }
-    rune::dirs::AppDirs::new("omynix")
-        .map(|dirs| dirs.config().join("apps").join("omn-bar").join("lang"))
+    omn_config::lang::lang_dir(env)
 }
 
 /// The language `auto` resolves to from the locale variables.
@@ -632,6 +639,8 @@ pub enum Msg {
     ControlTitle,
     ControlLookAndFeel,
     ControlThickBorders,
+    ControlLightTheme,
+    ControlGlass,
     ControlLanguage,
     ControlLanguageAuto,
 }
@@ -721,6 +730,8 @@ impl Msg {
         Msg::ControlTitle,
         Msg::ControlLookAndFeel,
         Msg::ControlThickBorders,
+        Msg::ControlLightTheme,
+        Msg::ControlGlass,
         Msg::ControlLanguage,
         Msg::ControlLanguageAuto,
     ];
@@ -809,6 +820,8 @@ impl Msg {
             Msg::ControlTitle => "control.title",
             Msg::ControlLookAndFeel => "control.look_and_feel",
             Msg::ControlThickBorders => "control.thick_borders",
+            Msg::ControlLightTheme => "control.light_theme",
+            Msg::ControlGlass => "control.glass",
             Msg::ControlLanguage => "control.language",
             Msg::ControlLanguageAuto => "control.language_auto",
         }
