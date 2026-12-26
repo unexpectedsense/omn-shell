@@ -16,6 +16,8 @@ pub(crate) mod view;
 
 mod bubble;
 
+use omn_config::SurfaceEffects;
+
 use self::icons::Icons;
 use self::theme::Theme;
 
@@ -117,10 +119,21 @@ impl Default for Timing {
 }
 
 /// The pill's drawing style from `dock.jsonc`: the white glass fill instead of the dark panel.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Style {
     /// White glass instead of the dark temporary panel.
     pub(crate) glass: bool,
+    /// Portable effect settings for the pill.
+    pub(crate) effects: SurfaceEffects,
+}
+
+impl Default for Style {
+    fn default() -> Self {
+        Self {
+            glass: false,
+            effects: SurfaceEffects::dock_defaults(),
+        }
+    }
 }
 
 /// The shared expansion's entry easing: AGS's `BASE_LERP 0.2` reaches 99 % in 344 ms. The exit
@@ -640,6 +653,7 @@ impl Dock {
     pub(crate) fn set_config(&mut self, config: &config::Config) -> bool {
         let style = Style {
             glass: config.glass,
+            effects: config.effects,
         };
         let mut changed = self.timing != config.timing
             || self.style != style

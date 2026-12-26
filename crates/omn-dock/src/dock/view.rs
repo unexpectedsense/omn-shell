@@ -2,8 +2,10 @@
 
 use rune::{
     Cx, El, Family, MotionIntent, PointerEvent, PointerPress, SurfaceFit, TextStyle, Transition,
-    Tx, col, el, row, text,
+    Tx, col, el, row, text, tok,
 };
+use omn_config::SurfaceEffects;
+use super::theme::Theme;
 
 use crate::apps::Entry;
 
@@ -23,8 +25,43 @@ use super::{Anchor, anim_band, anim_expansion, anim_in};
 /// it never shows and the shadow keeps the spread it has always had.
 const SHADOW_HOLE_ALPHA: f32 = 0.001;
 
-pub(crate) fn view(s: &Dock, _cx: &mut Cx<Dock>) -> El {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Backend {
+    Compositor,
+    Simulated,
+    Opaque,
+}
+
+fn resolve_backend(mode: omn_config::EffectMode, supported: bool) -> Backend {
+    match mode {
+        omn_config::EffectMode::Auto if supported => Backend::Compositor,
+        omn_config::EffectMode::Auto => Backend::Opaque,
+        omn_config::EffectMode::Compositor => Backend::Compositor,
+        omn_config::EffectMode::Simulated => Backend::Simulated,
+        omn_config::EffectMode::Opaque => Backend::Opaque,
+    }
+}
+
+fn pill_colors(s: &Dock, backend: Backend) -> (rune::Color, rune::Color) {
+    let glass = matches!(backend, Backend::Compositor | Backend::Simulated);
+    let mut fill = theme::pill(glass, s.theme);
+    if (s.style.effects.opacity - SurfaceEffects::dock_defaults().opacity).abs() > 1e-5 {
+        fill = fill.alpha(s.style.effects.opacity);
+    }
+    (fill, theme::border(glass, s.theme))
+}
+
+pub(crate) fn view(s: &Dock, cx: &mut Cx<Dock>) -> El {
+    let effects = s.style.effects;
+    let supported = cx.window_backdrop_supported(rune::WindowBackdrop::Blur);
+    let backend = resolve_backend(effects.mode, supported);
     let g = s.geometry;
+    let radius = if (effects.radius - SurfaceEffects::dock_defaults().radius).abs() > 1e-5 {
+        effects.radius
+    } else {
+        g.radius
+    };
+    let (pill_fill, pill_border) = pill_colors(s, backend);
     let rest = g.pill_rect();
     let items = g.item_rects();
 
@@ -71,6 +108,20 @@ pub(crate) fn view(s: &Dock, _cx: &mut Cx<Dock>) -> El {
         None if settled => s.pill.get(),
         None => rest,
     };
+    if backend == Backend::Simulated {
+        let dark = s.theme == Theme::Dark;
+        let t = tok::theme(dark);
+        let accent = tok::accent(0, dark);
+        root = root.child(
+            el().key("dock-simulated-backdrop")
+                .absolute(rest[0], rest[1])
+                .w(rest[2])
+                .h(rest[3])
+                .radius(radius)
+                .fill(t.card)
+                .gradient(t.bg, accent.alpha(0.16)),
+        );
+    }
     let mut pill = el()
         .key("dock-pill")
         .absolute(pill_rect[0], pill_rect[1])
@@ -78,9 +129,12 @@ pub(crate) fn view(s: &Dock, _cx: &mut Cx<Dock>) -> El {
         .h(pill_rect[3])
         .transition(Transition::none())
         .motion_intent(MotionIntent::CUT)
-        .fill(theme::pill(s.style.glass, s.theme))
-        .border(1.0, theme::border(s.style.glass, s.theme))
-        .radius(g.radius);
+        .fill(pill_fill)
+        .border(effects.border, pill_border)
+        .radius(radius);
+    if backend == Backend::Simulated {
+        pill = pill.backdrop_blur(effects.blur_sigma);
+    }
     if !frozen {
         pill = if s.anchor == Anchor::Pointer {
             // The pointer row's gain is the motion; the rect is snapped from it every frame, so
@@ -400,7 +454,7 @@ pub(crate) fn view(s: &Dock, _cx: &mut Cx<Dock>) -> El {
                 anchor = slide_el(s, i, anchor);
             }
             if hovered == Some(i)
-                && let Some(label) = hover_label(s, i)
+                && let Some(label) = hover_label(s, i, backend)
             {
                 anchor = anchor.child(label);
             }
@@ -420,7 +474,7 @@ pub(crate) fn view(s: &Dock, _cx: &mut Cx<Dock>) -> El {
             } else {
                 anchor = settings_slide_el(s, anchor);
             }
-            anchor = anchor.child(settings_hover_label(s));
+            anchor = anchor.child(settings_hover_label(s, backend));
             root = root.child(anchor);
         }
     }
@@ -513,15 +567,15 @@ fn settings_slide_el(s: &Dock, el: El) -> El {
 }
 
 /// The hover label's bubble for entry `i`.
-fn hover_label(s: &Dock, i: usize) -> Option<El> {
+fn hover_label(s: &Dock, i: usize, backend: Backend) -> Option<El> {
     let name = s.apps.get(i)?.name.clone();
-    Some(hover_bubble(s, &name, s.geometry.item_center(i)))
+    Some(hover_bubble(s, &name, s.geometry.item_center(i), backend))
 }
 
 /// The hover bubble for the synthetic cog: the settings window's launcher.
-fn settings_hover_label(s: &Dock) -> El {
+fn settings_hover_label(s: &Dock, backend: Backend) -> El {
     let rest = s.geometry.rest_settings_rect();
-    hover_bubble(s, "Settings", rest[0] + rest[2] / 2.0)
+    hover_bubble(s, "Settings", rest[0] + rest[2] / 2.0, backend)
 }
 
 /// A label's bubble: a tight rounded bubble with a tail pointing at its icon, drawn above the
@@ -533,7 +587,7 @@ fn settings_hover_label(s: &Dock) -> El {
 /// is bounded by the room the icon has on both sides, so a very long name truncates instead of
 /// drawing outside the surface: AGS can clamp nothing because its window spans the monitor, ours
 /// is only the row.
-fn hover_bubble(s: &Dock, name: &str, centre: f32) -> El {
+fn hover_bubble(s: &Dock, name: &str, centre: f32, backend: Backend) -> El {
     let g = s.geometry;
     let max_w = (g.surface_w() * 0.6).min(2.0 * centre.min(g.surface_w() - centre));
     let x = centre - max_w / 2.0;
@@ -545,8 +599,7 @@ fn hover_bubble(s: &Dock, name: &str, centre: f32) -> El {
         g.pad_bottom + g.peak() + g.rise_max()
     };
     let y = g.window_h() - (icon_top + TOOLTIP_TIP_GAP + TOOLTIP_BOX_H);
-    let fill = theme::pill(s.style.glass, s.theme);
-    let border = theme::border(s.style.glass, s.theme);
+    let (fill, border) = pill_colors(s, backend);
 
     // One bubble, not a card with a tail stuck under it: the element hugs the name and keeps the
     // card's own box (so its shadow is cast from the card, not from the point), while

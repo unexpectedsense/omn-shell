@@ -118,6 +118,20 @@ pub const DOCK: &str = r#"{
     "blur": false
   },
 
+  // Portable glass effects. "mode" is auto, compositor, simulated or opaque; colors still come
+  // from the dock theme. opacity is 0.05..=1, radius 0..=64 pt, border 0..=4 pt, blur_sigma
+  // 0..=80 pt (simulated mode) and frost 0..=1.
+  "effects": {
+    "dock": {
+      "mode": "opaque",
+      "opacity": 0.86,
+      "radius": 5,
+      "border": 1,
+      "blur_sigma": 18,
+      "frost": 0.55
+    }
+  },
+
   // The dock's colours: "dark" (the default slate) or "light".
   "theme": "dark",
 

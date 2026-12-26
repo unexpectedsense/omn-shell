@@ -1027,12 +1027,20 @@ fn the_tooltip_uses_the_dock_theme_and_glass_surface() {
         let g = Geometry::from_icon_size(24.0, EXPANSION)
             .with_items(3)
             .with_tooltip(true);
+        let mut style = Style::default();
+        style.glass = glass;
+        style.effects.mode = if glass {
+            omn_config::EffectMode::Auto
+        } else {
+            omn_config::EffectMode::Opaque
+        };
         let mut dock = Dock::new(g, Magnify::Full)
             .with_theme(theme)
-            .with_style(Style { glass })
+            .with_style(style)
             .with_apps(apps::fixtures::apps(3));
         dock.settle(Some(g.item_center(1)));
         let mut rt = runtime(dock);
+        rt.set_window_backdrop_supported(rune::WindowBackdrop::Blur, glass);
         rt.frame(0.0);
         let tip = rt
             .elements()
@@ -1048,6 +1056,57 @@ fn the_tooltip_uses_the_dock_theme_and_glass_surface() {
             tip.fill
         );
     }
+}
+
+#[test]
+fn the_dock_view_resolves_each_effect_mode() {
+    let render = |mode: omn_config::EffectMode, supported: bool| {
+        let g = Geometry::from_icon_size(24.0, EXPANSION).with_items(3);
+        let mut style = Style::default();
+        style.glass = mode != omn_config::EffectMode::Opaque;
+        style.effects = omn_config::SurfaceEffects {
+            mode,
+            blur_sigma: 24.0,
+            ..omn_config::SurfaceEffects::dock_defaults()
+        };
+        let mut dock = Dock::new(g, Magnify::Full)
+            .with_style(style)
+            .with_apps(apps::fixtures::apps(3));
+        dock.settle(None);
+        let mut rt = runtime(dock);
+        rt.set_window_backdrop_supported(rune::WindowBackdrop::Blur, supported);
+        rt.frame(0.0);
+        let elements = rt.elements();
+        let pill = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("dock-pill"))
+            .expect("pill");
+        let underlay = elements
+            .iter()
+            .any(|e| e.key.as_deref() == Some("dock-simulated-backdrop"));
+        (pill.backdrop_blur, pill.fill, underlay)
+    };
+
+    let (blur, fill, underlay) = render(omn_config::EffectMode::Auto, true);
+    assert_eq!(blur, 0.0);
+    assert_eq!(fill, theme::pill(true, Theme::Dark));
+    assert!(!underlay);
+    let (blur, fill, underlay) = render(omn_config::EffectMode::Auto, false);
+    assert_eq!(blur, 0.0);
+    assert_eq!(fill, theme::pill(false, Theme::Dark));
+    assert!(!underlay);
+    let (blur, fill, underlay) = render(omn_config::EffectMode::Compositor, false);
+    assert_eq!(blur, 0.0);
+    assert_eq!(fill, theme::pill(true, Theme::Dark));
+    assert!(!underlay);
+    let (blur, fill, underlay) = render(omn_config::EffectMode::Simulated, true);
+    assert_eq!(blur, 24.0);
+    assert_eq!(fill, theme::pill(true, Theme::Dark));
+    assert!(underlay);
+    let (blur, fill, underlay) = render(omn_config::EffectMode::Opaque, true);
+    assert_eq!(blur, 0.0);
+    assert_eq!(fill, theme::pill(false, Theme::Dark));
+    assert!(!underlay);
 }
 
 #[test]

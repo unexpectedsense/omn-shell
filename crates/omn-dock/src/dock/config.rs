@@ -19,6 +19,8 @@ use serde_json::{Map, Value};
 
 use super::layout::{self, Geometry};
 use super::theme::Theme;
+use omn_config::{EffectMode, Effects, SurfaceEffects, parse_effects};
+
 use super::{Anchor, Dock, Magnify, Style, Timing};
 use crate::apps::{self, Pin};
 
@@ -77,6 +79,8 @@ pub(crate) struct Config {
     pub(crate) glass: bool,
     /// The compositor backdrop; implies `glass`.
     pub(crate) blur: bool,
+    /// Portable effect settings for the dock pill.
+    pub(crate) effects: SurfaceEffects,
     /// The pill and fallback colours.
     pub(crate) theme: Theme,
     /// Auto-hide after the pointer leaves the dock band.
@@ -101,6 +105,7 @@ impl Default for Config {
             timing: Timing::DEFAULT,
             glass: false,
             blur: false,
+            effects: SurfaceEffects::dock_defaults(),
             theme: Theme::Dark,
             auto_hide: AutoHide::default(),
             separator: Separator::default(),
@@ -309,6 +314,26 @@ impl Config {
             // Blur behind an opaque pill would never show, so it asks for the glass fill.
             config.glass = true;
         }
+        let legacy_mode = if config.blur {
+            EffectMode::Compositor
+        } else if config.glass {
+            EffectMode::Auto
+        } else {
+            EffectMode::Opaque
+        };
+        let defaults = Effects {
+            dock: SurfaceEffects {
+                mode: legacy_mode,
+                ..SurfaceEffects::dock_defaults()
+            },
+            ..Effects::default()
+        };
+        config.effects = parse_effects(object, defaults, &mut warnings).dock;
+        config.blur = matches!(
+            config.effects.mode,
+            EffectMode::Auto | EffectMode::Compositor
+        );
+        config.glass = config.effects.mode != EffectMode::Opaque;
 
         if let Some(value) = object.get("theme") {
             config.theme = theme(value, &mut warnings);
@@ -341,6 +366,7 @@ impl Config {
             Theme::Dark => "dark",
             Theme::Light => "light",
         };
+        let effect_mode = self.effects.mode.as_str();
         let pinned: Vec<String> = self.pinned.iter().map(pin_json).collect();
         let special = special_json(&self.special);
         let monitor_mode = self.monitors.mode.as_str();
@@ -424,6 +450,20 @@ impl Config {
     "blur": {blur}
   }},
 
+  // Portable glass effects. "mode" is auto, compositor, simulated or opaque; colors still come
+  // from the dock theme. opacity is 0.05..=1, radius 0..=64 pt, border 0..=4 pt, blur_sigma
+  // 0..=80 pt (simulated mode) and frost 0..=1.
+  "effects": {{
+    "dock": {{
+      "mode": "{effect_mode}",
+      "opacity": {effect_opacity},
+      "radius": {effect_radius},
+      "border": {effect_border},
+      "blur_sigma": {effect_blur_sigma},
+      "frost": {effect_frost}
+    }}
+  }},
+
   // The dock's colours: "dark" (the default slate) or "light".
   "theme": "{theme}",
 
@@ -455,6 +495,12 @@ impl Config {
             auto_delay = ms_text(self.auto_hide.delay),
             glass = self.glass,
             blur = self.blur,
+            effect_mode = effect_mode,
+            effect_opacity = number_text(self.effects.opacity),
+            effect_radius = number_text(self.effects.radius),
+            effect_border = number_text(self.effects.border),
+            effect_blur_sigma = number_text(self.effects.blur_sigma),
+            effect_frost = number_text(self.effects.frost),
             theme = theme,
             separator_label = separator_label,
             sweep = self.sweep,
@@ -477,7 +523,10 @@ impl Config {
         let mut dock = Dock::new(self.geometry(), self.mode)
             .with_anchor(self.anchor)
             .with_timing(self.timing)
-            .with_style(Style { glass: self.glass })
+            .with_style(Style {
+                glass: self.glass,
+                effects: self.effects,
+            })
             .with_theme(self.theme)
             .with_separator_label(&self.separator.label);
         dock.sweep = self.sweep;
@@ -1002,6 +1051,10 @@ mod tests {
             },
             glass: true,
             blur: false,
+            effects: SurfaceEffects {
+                mode: EffectMode::Simulated,
+                ..SurfaceEffects::dock_defaults()
+            },
             theme: Theme::Light,
             auto_hide: AutoHide::default(),
             separator: Separator::default(),
@@ -1087,6 +1140,60 @@ mod tests {
         assert!(warnings.is_empty(), "{warnings:?}");
         assert!(config.glass);
         assert!(config.blur);
+        assert_eq!(config.effects.mode, omn_config::EffectMode::Compositor);
+    }
+
+    #[test]
+    fn effects_dock_defaults_and_legacy_style_map_modes() {
+        let defaults = Config::default();
+        assert_eq!(
+            defaults.effects,
+            omn_config::SurfaceEffects::dock_defaults()
+        );
+        assert!(!defaults.glass && !defaults.blur);
+
+        let (config, warnings) = Config::from_jsonc("{}").expect("valid JSON");
+        assert!(warnings.is_empty());
+        assert_eq!(config.effects.mode, omn_config::EffectMode::Opaque);
+
+        let (config, warnings) =
+            Config::from_jsonc(r##"{ "style": { "glass": true } }"##).expect("valid JSON");
+        assert!(warnings.is_empty());
+        assert!(config.glass && config.blur);
+        assert_eq!(config.effects.mode, omn_config::EffectMode::Auto);
+
+        let (config, warnings) =
+            Config::from_jsonc(r##"{ "style": { "blur": true } }"##).expect("valid JSON");
+        assert!(warnings.is_empty());
+        assert_eq!(config.effects.mode, omn_config::EffectMode::Compositor);
+    }
+
+    #[test]
+    fn effects_dock_overrides_legacy_style_and_updates_flags() {
+        let (config, warnings) = Config::from_jsonc(
+            r##"{
+                "style": { "blur": true },
+                "effects": { "dock": { "mode": "simulated", "opacity": 0.7, "radius": 8, "border": 2, "blur_sigma": 24, "frost": 0.8 } }
+            }"##,
+        )
+        .expect("valid JSON");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(config.effects.mode, omn_config::EffectMode::Simulated);
+        assert_eq!(config.effects.opacity, 0.7);
+        assert_eq!(config.effects.radius, 8.0);
+        assert_eq!(config.effects.border, 2.0);
+        assert_eq!(config.effects.blur_sigma, 24.0);
+        assert_eq!(config.effects.frost, 0.8);
+        assert!(config.glass);
+        assert!(!config.blur, "simulated mode never requests the compositor backdrop");
+
+        let (config, warnings) = Config::from_jsonc(
+            r##"{ "style": { "glass": true }, "effects": { "dock": { "mode": "opaque" } } }"##,
+        )
+        .expect("valid JSON");
+        assert!(warnings.is_empty());
+        assert_eq!(config.effects.mode, omn_config::EffectMode::Opaque);
+        assert!(!config.glass && !config.blur);
     }
 
     #[test]
@@ -1181,6 +1288,10 @@ mod tests {
             },
             glass: true,
             blur: true,
+            effects: SurfaceEffects {
+                mode: EffectMode::Compositor,
+                ..SurfaceEffects::dock_defaults()
+            },
             theme: Theme::Light,
             auto_hide: AutoHide::default(),
             separator: Separator::default(),
@@ -1239,6 +1350,10 @@ mod tests {
             },
             glass: true,
             blur: false,
+            effects: SurfaceEffects {
+                mode: EffectMode::Auto,
+                ..SurfaceEffects::dock_defaults()
+            },
             theme: Theme::Light,
             auto_hide: AutoHide::default(),
             separator: Separator::default(),

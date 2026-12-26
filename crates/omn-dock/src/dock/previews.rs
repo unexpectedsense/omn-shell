@@ -189,6 +189,7 @@ fn dock_pointer_13(s: &mut Dock) {
 fn dock_glass(s: &mut Dock) {
     scene(s, 24.0, 15, Magnify::Full, Some(7));
     s.style.glass = true;
+    s.style.effects.mode = omn_config::EffectMode::Compositor;
 }
 
 /// `style.blur`: the same glass fill plus `WindowBackdrop::Blur`. The compositor blur is not
@@ -209,6 +210,7 @@ fn dock_light_glass(s: &mut Dock) {
     scene(s, 24.0, 15, Magnify::Full, Some(7));
     s.theme = Theme::Light;
     s.style.glass = true;
+    s.style.effects.mode = omn_config::EffectMode::Compositor;
 }
 
 /// Capture the real exit sequence at `ms` after the pointer leaves. A live `Runtime` is stepped
