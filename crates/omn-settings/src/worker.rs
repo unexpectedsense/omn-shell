@@ -14,12 +14,18 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, SystemTime};
 
-use omn_config::{Monitors, defaults, set_path, write_atomic};
+use omn_config::{
+    EffectMode, Effects, Monitors, ProfileStore, SurfaceEffects, defaults, legacy_mode,
+    parse_effects, set_path, write_atomic,
+};
 use omn_theme::jsonc;
 use rune::AppHandle;
 use serde_json::Value;
 
-use crate::app::{App, DiskState, bar_settings_path, dock_config_path, read_disk_from_paths};
+use crate::app::{
+    App, DiskState, bar_settings_path, dock_config_path, profile_path,
+    read_disk_from_paths_with_profiles,
+};
 
 /// The kind of value one job saves, so a failure restores only that displayed field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,6 +39,12 @@ pub(crate) enum JobKind {
     Glass,
     BarTheme,
     BarGlass,
+    Effects,
+    ProfileAdd,
+    ProfileUpdate,
+    ProfileDelete,
+    ProfileApply,
+    ProfileUnapply,
 }
 
 /// One save request, carrying the generation it was queued at.
@@ -78,6 +90,31 @@ pub(crate) enum Job {
         generation: u64,
         value: bool,
     },
+    Effects {
+        generation: u64,
+        effects: Effects,
+    },
+    ProfileAdd {
+        generation: u64,
+        name: String,
+        effects: Effects,
+    },
+    ProfileUpdate {
+        generation: u64,
+        name: String,
+        effects: Effects,
+    },
+    ProfileDelete {
+        generation: u64,
+        name: String,
+    },
+    ProfileApply {
+        generation: u64,
+        name: String,
+    },
+    ProfileUnapply {
+        generation: u64,
+    },
 }
 
 impl Job {
@@ -91,7 +128,13 @@ impl Job {
             | Job::Theme { generation, .. }
             | Job::Glass { generation, .. }
             | Job::BarTheme { generation, .. }
-            | Job::BarGlass { generation, .. } => *generation,
+            | Job::BarGlass { generation, .. }
+            | Job::Effects { generation, .. }
+            | Job::ProfileAdd { generation, .. }
+            | Job::ProfileUpdate { generation, .. }
+            | Job::ProfileDelete { generation, .. }
+            | Job::ProfileApply { generation, .. }
+            | Job::ProfileUnapply { generation, .. } => *generation,
         }
     }
 }
@@ -109,6 +152,8 @@ pub(crate) enum Saved {
     Glass(bool),
     BarTheme(bool),
     BarGlass(bool),
+    Effects(Effects),
+    Profiles(ProfileStore),
 }
 
 /// What the worker reports for one job.
@@ -292,15 +337,208 @@ pub(crate) fn save_dock_glass_with(
     let text = previous.as_deref().unwrap_or(defaults::DOCK);
     let glass = set_path(text, "style.glass", &Value::Bool(value))
         .ok_or_else(|| SaveError::at(path, "could not edit `style.glass`"))?;
-    let edited = if value {
+    let blur = if value {
         glass
     } else {
         set_path(&glass, "style.blur", &Value::Bool(false))
             .ok_or_else(|| SaveError::at(path, "could not edit `style.blur`"))?
     };
+    let mode = if value { "auto" } else { "opaque" };
+    let edited = set_path(
+        &blur,
+        "effects.dock.mode",
+        &Value::String(mode.to_owned()),
+    )
+    .ok_or_else(|| SaveError::at(path, "could not edit `effects.dock.mode`"))?;
     validate_object(&edited, path)?;
     fs.write_atomic(path, &edited)
         .map_err(|err| SaveError::at(path, err.to_string()))
+}
+
+fn surface_value(surface: SurfaceEffects) -> Value {
+    serde_json::json!({
+        "mode": surface.mode.as_str(),
+        "opacity": surface.opacity,
+        "radius": surface.radius,
+        "border": surface.border,
+        "blur_sigma": surface.blur_sigma,
+        "frost": surface.frost,
+    })
+}
+
+fn edit_effects_bar(text: &str, effects: Effects, path: &Path) -> Result<String, SaveError> {
+    let bar = set_path(text, "effects.bar", &surface_value(effects.bar))
+        .ok_or_else(|| SaveError::at(path, "could not edit `effects.bar`"))?;
+    let edited = set_path(&bar, "effects.popups", &surface_value(effects.popups))
+        .ok_or_else(|| SaveError::at(path, "could not edit `effects.popups`"))?;
+    validate_object(&edited, path)?;
+    Ok(edited)
+}
+
+fn edit_effects_dock(text: &str, effects: Effects, path: &Path) -> Result<String, SaveError> {
+    let edited = set_path(text, "effects.dock", &surface_value(effects.dock))
+        .ok_or_else(|| SaveError::at(path, "could not edit `effects.dock`"))?;
+    validate_object(&edited, path)?;
+    Ok(edited)
+}
+
+struct Change<'a> {
+    path: &'a Path,
+    previous: Option<String>,
+    edited: String,
+}
+
+fn commit_changes(fs: &impl Fs, changes: &[Change<'_>]) -> Result<(), SaveError> {
+    for (index, change) in changes.iter().enumerate() {
+        if let Err(err) = fs.write_atomic(change.path, &change.edited) {
+            for done in changes[..index].iter().rev() {
+                let rollback = match &done.previous {
+                    Some(previous) => fs.write_atomic(done.path, previous),
+                    None => fs.remove_file(done.path),
+                };
+                if let Err(rollback_err) = rollback {
+                    eprintln!(
+                        "omn-settings: could not roll back {}: {rollback_err}",
+                        done.path.display()
+                    );
+                }
+            }
+            return Err(SaveError::at(change.path, err.to_string()));
+        }
+    }
+    Ok(())
+}
+
+fn save_effects_with(
+    fs: &impl Fs,
+    dock: &Path,
+    bar: &Path,
+    effects: Effects,
+) -> Result<(), SaveError> {
+    let dock_previous = read_previous(fs, dock)?;
+    let bar_previous = read_previous(fs, bar)?;
+    let dock_edited = edit_effects_dock(
+        dock_previous.as_deref().unwrap_or(defaults::DOCK),
+        effects,
+        dock,
+    )?;
+    let bar_edited = edit_effects_bar(
+        bar_previous.as_deref().unwrap_or(defaults::BAR_SETTINGS),
+        effects,
+        bar,
+    )?;
+    commit_changes(
+        fs,
+        &[
+            Change {
+                path: dock,
+                previous: dock_previous,
+                edited: dock_edited,
+            },
+            Change {
+                path: bar,
+                previous: bar_previous,
+                edited: bar_edited,
+            },
+        ],
+    )
+}
+
+fn load_profile_store(
+    fs: &impl Fs,
+    path: &Path,
+) -> Result<(ProfileStore, Option<String>), SaveError> {
+    let previous = read_previous(fs, path)?;
+    let store = match &previous {
+        None => ProfileStore::default(),
+        Some(text) => ProfileStore::parse(text).map_err(|err| SaveError::at(path, err))?,
+    };
+    Ok((store, previous))
+}
+
+fn parse_effects_text(text: &str, path: &Path) -> Result<serde_json::Map<String, Value>, SaveError> {
+    let value: Value = serde_json::from_str(&jsonc::normalize(text))
+        .map_err(|err| SaveError::at(path, format!("not valid JSON ({err})")))?;
+    value
+        .as_object()
+        .cloned()
+        .ok_or_else(|| SaveError::at(path, "the top level is not a JSON object"))
+}
+
+fn current_effects(dock_text: &str, bar_text: &str) -> Result<Effects, SaveError> {
+    let dock = parse_effects_text(dock_text, Path::new("dock.jsonc"))?;
+    let bar = parse_effects_text(bar_text, Path::new("settings.jsonc"))?;
+    let dock_style = dock.get("style").and_then(Value::as_object);
+    let dock_glass = dock_style
+        .and_then(|s| s.get("glass"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let dock_blur = dock_style
+        .and_then(|s| s.get("blur"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let dock_mode = if dock_blur {
+        EffectMode::Compositor
+    } else if dock_glass || dock_blur {
+        EffectMode::Auto
+    } else {
+        EffectMode::Opaque
+    };
+    let dock_defaults = Effects {
+        dock: SurfaceEffects {
+            mode: dock_mode,
+            ..SurfaceEffects::dock_defaults()
+        },
+        ..Effects::default()
+    };
+    let mut warnings = Vec::new();
+    let dock_effects = parse_effects(&dock, dock_defaults, &mut warnings).dock;
+
+    let bar_style = bar.get("style").and_then(Value::as_object);
+    let bar_glass = bar_style
+        .and_then(|s| s.get("glass"))
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let bar_mode = legacy_mode(Some(bar_glass), None, EffectMode::Auto);
+    let bar_defaults = Effects {
+        bar: SurfaceEffects {
+            mode: bar_mode,
+            ..SurfaceEffects::bar_defaults()
+        },
+        popups: SurfaceEffects {
+            mode: bar_mode,
+            ..SurfaceEffects::popups_defaults()
+        },
+        ..Effects::default()
+    };
+    let parsed_bar = parse_effects(&bar, bar_defaults, &mut Vec::new());
+    Ok(Effects {
+        bar: parsed_bar.bar,
+        popups: parsed_bar.popups,
+        dock: dock_effects,
+    })
+}
+
+fn save_bar_glass_with(
+    fs: &impl Fs,
+    path: &Path,
+    value: bool,
+) -> Result<(), SaveError> {
+    let previous = read_previous(fs, path)?;
+    let text = previous.as_deref().unwrap_or(defaults::BAR_SETTINGS);
+    let mut edited = set_path(text, "style.glass", &Value::Bool(value))
+        .ok_or_else(|| SaveError::at(path, "could not edit `style.glass`"))?;
+    let mode = if value { "auto" } else { "opaque" };
+    for surface in ["bar", "popups"] {
+        edited = set_path(
+            &edited,
+            &format!("effects.{surface}.mode"),
+            &Value::String(mode.to_owned()),
+        )
+        .ok_or_else(|| SaveError::at(path, format!("could not edit `effects.{surface}.mode`")))?;
+    }
+    validate_object(&edited, path)?;
+    fs.write_atomic(path, &edited).map_err(|err| SaveError::at(path, err.to_string()))
 }
 
 fn save_key_with(
@@ -323,6 +561,16 @@ fn run_job_with(
     fs: &impl Fs,
     dock: Option<&Path>,
     bar: Option<&Path>,
+    job: Job,
+) -> Completion {
+    run_job_with_paths(fs, dock, bar, None, job)
+}
+
+fn run_job_with_paths(
+    fs: &impl Fs,
+    dock: Option<&Path>,
+    bar: Option<&Path>,
+    profiles: Option<&Path>,
     job: Job,
 ) -> Completion {
     let generation = job.generation();
@@ -431,13 +679,191 @@ fn run_job_with(
         }
         Job::BarGlass { value, .. } => {
             let result = match bar {
-                Some(bar) => save_bar_key_with(fs, bar, "style.glass", &Value::Bool(value))
+                Some(bar) => save_bar_glass_with(fs, bar, value)
                     .map(|()| Saved::BarGlass(value)),
                 None => Err(SaveError::plain(
                     "no settings paths available (HOME is not set)",
                 )),
             };
             (JobKind::BarGlass, result)
+        }
+        Job::Effects { effects, .. } => {
+            let result = match (dock, bar) {
+                (Some(dock), Some(bar)) => save_effects_with(fs, dock, bar, effects)
+                    .map(|()| Saved::Effects(effects)),
+                _ => Err(SaveError::plain(
+                    "no settings paths available (HOME is not set)",
+                )),
+            };
+            (JobKind::Effects, result)
+        }
+        Job::ProfileAdd { name, effects, .. } => {
+            let result = match profiles {
+                Some(profiles) => (|| {
+                    let (mut store, previous) = load_profile_store(fs, profiles)?;
+                    let added = store
+                        .add_profile(&name, effects)
+                        .map_err(|err| SaveError::at(profiles, err.to_string()))?;
+                    let _ = added;
+                    commit_changes(
+                        fs,
+                        &[Change {
+                            path: profiles,
+                            previous,
+                            edited: store.render(),
+                        }],
+                    )?;
+                    Ok(Saved::Profiles(store))
+                })(),
+                None => Err(SaveError::plain(
+                    "no profile path available (HOME is not set)",
+                )),
+            };
+            (JobKind::ProfileAdd, result)
+        }
+        Job::ProfileUpdate { name, effects, .. } => {
+            let result = match profiles {
+                Some(profiles) => (|| {
+                    let (mut store, previous) = load_profile_store(fs, profiles)?;
+                    store
+                        .update_profile(&name, effects)
+                        .map_err(|err| SaveError::at(profiles, err.to_string()))?;
+                    commit_changes(
+                        fs,
+                        &[Change {
+                            path: profiles,
+                            previous,
+                            edited: store.render(),
+                        }],
+                    )?;
+                    Ok(Saved::Profiles(store))
+                })(),
+                None => Err(SaveError::plain(
+                    "no profile path available (HOME is not set)",
+                )),
+            };
+            (JobKind::ProfileUpdate, result)
+        }
+        Job::ProfileDelete { name, .. } => {
+            let result = match profiles {
+                Some(profiles) => (|| {
+                    let (mut store, previous) = load_profile_store(fs, profiles)?;
+                    store
+                        .delete_profile(&name)
+                        .map_err(|err| SaveError::at(profiles, err.to_string()))?;
+                    commit_changes(
+                        fs,
+                        &[Change {
+                            path: profiles,
+                            previous,
+                            edited: store.render(),
+                        }],
+                    )?;
+                    Ok(Saved::Profiles(store))
+                })(),
+                None => Err(SaveError::plain(
+                    "no profile path available (HOME is not set)",
+                )),
+            };
+            (JobKind::ProfileDelete, result)
+        }
+        Job::ProfileApply { name, .. } => {
+            let result = match (dock, bar, profiles) {
+                (Some(dock), Some(bar), Some(profiles)) => (|| {
+                    let (mut store, profile_previous) = load_profile_store(fs, profiles)?;
+                    let dock_previous = read_previous(fs, dock)?;
+                    let bar_previous = read_previous(fs, bar)?;
+                    let current = current_effects(
+                        dock_previous.as_deref().unwrap_or(defaults::DOCK),
+                        bar_previous.as_deref().unwrap_or(defaults::BAR_SETTINGS),
+                    )?;
+                    let next = store
+                        .apply(&name, current)
+                        .map_err(|err| SaveError::at(profiles, err.to_string()))?;
+                    let dock_edited = edit_effects_dock(
+                        dock_previous.as_deref().unwrap_or(defaults::DOCK),
+                        next,
+                        dock,
+                    )?;
+                    let bar_edited = edit_effects_bar(
+                        bar_previous.as_deref().unwrap_or(defaults::BAR_SETTINGS),
+                        next,
+                        bar,
+                    )?;
+                    commit_changes(
+                        fs,
+                        &[
+                            Change {
+                                path: dock,
+                                previous: dock_previous,
+                                edited: dock_edited,
+                            },
+                            Change {
+                                path: bar,
+                                previous: bar_previous,
+                                edited: bar_edited,
+                            },
+                            Change {
+                                path: profiles,
+                                previous: profile_previous,
+                                edited: store.render(),
+                            },
+                        ],
+                    )?;
+                    Ok(Saved::Profiles(store))
+                })(),
+                _ => Err(SaveError::plain(
+                    "no profile/settings paths available (HOME is not set)",
+                )),
+            };
+            (JobKind::ProfileApply, result)
+        }
+        Job::ProfileUnapply { .. } => {
+            let result = match (dock, bar, profiles) {
+                (Some(dock), Some(bar), Some(profiles)) => (|| {
+                    let (mut store, profile_previous) = load_profile_store(fs, profiles)?;
+                    let Some(base) = store.unapply() else {
+                        return Ok(Saved::Profiles(store));
+                    };
+                    let dock_previous = read_previous(fs, dock)?;
+                    let bar_previous = read_previous(fs, bar)?;
+                    let dock_edited = edit_effects_dock(
+                        dock_previous.as_deref().unwrap_or(defaults::DOCK),
+                        base,
+                        dock,
+                    )?;
+                    let bar_edited = edit_effects_bar(
+                        bar_previous.as_deref().unwrap_or(defaults::BAR_SETTINGS),
+                        base,
+                        bar,
+                    )?;
+                    commit_changes(
+                        fs,
+                        &[
+                            Change {
+                                path: dock,
+                                previous: dock_previous,
+                                edited: dock_edited,
+                            },
+                            Change {
+                                path: bar,
+                                previous: bar_previous,
+                                edited: bar_edited,
+                            },
+                            Change {
+                                path: profiles,
+                                previous: profile_previous,
+                                edited: store.render(),
+                            },
+                        ],
+                    )?;
+                    Ok(Saved::Profiles(store))
+                })(),
+                _ => Err(SaveError::plain(
+                    "no profile/settings paths available (HOME is not set)",
+                )),
+            };
+            (JobKind::ProfileUnapply, result)
         }
     };
     let outcome = match result {
@@ -452,10 +878,11 @@ fn run_job_with(
 
 /// Run one job production-side against the configured paths.
 pub(crate) fn run_job(job: Job) -> Completion {
-    run_job_with(
+    run_job_with_paths(
         &RealFs,
         dock_config_path().as_deref(),
         bar_settings_path().as_deref(),
+        profile_path().as_deref(),
         job,
     )
 }
@@ -472,19 +899,32 @@ fn stamp(path: Option<&Path>) -> Stamp {
 pub(crate) struct Watcher {
     dock: Option<PathBuf>,
     bar: Option<PathBuf>,
+    profiles: Option<PathBuf>,
     last_dock: Stamp,
     last_bar: Stamp,
+    last_profiles: Stamp,
 }
 
 impl Watcher {
     pub(crate) fn new(dock: Option<PathBuf>, bar: Option<PathBuf>) -> Self {
+        Self::new_with_profiles(dock, bar, None)
+    }
+
+    pub(crate) fn new_with_profiles(
+        dock: Option<PathBuf>,
+        bar: Option<PathBuf>,
+        profiles: Option<PathBuf>,
+    ) -> Self {
         let last_dock = stamp(dock.as_deref());
         let last_bar = stamp(bar.as_deref());
+        let last_profiles = stamp(profiles.as_deref());
         Self {
             dock,
             bar,
+            profiles,
             last_dock,
             last_bar,
+            last_profiles,
         }
     }
 
@@ -492,21 +932,25 @@ impl Watcher {
     pub(crate) fn reset_stamps(&mut self) {
         self.last_dock = stamp(self.dock.as_deref());
         self.last_bar = stamp(self.bar.as_deref());
+        self.last_profiles = stamp(self.profiles.as_deref());
     }
 
-    /// Return the newly read disk state when either watched file's stamp moved since the last
+    /// Return the newly read disk state when any watched file's stamp moved since the last
     /// poll, or `None` when nothing changed.
     pub(crate) fn poll(&mut self) -> Option<DiskState> {
         let dock = stamp(self.dock.as_deref());
         let bar = stamp(self.bar.as_deref());
-        if dock == self.last_dock && bar == self.last_bar {
+        let profiles = stamp(self.profiles.as_deref());
+        if dock == self.last_dock && bar == self.last_bar && profiles == self.last_profiles {
             return None;
         }
         self.last_dock = dock;
         self.last_bar = bar;
-        Some(read_disk_from_paths(
+        self.last_profiles = profiles;
+        Some(read_disk_from_paths_with_profiles(
             self.dock.as_deref(),
             self.bar.as_deref(),
+            self.profiles.as_deref(),
         ))
     }
 }
@@ -523,9 +967,10 @@ pub(crate) fn start(handle: &AppHandle<App>, shared_generation: Arc<AtomicU64>) 
     });
     let dock = dock_config_path();
     let bar = bar_settings_path();
+    let profiles = profile_path();
     let handle = handle.clone();
     std::thread::spawn(move || {
-        let mut watcher = Watcher::new(dock.clone(), bar.clone());
+        let mut watcher = Watcher::new_with_profiles(dock.clone(), bar.clone(), profiles.clone());
         loop {
             match receiver.recv_timeout(Duration::from_secs(2)) {
                 Ok(job) => {
@@ -536,7 +981,11 @@ pub(crate) fn start(handle: &AppHandle<App>, shared_generation: Arc<AtomicU64>) 
                     // Re-read once the save settles, but never let this read clobber a newer
                     // local choice queued while the worker was busy.
                     if shared_generation.load(Ordering::SeqCst) == generation {
-                        let state = read_disk_from_paths(dock.as_deref(), bar.as_deref());
+                        let state = read_disk_from_paths_with_profiles(
+                            dock.as_deref(),
+                            bar.as_deref(),
+                            profiles.as_deref(),
+                        );
                         for warning in &state.warnings {
                             eprintln!("omn-settings: {warning}");
                         }
@@ -1266,6 +1715,8 @@ mod tests {
             glass: true,
             bar_light_theme: true,
             bar_glass: false,
+            effects: omn_config::Effects::default(),
+            profiles: omn_config::ProfileStore::default(),
             warnings: Vec::new(),
         };
         // A watcher read from before the press (generation 0) must not clobber the local choice.
@@ -1303,5 +1754,399 @@ mod tests {
         state.attach_worker(sender);
         assert_eq!(state.language, "fr");
         assert!(receiver.try_recv().is_err(), "opening queues no write");
+    }
+    fn effect_value(text: &str) -> Value {
+        serde_json::from_str(&jsonc::normalize(text)).expect("valid JSON")
+    }
+
+    fn effects_with_opacity(opacity: f32, mode: omn_config::EffectMode) -> omn_config::Effects {
+        let mut effects = omn_config::Effects::default();
+        effects.bar.mode = mode;
+        effects.bar.opacity = opacity;
+        effects.popups.mode = mode;
+        effects.popups.opacity = opacity;
+        effects.dock.mode = mode;
+        effects.dock.opacity = opacity;
+        effects
+    }
+
+    #[test]
+    fn effects_job_updates_both_files_and_creates_defaults() {
+        let dir = temp_dir("effectsjob");
+        let dock = dir.join("dock.jsonc");
+        let bar = dir.join("settings.jsonc");
+        let profiles = dir.join("profiles.jsonc");
+        std::fs::write(
+            &dock,
+            r##"{
+  // dock comment
+  "style": { "glass": false, "blur": false },
+  "future": 1
+}
+"##,
+        )
+        .unwrap();
+        std::fs::write(
+            &bar,
+            r##"{
+  // bar comment
+  "style": { "glass": true },
+  "future": 2
+}
+"##,
+        )
+        .unwrap();
+        let effects = effects_with_opacity(0.7, omn_config::EffectMode::Simulated);
+        let job = run_job_with_paths(
+            &RealFs,
+            Some(&dock),
+            Some(&bar),
+            Some(&profiles),
+            Job::Effects {
+                generation: 1,
+                effects,
+            },
+        );
+        assert_eq!(job.outcome, Outcome::Saved(Saved::Effects(effects)));
+        let dock_text = std::fs::read_to_string(&dock).unwrap();
+        let bar_text = std::fs::read_to_string(&bar).unwrap();
+        assert!(dock_text.contains("// dock comment"), "{dock_text}");
+        assert!(bar_text.contains("// bar comment"), "{bar_text}");
+        assert_eq!(effect_value(&dock_text)["effects"]["dock"]["mode"], "simulated");
+        assert!(
+            (effect_value(&dock_text)["effects"]["dock"]["opacity"]
+                .as_f64()
+                .unwrap()
+                - 0.7)
+                .abs()
+                < 1e-6
+        );
+        assert_eq!(effect_value(&bar_text)["effects"]["bar"]["mode"], "simulated");
+        assert!(
+            (effect_value(&bar_text)["effects"]["popups"]["opacity"]
+                .as_f64()
+                .unwrap()
+                - 0.7)
+                .abs()
+                < 1e-6
+        );
+        assert_eq!(effect_value(&dock_text)["future"], 1);
+        assert_eq!(effect_value(&bar_text)["future"], 2);
+
+        let fresh_dir = temp_dir("effectsjobfresh");
+        let fresh_dock = fresh_dir.join("dock.jsonc");
+        let fresh_bar = fresh_dir.join("settings.jsonc");
+        let fresh = run_job_with_paths(
+            &RealFs,
+            Some(&fresh_dock),
+            Some(&fresh_bar),
+            Some(&fresh_dir.join("profiles.jsonc")),
+            Job::Effects {
+                generation: 2,
+                effects,
+            },
+        );
+        assert_eq!(fresh.outcome, Outcome::Saved(Saved::Effects(effects)));
+        assert!(std::fs::read_to_string(&fresh_dock).unwrap().contains("pinnedApps"));
+        assert!(std::fs::read_to_string(&fresh_bar).unwrap().contains("thick_borders"));
+        std::fs::remove_dir_all(&dir).unwrap_or(());
+        std::fs::remove_dir_all(&fresh_dir).unwrap_or(());
+    }
+
+    #[test]
+    fn profiles_add_update_apply_unapply_and_delete_round_trip() {
+        let dir = temp_dir("profilesrun");
+        let dock = dir.join("dock.jsonc");
+        let bar = dir.join("settings.jsonc");
+        let profiles = dir.join("profiles.jsonc");
+        let base = effects_with_opacity(0.4, omn_config::EffectMode::Auto);
+        let night = effects_with_opacity(0.8, omn_config::EffectMode::Simulated);
+        let day = effects_with_opacity(0.6, omn_config::EffectMode::Compositor);
+
+        let setup = run_job_with_paths(
+            &RealFs,
+            Some(&dock),
+            Some(&bar),
+            Some(&profiles),
+            Job::Effects {
+                generation: 1,
+                effects: base,
+            },
+        );
+        assert_eq!(setup.outcome, Outcome::Saved(Saved::Effects(base)));
+
+        let add = run_job_with_paths(
+            &RealFs,
+            Some(&dock),
+            Some(&bar),
+            Some(&profiles),
+            Job::ProfileAdd {
+                generation: 2,
+                name: " Night ".to_owned(),
+                effects: night,
+            },
+        );
+        match add.outcome {
+            Outcome::Saved(Saved::Profiles(store)) => {
+                assert_eq!(store.profiles.len(), 1);
+                assert_eq!(store.profiles[0].name, "Night");
+                assert_eq!(store.active, None);
+            }
+            other => panic!("unexpected add outcome: {other:?}"),
+        }
+
+        let apply = run_job_with_paths(
+            &RealFs,
+            Some(&dock),
+            Some(&bar),
+            Some(&profiles),
+            Job::ProfileApply {
+                generation: 3,
+                name: "Night".to_owned(),
+            },
+        );
+        match apply.outcome {
+            Outcome::Saved(Saved::Profiles(store)) => {
+                assert_eq!(store.active.as_deref(), Some("Night"));
+                assert_eq!(store.base, Some(base));
+            }
+            other => panic!("unexpected apply outcome: {other:?}"),
+        }
+        assert_eq!(
+            effect_value(&std::fs::read_to_string(&dock).unwrap())["effects"]["dock"]["mode"],
+            "simulated"
+        );
+        let bar_after = effect_value(&std::fs::read_to_string(&bar).unwrap());
+        assert!(
+            (bar_after["effects"]["bar"]["opacity"]
+                .as_f64()
+                .unwrap()
+                - 0.8)
+                .abs()
+                < 1e-6
+        );
+
+        let update = run_job_with_paths(
+            &RealFs,
+            Some(&dock),
+            Some(&bar),
+            Some(&profiles),
+            Job::ProfileUpdate {
+                generation: 4,
+                name: "Night".to_owned(),
+                effects: day,
+            },
+        );
+        match update.outcome {
+            Outcome::Saved(Saved::Profiles(store)) => {
+                assert_eq!(store.profile("Night"), Some(&day));
+                assert_eq!(store.base, Some(base), "update keeps the base");
+            }
+            other => panic!("unexpected update outcome: {other:?}"),
+        }
+
+        let add_day = run_job_with_paths(
+            &RealFs,
+            Some(&dock),
+            Some(&bar),
+            Some(&profiles),
+            Job::ProfileAdd {
+                generation: 5,
+                name: "Day".to_owned(),
+                effects: day,
+            },
+        );
+        assert!(matches!(add_day.outcome, Outcome::Saved(Saved::Profiles(_))));
+        let delete_active = run_job_with_paths(
+            &RealFs,
+            Some(&dock),
+            Some(&bar),
+            Some(&profiles),
+            Job::ProfileDelete {
+                generation: 6,
+                name: "Night".to_owned(),
+            },
+        );
+        assert!(matches!(
+            delete_active.outcome,
+            Outcome::Failed {
+                kind: JobKind::ProfileDelete,
+                ..
+            }
+        ));
+
+        let unapply = run_job_with_paths(
+            &RealFs,
+            Some(&dock),
+            Some(&bar),
+            Some(&profiles),
+            Job::ProfileUnapply { generation: 7 },
+        );
+        match unapply.outcome {
+            Outcome::Saved(Saved::Profiles(store)) => {
+                assert_eq!(store.active, None);
+                assert_eq!(store.base, None);
+                assert_eq!(store.profiles.len(), 2);
+            }
+            other => panic!("unexpected unapply outcome: {other:?}"),
+        }
+        let dock_after = effect_value(&std::fs::read_to_string(&dock).unwrap());
+        let bar_after = effect_value(&std::fs::read_to_string(&bar).unwrap());
+        assert!(
+            (dock_after["effects"]["dock"]["opacity"]
+                .as_f64()
+                .unwrap()
+                - 0.4)
+                .abs()
+                < 1e-6
+        );
+        assert!(
+            (bar_after["effects"]["bar"]["opacity"]
+                .as_f64()
+                .unwrap()
+                - 0.4)
+                .abs()
+                < 1e-6
+        );
+
+        let delete_day = run_job_with_paths(
+            &RealFs,
+            Some(&dock),
+            Some(&bar),
+            Some(&profiles),
+            Job::ProfileDelete {
+                generation: 8,
+                name: "Day".to_owned(),
+            },
+        );
+        match delete_day.outcome {
+            Outcome::Saved(Saved::Profiles(store)) => {
+                assert_eq!(store.profile("Day"), None);
+                assert_eq!(store.profiles.len(), 1);
+            }
+            other => panic!("unexpected delete outcome: {other:?}"),
+        }
+        std::fs::remove_dir_all(&dir).unwrap_or(());
+    }
+
+    #[test]
+    fn profile_apply_rolls_back_the_first_config_when_the_second_write_fails() {
+        let dir = temp_dir("profilerollback");
+        let dock = dir.join("dock.jsonc");
+        let bar = dir.join("settings.jsonc");
+        let profiles = dir.join("profiles.jsonc");
+        let base = effects_with_opacity(0.4, omn_config::EffectMode::Auto);
+        let night = effects_with_opacity(0.8, omn_config::EffectMode::Simulated);
+        run_job_with_paths(
+            &RealFs,
+            Some(&dock),
+            Some(&bar),
+            Some(&profiles),
+            Job::Effects {
+                generation: 1,
+                effects: base,
+            },
+        );
+        run_job_with_paths(
+            &RealFs,
+            Some(&dock),
+            Some(&bar),
+            Some(&profiles),
+            Job::ProfileAdd {
+                generation: 2,
+                name: "Night".to_owned(),
+                effects: night,
+            },
+        );
+        let dock_before = std::fs::read_to_string(&dock).unwrap();
+        let bar_before = std::fs::read_to_string(&bar).unwrap();
+        let profiles_before = std::fs::read_to_string(&profiles).unwrap();
+        let fs = FaultFs { fail: bar.clone() };
+        let completion = run_job_with_paths(
+            &fs,
+            Some(&dock),
+            Some(&bar),
+            Some(&profiles),
+            Job::ProfileApply {
+                generation: 3,
+                name: "Night".to_owned(),
+            },
+        );
+        assert!(matches!(
+            completion.outcome,
+            Outcome::Failed {
+                kind: JobKind::ProfileApply,
+                ..
+            }
+        ));
+        assert_eq!(std::fs::read_to_string(&dock).unwrap(), dock_before);
+        assert_eq!(std::fs::read_to_string(&bar).unwrap(), bar_before);
+        assert_eq!(
+            std::fs::read_to_string(&profiles).unwrap(),
+            profiles_before,
+            "profile store is untouched when a config write fails"
+        );
+        std::fs::remove_dir_all(&dir).unwrap_or(());
+    }
+
+    #[test]
+    fn unapply_with_no_active_profile_is_a_noop() {
+        let dir = temp_dir("profileunapplynoop");
+        let dock = dir.join("dock.jsonc");
+        let bar = dir.join("settings.jsonc");
+        let profiles = dir.join("profiles.jsonc");
+        run_job_with_paths(
+            &RealFs,
+            Some(&dock),
+            Some(&bar),
+            Some(&profiles),
+            Job::Effects {
+                generation: 1,
+                effects: effects_with_opacity(0.4, omn_config::EffectMode::Auto),
+            },
+        );
+        let dock_before = std::fs::read_to_string(&dock).unwrap();
+        let bar_before = std::fs::read_to_string(&bar).unwrap();
+        let completion = run_job_with_paths(
+            &RealFs,
+            Some(&dock),
+            Some(&bar),
+            Some(&profiles),
+            Job::ProfileUnapply { generation: 2 },
+        );
+        assert!(matches!(completion.outcome, Outcome::Saved(Saved::Profiles(store)) if store.active.is_none()));
+        assert_eq!(std::fs::read_to_string(&dock).unwrap(), dock_before);
+        assert_eq!(std::fs::read_to_string(&bar).unwrap(), bar_before);
+        std::fs::remove_dir_all(&dir).unwrap_or(());
+    }
+
+    #[test]
+    fn watcher_observes_profile_file_changes() {
+        let dir = temp_dir("profilewatcher");
+        let dock = dir.join("dock.jsonc");
+        let bar = dir.join("settings.jsonc");
+        let profiles = dir.join("profiles.jsonc");
+        std::fs::write(&dock, r#"{"effects":{"dock":{"mode":"opaque"}}}"#).unwrap();
+        std::fs::write(&bar, r#"{"effects":{"bar":{"mode":"opaque"}}}"#).unwrap();
+        let mut store = ProfileStore::default();
+        store
+            .add_profile("Night", effects_with_opacity(0.8, omn_config::EffectMode::Simulated))
+            .unwrap();
+        std::fs::write(&profiles, store.render()).unwrap();
+        let mut watcher = Watcher::new_with_profiles(
+            Some(dock.clone()),
+            Some(bar.clone()),
+            Some(profiles.clone()),
+        );
+        assert!(watcher.poll().is_none());
+        std::thread::sleep(Duration::from_millis(5));
+        store
+            .add_profile("Day", effects_with_opacity(0.6, omn_config::EffectMode::Compositor))
+            .unwrap();
+        std::fs::write(&profiles, store.render()).unwrap();
+        let state = watcher.poll().expect("profile edit is observed");
+        assert_eq!(state.profiles.profiles.len(), 2);
+        assert!(watcher.poll().is_none());
+        std::fs::remove_dir_all(&dir).unwrap_or(());
     }
 }

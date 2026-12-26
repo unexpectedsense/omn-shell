@@ -8,7 +8,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 
 use omn_config::lang::{CatalogMeta, catalogs, lang_dir};
-use omn_config::{Monitors, Mode};
+use omn_config::{
+    EffectMode, Effects, Monitors, Mode, ProfileStore, SurfaceEffects, legacy_mode, parse_effects,
+};
 use omn_theme::jsonc;
 use rune::{Key, KeyEvent, Tx};
 use serde_json::Value;
@@ -102,6 +104,10 @@ pub(crate) struct App {
     pub(crate) bar_light_theme: bool,
     /// The bar's frosted glass style (`style.glass`, default true).
     pub(crate) bar_glass: bool,
+    /// Portable effect settings for bar, popups and dock.
+    pub(crate) effects: Effects,
+    /// Named effect profile library.
+    pub(crate) profiles: ProfileStore,
     /// Discovered catalog metadata (code and display name), in the bar's order.
     pub(crate) catalogs: Vec<CatalogMeta>,
     /// The optional colour overrides from `colors.jsonc`; empty keeps the built-in palette.
@@ -116,6 +122,8 @@ pub(crate) struct App {
     pub(crate) saved_glass: bool,
     pub(crate) saved_bar_light_theme: bool,
     pub(crate) saved_bar_glass: bool,
+    pub(crate) saved_effects: Effects,
+    pub(crate) saved_profiles: ProfileStore,
     /// Inline save error, naming the failing path when there is one.
     pub(crate) error: Option<String>,
     /// Monotonic save generation; stale worker completions are ignored.
@@ -159,6 +167,10 @@ impl App {
             saved_glass: false,
             saved_bar_light_theme: false,
             saved_bar_glass: true,
+            effects: Effects::default(),
+            profiles: ProfileStore::default(),
+            saved_effects: Effects::default(),
+            saved_profiles: ProfileStore::default(),
             catalogs,
             palette: Palette::default(),
             error: None,
@@ -173,10 +185,11 @@ impl App {
     /// on the start-up path; the UI thread never calls it again.
     pub(crate) fn load(displays: Vec<DisplayInfo>) -> (Self, Vec<String>) {
         let (palette, palette_warnings) = crate::theme::load_palette();
-        let (mut app, mut warnings) = Self::load_from_paths(
+        let (mut app, mut warnings) = Self::load_from_paths_with_profiles(
             displays,
             dock_config_path().as_deref(),
             bar_settings_path().as_deref(),
+            profile_path().as_deref(),
             lang_dir(std::env::var_os("OMN_BAR_LANG")).as_deref(),
         );
         app.palette = palette;
@@ -193,8 +206,18 @@ impl App {
         bar_path: Option<&Path>,
         catalog_dir: Option<&Path>,
     ) -> (Self, Vec<String>) {
+        Self::load_from_paths_with_profiles(displays, dock_path, bar_path, None, catalog_dir)
+    }
+
+    pub(crate) fn load_from_paths_with_profiles(
+        displays: Vec<DisplayInfo>,
+        dock_path: Option<&Path>,
+        bar_path: Option<&Path>,
+        profiles_path: Option<&Path>,
+        catalog_dir: Option<&Path>,
+    ) -> (Self, Vec<String>) {
         let mut warnings = Vec::new();
-        let disk = read_disk_from_paths(dock_path, bar_path);
+        let disk = read_disk_from_paths_with_profiles(dock_path, bar_path, profiles_path);
         warnings.extend(disk.warnings.clone());
         let metas = catalogs(catalog_dir, &mut warnings);
         let mut app = Self::from_parts(
@@ -216,6 +239,10 @@ impl App {
         app.saved_bar_light_theme = disk.bar_light_theme;
         app.bar_glass = disk.bar_glass;
         app.saved_bar_glass = disk.bar_glass;
+        app.effects = disk.effects;
+        app.saved_effects = disk.effects;
+        app.profiles = disk.profiles.clone();
+        app.saved_profiles = disk.profiles;
         (app, warnings)
     }
 
@@ -373,6 +400,15 @@ impl App {
                 generation,
                 value: self.bar_glass,
             },
+            JobKind::Effects => Job::Effects {
+                generation,
+                effects: self.effects,
+            },
+            JobKind::ProfileAdd
+            | JobKind::ProfileUpdate
+            | JobKind::ProfileDelete
+            | JobKind::ProfileApply
+            | JobKind::ProfileUnapply => return,
         };
         if sender.send(job).is_err() {
             eprintln!("omn-settings: the save worker is not running");
@@ -395,6 +431,8 @@ impl App {
                         Saved::Glass(value) => self.saved_glass = value,
                         Saved::BarTheme(value) => self.saved_bar_light_theme = value,
                         Saved::BarGlass(value) => self.saved_bar_glass = value,
+                        Saved::Effects(value) => self.saved_effects = value,
+                        Saved::Profiles(value) => self.saved_profiles = value,
                     }
                     self.saved_generation = completion.generation;
                 }
@@ -432,6 +470,15 @@ impl App {
                     }
                     JobKind::BarGlass => {
                         self.bar_glass = self.saved_bar_glass;
+                    }
+                    JobKind::Effects
+                    | JobKind::ProfileAdd
+                    | JobKind::ProfileUpdate
+                    | JobKind::ProfileDelete
+                    | JobKind::ProfileApply
+                    | JobKind::ProfileUnapply => {
+                        self.effects = self.saved_effects;
+                        self.profiles = self.saved_profiles.clone();
                     }
                 }
                 self.error = Some(error);
@@ -495,6 +542,16 @@ impl App {
         if self.bar_glass != state.bar_glass || self.saved_bar_glass != state.bar_glass {
             self.bar_glass = state.bar_glass;
             self.saved_bar_glass = state.bar_glass;
+            changed = true;
+        }
+        if self.effects != state.effects || self.saved_effects != state.effects {
+            self.effects = state.effects;
+            self.saved_effects = state.effects;
+            changed = true;
+        }
+        if self.profiles != state.profiles || self.saved_profiles != state.profiles {
+            self.profiles = state.profiles.clone();
+            self.saved_profiles = state.profiles.clone();
             changed = true;
         }
         if changed && self.error.take().is_some() {
@@ -718,6 +775,23 @@ fn bar_path_from(env: Option<OsString>) -> Option<PathBuf> {
     })
 }
 
+/// The effect profile library path: `$OMN_SETTINGS_PROFILES`, else the suite's config folder.
+pub(crate) fn profile_path() -> Option<PathBuf> {
+    profile_path_from(std::env::var_os("OMN_SETTINGS_PROFILES"))
+}
+
+fn profile_path_from(env: Option<OsString>) -> Option<PathBuf> {
+    if let Some(path) = env.filter(|path| !path.is_empty()) {
+        return Some(PathBuf::from(path));
+    }
+    rune::dirs::AppDirs::new("omynix").map(|dirs| {
+        dirs.config()
+            .join("apps")
+            .join("omn-settings")
+            .join("effect-profiles.jsonc")
+    })
+}
+
 /// One consistent read of the watched files, with parse warnings.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct DiskState {
@@ -730,16 +804,28 @@ pub(crate) struct DiskState {
     pub(crate) glass: bool,
     pub(crate) bar_light_theme: bool,
     pub(crate) bar_glass: bool,
+    pub(crate) effects: Effects,
+    pub(crate) profiles: ProfileStore,
     pub(crate) warnings: Vec<String>,
 }
 
 /// Read the what the settings window displays: the shared monitor selection with the precedence
 /// dock → bar → default, the dock's dots/tooltip switches, and the bar's thick-borders and
 /// language values. Malformed JSONC falls through for display and is warned.
+#[allow(dead_code)]
 pub(crate) fn read_disk_from_paths(dock_path: Option<&Path>, bar_path: Option<&Path>) -> DiskState {
+    read_disk_from_paths_with_profiles(dock_path, bar_path, None)
+}
+
+pub(crate) fn read_disk_from_paths_with_profiles(
+    dock_path: Option<&Path>,
+    bar_path: Option<&Path>,
+    profiles_path: Option<&Path>,
+) -> DiskState {
     let mut warnings = Vec::new();
     let dock = read_dock_settings(dock_path, &mut warnings);
     let bar = read_bar_settings(bar_path, &mut warnings);
+    let profiles = read_profiles(profiles_path, &mut warnings);
     DiskState {
         monitors: dock.monitors.or(bar.monitors).unwrap_or_default(),
         thick_borders: bar.thick,
@@ -750,17 +836,44 @@ pub(crate) fn read_disk_from_paths(dock_path: Option<&Path>, bar_path: Option<&P
         glass: dock.glass,
         bar_light_theme: bar.light_theme,
         bar_glass: bar.glass,
+        effects: Effects {
+            bar: bar.effects.bar,
+            popups: bar.effects.popups,
+            dock: dock.effects,
+        },
+        profiles,
         warnings,
     }
 }
 
-#[derive(Default)]
+fn read_profiles(path: Option<&Path>, warnings: &mut Vec<String>) -> ProfileStore {
+    let Some(path) = path else {
+        return ProfileStore::default();
+    };
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return ProfileStore::default(),
+        Err(err) => {
+            warnings.push(format!("{}: {err}", path.display()));
+            return ProfileStore::default();
+        }
+    };
+    match ProfileStore::parse(&text) {
+        Ok(store) => store,
+        Err(err) => {
+            warnings.push(format!("{}: {err}", path.display()));
+            ProfileStore::default()
+        }
+    }
+}
+
 struct DockSettings {
     monitors: Option<Monitors>,
     dots: bool,
     tooltip: bool,
     light_theme: bool,
     glass: bool,
+    effects: SurfaceEffects,
 }
 
 /// Read the `monitors`, `dots.show` and `tooltip.enabled` values out of the dock file. Missing
@@ -772,6 +885,7 @@ fn read_dock_settings(path: Option<&Path>, warnings: &mut Vec<String>) -> DockSe
         tooltip: true,
         light_theme: false,
         glass: false,
+        effects: SurfaceEffects::dock_defaults(),
     };
     let Some(path) = path else {
         return defaults();
@@ -828,7 +942,23 @@ fn read_dock_settings(path: Option<&Path>, warnings: &mut Vec<String>) -> DockSe
         }
     };
     // Blur behind an opaque pill would never show, so the dock parser turns glass on with it.
-    settings.glass = glass || blur;
+    let legacy_glass = glass || blur;
+    let legacy_mode = if blur {
+        EffectMode::Compositor
+    } else if legacy_glass {
+        EffectMode::Auto
+    } else {
+        EffectMode::Opaque
+    };
+    let defaults = Effects {
+        dock: SurfaceEffects {
+            mode: legacy_mode,
+            ..SurfaceEffects::dock_defaults()
+        },
+        ..Effects::default()
+    };
+    settings.effects = parse_effects(object, defaults, warnings).dock;
+    settings.glass = settings.effects.mode != EffectMode::Opaque;
     settings
 }
 
@@ -880,6 +1010,7 @@ struct BarSettings {
     language: String,
     light_theme: bool,
     glass: bool,
+    effects: Effects,
     monitors: Option<Monitors>,
 }
 
@@ -889,6 +1020,7 @@ fn read_bar_settings(path: Option<&Path>, warnings: &mut Vec<String>) -> BarSett
         language: "auto".to_owned(),
         light_theme: false,
         glass: true,
+        effects: Effects::default(),
         monitors: None,
     };
     let Some(path) = path else {
@@ -960,6 +1092,20 @@ fn read_bar_settings(path: Option<&Path>, warnings: &mut Vec<String>) -> BarSett
             true
         }
     };
+    let legacy_mode = legacy_mode(Some(settings.glass), None, EffectMode::Auto);
+    let effect_defaults = Effects {
+        bar: SurfaceEffects {
+            mode: legacy_mode,
+            ..SurfaceEffects::bar_defaults()
+        },
+        popups: SurfaceEffects {
+            mode: legacy_mode,
+            ..SurfaceEffects::popups_defaults()
+        },
+        ..Effects::default()
+    };
+    settings.effects = parse_effects(object, effect_defaults, warnings);
+    settings.glass = settings.effects.bar.mode != EffectMode::Opaque;
     if let Some(value) = object.get("monitors") {
         settings.monitors = Some(Monitors::from_value(value, "monitors", warnings));
     }
@@ -1353,6 +1499,7 @@ mod tests {
             language: "auto".to_owned(),
             light_theme: false,
             glass: true,
+            effects: Effects::default(),
             monitors: None,
         };
         settings.thick = match object.get("thick_borders") {
