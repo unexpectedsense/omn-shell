@@ -420,6 +420,31 @@ AGS dock retires.
 
 Depends on: steps 6, 7 and 8.
 
+## Later: bar work
+
+Queued after the dock steps; the detailed notes stay in [`TODO.md`](../TODO.md). The combined order
+is:
+
+- **Clean shutdown on SIGINT/SIGTERM.** `omn-bar` does not exit when it receives `SIGINT` or
+  `SIGTERM`; make it close its windows and provider threads and exit with a clean status.
+- **Orphan `omn-bar.sock` after `SIGKILL`.** Make a stale socket left by a killed process never
+  block the next start-up (bind, unlink or retry).
+- **Preview code in release builds.** Evaluate compiling `bar::previews`, `runtime::headless` and
+  module preview scenes behind a Cargo feature or development-only build.
+- **Rune pin.** Bump `rune` and all nine `[patch.crates-io]` entries together when upstream fixes
+  the non-compiling `8fd139591` commit, gating each bump with `cargo check`.
+- **Hide and show.** Skip the fade wait under reduced motion, check wlroots and KDE, and support
+  hiding only the focused display's bar (today the socket moves every display together).
+- **Fractional scale.** Confirm on a 1.5× output that the 38 pt bar reserves 57 device pixels and
+  windows line up exactly.
+- **Compositors.** One pass on a wlroots compositor and KDE; add Hyprland and MangoWC IPC backends
+  for workspace lines, focused title and urgent marks, plus compositor detection at start-up.
+- **Two bars.** Decide how a second bar reserving the top edge is handled (today bars stack).
+- **Development-build consumption.** Measure the checkout's debug/`nix develop` bar CPU over 10 s
+  and its sampling bursts against the packaged 12.7 % baseline before investigating further.
+- **Later features.** GPU wheel meter; right-click empty-bar settings popup; rich tooltips;
+  configurable font; one shared i18n table; source/executable releases for other distributions.
+
 ## Window manager support
 
 The dock needs four things from a compositor: the open windows with an app id and a handle, a way
