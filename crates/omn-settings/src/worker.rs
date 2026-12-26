@@ -557,6 +557,7 @@ fn save_key_with(
         .map_err(|err| SaveError::at(path, err.to_string()))
 }
 
+#[allow(dead_code)]
 fn run_job_with(
     fs: &impl Fs,
     dock: Option<&Path>,
@@ -906,6 +907,7 @@ pub(crate) struct Watcher {
 }
 
 impl Watcher {
+    #[allow(dead_code)]
     pub(crate) fn new(dock: Option<PathBuf>, bar: Option<PathBuf>) -> Self {
         Self::new_with_profiles(dock, bar, None)
     }

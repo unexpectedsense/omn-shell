@@ -15,9 +15,11 @@ synthetic separator, cog settings icon and message, and the unpinned running app
 with monitor masking, manual visibility and clock-driven auto-hide. `omn-settings` is the shared
 settings window: the
 `Dock` page edits the monitor selection in both files and `dots.show`/`tooltip.enabled`/
-`theme`/`style.glass` in `dock.jsonc`; the `Bar` page edits `thick_borders`, `language`,
-`theme` and `style.glass` in `settings.jsonc` (also in the bar's control centre); and a single
-save worker preflights and rewrites the files atomically.
+`theme`/`style.glass`/`effects.dock` in `dock.jsonc`; the `Bar` page edits `thick_borders`,
+`language`, `theme`/`style.glass`/`effects.bar`/`effects.popups` in `settings.jsonc` (also in the
+bar's control centre); the `Effects` page edits the three `effects` surfaces and the named profile
+library; and a single save worker preflights and rewrites the two component files and the profile
+file atomically with rollback.
 
 - Rust 2024; `rust-toolchain.toml` pins 1.99.1.
 - Runtime dependencies are `rune`, `serde_json` and `zbus` (the bar additionally pulls in the
@@ -92,7 +94,9 @@ component.
 - `crates/omn-bar/src/ui/` — `panel.rs`, `slider.rs`, `toggle.rs`, `previews.rs`: component-neutral
   widgets.
 - `crates/omn-bar/src/theme/` — `palette.rs` and `jsonc.rs` (shims over `omn-theme`) and
-  `settings.rs` (the bar's own file); `crates/omn-bar/src/i18n.rs` — message keys and catalogs.
+  `settings.rs` (the bar's own file) and `effects.rs` (the bar backend resolve, tint/border/radius
+  rules, card material/underlay and surface JSON); `crates/omn-bar/src/i18n.rs` — message keys and
+  catalogs.
 - `crates/omn-dock/src/main.rs` — crate docs;
   `crates/omn-dock/src/apps/` — `mod.rs` (pins, `Entry`, `resolve`, the window join), `desktop.rs`
   (the `.desktop` reader and search order), `icons.rs` (theme from `settings.ini`/GSettings,
@@ -105,8 +109,9 @@ component.
   icon/label message, the dots, the trigger strip and the label), `layout.rs` (app slots plus the
   synthetic separator, settings icon and message slots, magnification and worst-case surface),
   `settings_icon.rs` (the Rune-drawn Lucide cog), `menu.rs` (the window menu's state,
-  placement and view), `config.rs` (`dock.jsonc`: path, parse, write-on-first-run, watcher stamp),
-  `icons.rs` (the cached decodes), `theme.rs` (the dock's colour rules on the shared `Color`),
+  placement and view), `config.rs` (`dock.jsonc`: path, parse, write-on-first-run, watcher stamp,
+  `effects.dock` and legacy mapping), `icons.rs` (the cached decodes), `theme.rs` (the dock's colour
+  rules on the shared `Color`),
   `previews.rs`, tests and motion gates;
   `crates/omn-dock/src/visibility.rs` — the pure per-display visibility gates (`effective`,
   `Gate`, auto-hide deadline) and the `Link` trait;
@@ -119,11 +124,12 @@ component.
   `niri/{mod,parse,stream}.rs` (the cache, the JSON parsers and the `niri msg` stream).
 - `crates/omn-settings/src/` — `main.rs` (client mode, window/focus setup, activation socket),
   `socket.rs` (single-instance `focus` socket), `app.rs` (page state, monitor rows, language
-  choices, completion/external refresh and the action queue), `view.rs` (the glass Control Center
-  layout and accessibility names), `theme.rs` (light/dark slate palette, optional sidebar palette
-  and radii), `icons.rs` (Rune-drawn sidebar, checkbox, radio and close glyphs),
-  `worker.rs` (generation-numbered save jobs, two-file preflight transaction with rollback and the
-  2 s watcher), `previews.rs` (headless scenes).
+  choices, effect surfaces and profile actions, completion/external refresh and the action queue),
+  `view.rs` (the glass Control Center layout, the Effects page and accessibility names),
+  `theme.rs` (light/dark slate palette, optional sidebar palette and radii), `icons.rs` (Rune-drawn
+  sidebar, checkbox, radio and close glyphs), `worker.rs` (generation-numbered save jobs, ordered
+  multi-file preflight transaction with rollback, profile library IO and the 2 s watcher over all
+  three files), `previews.rs` (headless scenes including the Effects page).
 - `docs/superpowers/plans/` — plans; `design/` — design notes; `docs/architecture.md` — the layer
   rule; `docs/dock-roadmap.md` — the dock's steps (the only tracker for that work);
   `crates/omn-bar/snapshots/` — committed reference captures, never re-rendered by dock work;
@@ -220,17 +226,37 @@ and its Wi-Fi, sound and control-centre cards.
 (ordered `{ id, cmd? }`, 0..=60; the dock hides only when there is neither a pin nor an open
 window), `specialIcon` (app id or class to icon name; case and `.desktop` ignored), `dots.show`
 and `tooltip.enabled` (both default `true`), the icon size, the magnification mode and anchor, the
-three exit timings, the glass and blur fills, the theme, `monitors` (all/selected plus remembered
-connector names), `autoHide` (`enabled`, `delay` 0..=5000 ms) and `separator.label` (default
-empty, trimmed, capped at 24 scalars, empty hides only the message), plus the internal sweep. Same
-contract: JSONC, a documented default on the first run, out-of-range values clamp, invalid values
-warn and keep the default. The anchor and the sweep are start-up only because they size the
-surface and decide the poll; newly connected displays need a restart, while selecting another
-existing display applies live. Every other key applies live, and a changed pinned list or
-separator label resizes off the UI thread. The watcher reads the file, the first run writes the
-defaults, `omn-settings` writes both config files through its save worker, and the pin toggle is
-the only file write on a dock press path — one read plus one atomic rewrite on the press that
-flips it.
+three exit timings, the legacy glass and blur fills, `effects.dock` (mode, opacity, radius, border,
+`blur_sigma`, frost), the theme, `monitors` (all/selected plus remembered connector names),
+`autoHide` (`enabled`, `delay` 0..=5000 ms) and `separator.label` (default
+empty, trimmed, capped at 24 scalars, empty hides only the message), plus the internal sweep. The
+bar's `settings.jsonc` carries `effects.bar` and `effects.popups` with the same schema; an
+`effects` object wins over legacy `style.glass`/`style.blur` keys. Same contract: JSONC, a
+documented default on the first run, out-of-range values clamp, invalid values warn and keep the
+default. The anchor and the sweep are start-up only because they size the surface and decide the
+poll; newly connected displays need a restart, while selecting another existing display applies
+live. Every other key applies live, and a changed pinned list or separator label resizes off the
+UI thread. The watcher reads the file, the first run writes the defaults, `omn-settings` writes
+both config files and the profile library through its save worker (ordered preflight with rollback
+on any failure), and the pin toggle is the only file write on a dock press path — one read plus
+one atomic rewrite on the press that flips it.
+
+Named effect profiles live in
+`~/.config/omynix/apps/omn-settings/effect-profiles.jsonc`, overridable with
+`OMN_SETTINGS_PROFILES`: JSONC at version `1`, with `active`, an optional `base` snapshot while
+active, and `profiles` entries `{ name, effects }`. Names are trimmed, non-empty and at most 40
+Unicode scalar values; duplicates are rejected and deleting the active profile is rejected until
+unapplied. Applying captures `base` only on the first apply, writes the profile's effects into
+both component files and sets `active`; a second apply keeps the original `base`; unapplying
+restores `base` to both files and clears `active`/`base` (a no-op when inactive). Profiles store
+effect settings only, never themes or colours. The file is accepted as JSONC, written atomically as
+pretty JSON, and watched alongside the component files.
+
+Effect modes are `auto` (compositor blur when Rune reports `window_backdrop_supported`, else dense
+opaque fallback), `compositor` (always request the material/backdrop; the compositor may ignore
+it), `simulated` (Rune-only themed underlay + `El::backdrop_blur`, never blurs the desktop) and
+`opaque` (dense solid tint, no material or backdrop). Capability checks stay behind Rune's API;
+never add compositor-specific protocol code to the bar, dock or settings views.
 
 ## Rune rules that apply here
 

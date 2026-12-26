@@ -72,7 +72,10 @@ pub(crate) fn apply_card(
     supported: bool,
     legacy_radius: f32,
 ) -> El {
-    card = card.radius(radius(effects, legacy_radius));
+    let custom_radius = radius(effects, legacy_radius);
+    if (custom_radius - legacy_radius).abs() > 1e-5 {
+        card = card.radius(custom_radius);
+    }
     match resolve(effects.mode, supported) {
         Backend::Compositor => card.system_material(SystemMaterial::Glass),
         Backend::Simulated => {

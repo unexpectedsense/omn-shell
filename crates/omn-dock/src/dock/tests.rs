@@ -1110,6 +1110,60 @@ fn the_dock_view_resolves_each_effect_mode() {
 }
 
 #[test]
+fn the_effect_preview_scenes_pin_simulated_and_opaque_modes() {
+    let find = |name: &str| {
+        previews::SCENES
+            .iter()
+            .find(|(scene_name, _)| *scene_name == name)
+            .map(|(_, scene)| *scene)
+            .unwrap_or_else(|| panic!("the {name} scene exists"))
+    };
+    for (name, mode, glass, opacity) in [
+        ("dock-simulated", omn_config::EffectMode::Simulated, true, 0.72),
+        ("dock-opaque", omn_config::EffectMode::Opaque, false, 0.92),
+    ] {
+        let mut dock = Dock::default();
+        find(name)(&mut dock);
+        assert_eq!(dock.style.effects.mode, mode, "{name}");
+        assert_eq!(dock.style.glass, glass, "{name}");
+        assert!(close(dock.style.effects.opacity, opacity), "{name}");
+        assert!(dock.backdrop, "{name} keeps the fixed snapshot backdrop");
+    }
+
+    let mut dock = Dock::default();
+    find("dock-simulated")(&mut dock);
+    let mut rt = runtime(dock);
+    rt.set_window_backdrop_supported(rune::WindowBackdrop::Blur, true);
+    rt.frame(0.0);
+    let elements = rt.elements();
+    let pill = elements
+        .iter()
+        .find(|element| element.key.as_deref() == Some("dock-pill"))
+        .expect("the pill renders");
+    assert_eq!(pill.backdrop_blur, 24.0);
+    assert!(close(pill.fill.a, 0.72), "pill alpha {}", pill.fill.a);
+    assert!(elements
+        .iter()
+        .any(|element| element.key.as_deref() == Some("dock-simulated-backdrop")));
+
+    let mut dock = Dock::default();
+    find("dock-opaque")(&mut dock);
+    let mut rt = runtime(dock);
+    rt.set_window_backdrop_supported(rune::WindowBackdrop::Blur, true);
+    rt.frame(0.0);
+    let elements = rt.elements();
+    let pill = elements
+        .iter()
+        .find(|element| element.key.as_deref() == Some("dock-pill"))
+        .expect("the pill renders");
+    assert_eq!(pill.backdrop_blur, 0.0);
+    assert!(close(pill.fill.a, 0.92), "pill alpha {}", pill.fill.a);
+    assert!(!elements
+        .iter()
+        .any(|element| element.key.as_deref() == Some("dock-simulated-backdrop")));
+}
+
+#[test]
 fn every_scene_resizes_the_row() {
     for (name, scene) in previews::SCENES {
         let mut dock = Dock::default();

@@ -661,3 +661,83 @@ fn the_bar_view_uses_the_configured_effect_backend() {
     assert_eq!(blur, 0.0);
     assert!(!material, "opaque uses no blur or material");
 }
+
+#[test]
+fn the_effect_preview_scenes_pin_simulated_and_opaque_modes() {
+    use omn_config::EffectMode;
+
+    let find = |name: &str| {
+        previews::SCENES
+            .iter()
+            .find(|(scene_name, _)| *scene_name == name)
+            .map(|(_, scene)| *scene)
+            .unwrap_or_else(|| panic!("the {name} scene exists"))
+    };
+    for (name, mode) in [
+        ("bar-simulated", EffectMode::Simulated),
+        ("bar-opaque", EffectMode::Opaque),
+    ] {
+        let mut bar = init();
+        find(name)(&mut bar);
+        assert_eq!(bar.borders.bar_effects().mode, mode, "{name}");
+        assert_eq!(bar.borders.popups_effects().mode, mode, "{name}");
+    }
+
+    let mut bar = init();
+    find("bar-simulated")(&mut bar);
+    let mut rt = rune::Runtime::new(
+        bar,
+        view,
+        (1280.0, WINDOW_H),
+        rune::Env::new(true, 1.0),
+    );
+    rt.set_window_backdrop_supported(rune::WindowBackdrop::Blur, true);
+    rt.frame(0.0);
+    let elements = rt.elements();
+    let bar_el = elements
+        .iter()
+        .find(|element| element.key.as_deref() == Some("bar"))
+        .expect("the bar element renders");
+    assert_eq!(bar_el.backdrop_blur, 24.0);
+    assert!(rt.system_materials().is_empty(), "simulated never asks the compositor");
+    assert!(elements
+        .iter()
+        .any(|element| element.key.as_deref() == Some("simulated-bar-backdrop")));
+
+    let mut bar = init();
+    find("bar-opaque")(&mut bar);
+    let mut rt = rune::Runtime::new(
+        bar,
+        view,
+        (1280.0, WINDOW_H),
+        rune::Env::new(true, 1.0),
+    );
+    rt.set_window_backdrop_supported(rune::WindowBackdrop::Blur, true);
+    rt.frame(0.0);
+    let elements = rt.elements();
+    let bar_el = elements
+        .iter()
+        .find(|element| element.key.as_deref() == Some("bar"))
+        .expect("the bar element renders");
+    assert_eq!(bar_el.backdrop_blur, 0.0);
+    assert!(rt.system_materials().is_empty());
+    assert!(!elements
+        .iter()
+        .any(|element| element.key.as_deref() == Some("simulated-bar-backdrop")));
+
+    let find_control = |name: &str| {
+        previews::CONTROL_SCENES
+            .iter()
+            .find(|(scene_name, _)| *scene_name == name)
+            .map(|(_, scene)| *scene)
+            .unwrap_or_else(|| panic!("the {name} scene exists"))
+    };
+    for (name, mode) in [
+        ("controls-simulated", EffectMode::Simulated),
+        ("controls-opaque", EffectMode::Opaque),
+    ] {
+        let mut state = previews::controls_preview_init();
+        find_control(name)(&mut state);
+        assert_eq!(state.borders.popups_effects().mode, mode, "{name}");
+    }
+}

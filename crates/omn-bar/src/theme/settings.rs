@@ -149,6 +149,31 @@ impl Borders {
         )
     }
 
+    /// A detached handle for headless popup-card previews: pins the popups to `compositor` and
+    /// their dense legacy alpha because headless runs report no backdrop support, while the
+    /// captures keep the material and tint the previous glass look drew. The live default stays
+    /// `auto`.
+    pub fn detached_compositor_with(thick: bool, light_theme: bool) -> Borders {
+        let dense = if light_theme { 0.86 } else { 0.78 };
+        let mut effects = effects_from_glass(true);
+        effects.popups.mode = EffectMode::Compositor;
+        effects.popups.opacity = dense;
+        Borders::with_state(
+            None,
+            thick,
+            DEFAULT_LANGUAGE,
+            Monitors::default(),
+            light_theme,
+            true,
+            effects,
+        )
+    }
+
+    /// [`Self::detached_compositor_with`] in the dark theme.
+    pub fn detached_compositor(thick: bool) -> Borders {
+        Self::detached_compositor_with(thick, false)
+    }
+
     #[cfg(test)]
     fn with_path(path: Option<PathBuf>, thick: bool, language: &str) -> Borders {
         Borders::with_state(

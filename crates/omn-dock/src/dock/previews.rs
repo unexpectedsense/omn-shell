@@ -10,8 +10,9 @@
 //! The six `dock-exit-*` scenes run the real runtime on a 1 ms clock and freeze the presented
 //! frame at 0, 60, 120, 180, 240 and 300 ms after the pointer leaves. `dock-glass` and
 //! `dock-blur` pin the dark glass fill; `dock-light` and `dock-light-glass` pin the light theme
-//! with and without glass. The compositor blur itself has no pixels in a headless frame, so
-//! `dock-blur` is identical to `dock-glass`.
+//! with and without glass; `dock-simulated` draws the Rune-only underlay and pill blur, and
+//! `dock-opaque` the dense solid pill. The compositor blur itself has no pixels in a headless
+//! frame, so `dock-blur` is identical to `dock-glass`.
 //!
 //! Each scene is captured with its own surface size (`--size`), which the verify script and the
 //! doc comment keep in sync with [`Geometry`]:
@@ -213,6 +214,24 @@ fn dock_light_glass(s: &mut Dock) {
     s.style.effects.mode = omn_config::EffectMode::Compositor;
 }
 
+/// The Rune-only simulated glass: an in-window underlay and pill backdrop blur.
+fn dock_simulated(s: &mut Dock) {
+    scene(s, 24.0, 15, Magnify::Full, Some(7));
+    s.style.glass = true;
+    s.style.effects.mode = omn_config::EffectMode::Simulated;
+    s.style.effects.opacity = 0.72;
+    s.style.effects.blur_sigma = 24.0;
+    s.style.effects.frost = 0.72;
+}
+
+/// The dense opaque pill: no compositor material, no simulated underlay.
+fn dock_opaque(s: &mut Dock) {
+    scene(s, 24.0, 15, Magnify::Full, Some(7));
+    s.style.glass = false;
+    s.style.effects.mode = omn_config::EffectMode::Opaque;
+    s.style.effects.opacity = 0.92;
+}
+
 /// Capture the real exit sequence at `ms` after the pointer leaves. A live `Runtime` is stepped
 /// with a 1 ms clock — the same animation and hover-delay machinery the shipped dock runs — and
 /// the presented rects are frozen into a [`Capture`], so the snapshot is that frame, not a guess.
@@ -353,6 +372,8 @@ pub(crate) const SCENES: &[(&str, fn(&mut Dock))] = &[
     ("dock-blur", dock_blur),
     ("dock-light", dock_light),
     ("dock-light-glass", dock_light_glass),
+    ("dock-simulated", dock_simulated),
+    ("dock-opaque", dock_opaque),
     ("dock-exit-0", dock_exit_0),
     ("dock-exit-60", dock_exit_60),
     ("dock-exit-120", dock_exit_120),

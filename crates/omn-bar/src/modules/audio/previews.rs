@@ -13,7 +13,7 @@ use super::{InputLevel, Sink, Source};
 pub(crate) fn sound_preview_init() -> State {
     let mut state = State::for_display(
         palette::Palette::default(),
-        settings::Borders::detached(true),
+        settings::Borders::detached_compositor(true),
         super::provider::Commands::detached(),
         Some(vec!["pavucontrol".to_owned()]),
     );
@@ -114,7 +114,7 @@ pub(crate) fn sound_preview(state: &State, cx: &mut Cx<State>) -> El {
 fn scene_sound_light(state: &mut State) {
     state.volume = DEFAULT_VOLUME;
     state.muted = false;
-    state.borders = settings::Borders::detached_with(true, true, true);
+    state.borders = settings::Borders::detached_compositor_with(true, true);
 }
 
 fn scene_sound_light_solid(state: &mut State) {

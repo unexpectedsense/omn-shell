@@ -11,9 +11,10 @@ A frosted top bar for niri: one `wlr-layer-shell` surface per display, anchored 
 and full width, reserving its height so maximized windows and tiled columns start below it
 instead of underneath. It draws the workspaces, the focused window's title, a clock, two inset
 CPU and RAM wheels, the Wi-Fi fan and the battery, plus whatever items `items.jsonc` adds, with a
-translucent tint over compositor blur where the compositor offers it, or a dense solid tint when
-`style.glass` is off. Its dark/light theme and glass style live in `settings.jsonc` and apply to
-the bar and all three popup cards.
+translucent tint over compositor blur where the compositor offers it, a Rune-only simulated glass,
+or a dense solid tint. Its dark/light theme, `effects.bar`/`effects.popups` settings and named
+effect profiles live in `settings.jsonc` and the profile library, and apply to the bar and all
+three popup cards.
 
 ## omn-dock
 
@@ -31,7 +32,8 @@ OMN_DOCK_CONFIG=/tmp/dock.jsonc cargo run -p omn-dock
 The dock's settings live in `~/.config/omynix/apps/omn-dock/dock.jsonc` (or `$OMN_DOCK_CONFIG`):
 the pinned apps, the per-app icon overrides, the running dots (`dots.show`), the hover label and
 its 36 pt of headroom (`tooltip.enabled`), the icon size, the magnification mode and anchor, the
-three exit timings, the glass and blur fills, the dark or light theme, the display selection
+three exit timings, the legacy glass and blur fills, the portable `effects.dock` block (mode,
+opacity, radius, border, `blur_sigma`, frost), the dark or light theme, the display selection
 (`monitors`: `all` or `selected` connector names), auto-hide (`autoHide.enabled` and
 `autoHide.delay`, 0..=5000 ms) and the optional separator message (`separator.label`, default
 `""`, trimmed and capped at 24 Unicode scalars; empty hides the message and keeps the rule and
@@ -159,9 +161,10 @@ cargo run -p omn-settings     # or omn-settings, or ./result/bin/omn-settings
 omn-settings focus            # focus the running window through its activation socket
 ```
 
-It opens one centred, floating, borderless glass window (about 720 × 480 pt) with a `Bar` and a
-`Dock` page; it starts on `Dock`. Its dark/light palette follows the dock's `theme` value read from
-`dock.jsonc` and switches live with the `Light theme` toggle. A second `omn-settings`
+It opens one centred, floating, borderless glass window (about 720 × 480 pt) with `Bar`, `Dock`,
+`Effects` and `Lens` pages in sidebar order; it starts on `Dock`. Its dark/light palette follows the
+dock's `theme` value read from `dock.jsonc` and switches live with the `Light theme` toggle. A
+second `omn-settings`
 invocation sends `focus` over `$OMN_SETTINGS_SOCKET`, else
 `$XDG_RUNTIME_DIR/omn-settings.sock`; when the running window answers the new process exits `0`
 and the first focuses its window (`omn-settings focus` exits `1` when no window answers and `2` for
@@ -173,22 +176,36 @@ unknown verbs). Without a runtime folder the window still opens and the failure 
   as `Not connected` and are preserved until unchecked. Empty and disconnected states explain
   that the bar and dock will be hidden. The `Show dots` and `Show tooltip` switches edit
   `dots.show` and `tooltip.enabled` in `dock.jsonc`. The `Light theme` and `Glass` switches edit
-  `theme` (`"light"`/`"dark"`) and `style.glass`; they are independent, giving dark, light, dark
-  glass and light glass variants. `theme` also changes the settings window's own dark/light
-  palette live, and both axes style the dock pill, the hover tooltip and the
-  right-click window menu. Turning `Glass` off also clears `style.blur`, since blur implies
-  glass. Every press updates the window immediately
+  `theme` (`"light"`/`"dark"`) and the dock glass shortcut (`style.glass` plus `effects.dock.mode`,
+  writing `"opaque"` off and `"auto"` on); they are independent, giving dark, light, dark glass and
+  light glass variants. `theme` also changes the settings window's own dark/light palette live, and
+  both axes style the dock pill, the hover tooltip and the right-click window menu. Turning `Glass`
+  off also clears `style.blur`, since blur implies glass. Every press updates the window immediately
   and queues a save; the save worker edits only the changed leaves in `dock.jsonc` and/or
   `settings.jsonc`, preflighting both from the documented defaults when a file is missing. If
   either file is malformed or an edit fails, neither is written and the inline error names the
   failing path; a failed second rename restores the first file best-effort.
 - **Bar page**: the `Appearance` section adds `Light theme` and `Glass` switches writing `theme`
-  and `style.glass` in the bar's `settings.jsonc` (independent of the dock's switches; defaults
-  are dark and glass on), alongside the `Thick borders` switch (`thick_borders`) and the
+  and the bar glass shortcut (`style.glass` plus `effects.bar.mode`, `"opaque"` off and `"auto"` on)
+  in the bar's `settings.jsonc` (independent of the dock's switches; defaults are dark and glass
+  on), alongside the `Thick borders` switch (`thick_borders`) and the
   `Language` dropdown (`language`) with the same targeted edit. The closed combobox shows the
   current choice; opening it lists `Automatic` plus every discovered catalog in an anchored,
   height-capped scrollable list. A saved code with no catalog stays visible as a disabled,
   unavailable choice until another is selected.
+- **Effects page**: three surface cards (`Bar`, `Popups` and `Dock`), each with a mode selector
+  (`Auto`, `Compositor`, `Simulated`, `Opaque`) and opacity, border, blur sigma and frost sliders,
+  plus a read-only `Compositor blur: available/unavailable` capability note from Rune's
+  `window_backdrop_supported(WindowBackdrop::Blur)`. The `Profiles` section shows the active
+  profile (`None` or its name), a name field with `Save` and `Update`, per-profile `Apply` and
+  `Delete` actions, and `Unapply` while active. `Save` snapshots the current displayed effect
+  values under a trimmed 1..=40-scalar name; `Update` overwrites the active profile; `Apply` writes
+  the profile into both component files; `Unapply` restores the snapshot captured before the first
+  apply. Deleting the active profile is disabled until it is unapplied. Profiles store only effect
+  settings, never themes or colours. The library is
+  `~/.config/omynix/apps/omn-settings/effect-profiles.jsonc` (override `$OMN_SETTINGS_PROFILES`),
+  accepted as JSONC and written atomically as pretty JSON at version 1; its watcher refreshes the
+  list and active state on external edits.
 
 Saving never happens on the UI thread: one worker drains generation-numbered jobs in order, a
 2 s watcher picks up external edits (pausing while a save is in flight), and stale completions
@@ -747,6 +764,13 @@ weight, the language and the shared monitor selection:
   "style": {
     "glass": true
   },
+  // Portable glass effects. "mode" is auto, compositor, simulated or opaque; colors still come
+  // from the theme/palette. opacity is 0.05..=1, radius 0..=64 pt, border 0..=4 pt, blur_sigma
+  // 0..=80 pt (simulated mode) and frost 0..=1. An effects block wins over legacy style keys.
+  "effects": {
+    "bar": { "mode": "auto", "opacity": 0.42, "radius": 0, "border": 1, "blur_sigma": 18, "frost": 0.55 },
+    "popups": { "mode": "auto", "opacity": 0.42, "radius": 6, "border": 1, "blur_sigma": 18, "frost": 0.55 }
+  },
   // Which displays draw the bar. "all" draws every display; "selected" draws only the listed
   // connector names (Display.name, e.g. "DP-1"). A newly connected display needs a restart.
   "monitors": {
@@ -757,15 +781,54 @@ weight, the language and the shared monitor selection:
 ```
 
 A missing key keeps its default (`thick_borders: true`, `language: "auto"`, `theme: "dark"`,
-`style.glass: true`), an unknown key is ignored, and a value of the wrong type warns and keeps the
-default. The switches and the selector edit only their own leaf in the file, keeping comments, key
-order and unknown keys; the settings window edits the monitor block in both this file and
-`dock.jsonc` as one preflighted transaction. External edits are picked up by the watchers:
-`thick_borders`, `theme` and `style.glass` are remembered by the bar's shared settings handle,
-`language` reloads the catalogs and `monitors` masks the displays live. Deleting the file brings
-back the defaults.
+`style.glass: true`, `effects.bar`/`effects.popups` auto at the values above), an unknown key is
+ignored, and a value of the wrong type warns and keeps the default. Out-of-range effect numbers
+clamp to their documented ranges. The switches and the selector edit only their own leaf in the
+file, keeping comments, key order and unknown keys; the settings window edits the monitor block in
+both this file and `dock.jsonc` as one preflighted transaction, and writes `effects.bar`/
+`effects.popups`/`effects.dock` plus the profile library through the same worker with rollback on
+failure. External edits are picked up by the watchers: `thick_borders`, `theme`, `style.glass` and
+the `effects` blocks are remembered by the bar's shared settings handle, `language` reloads the
+catalogs, `monitors` masks the displays live, and profile-file edits refresh the active profile.
+Deleting the file brings back the defaults.
 The settings file's display precedence in `omn-settings` is a valid `monitors` in `dock.jsonc`,
 then a valid one here, then `all`.
+
+### Effects and profiles
+
+The same effect schema is available per surface: `effects.bar` and `effects.popups` in
+`settings.jsonc`, and `effects.dock` in `dock.jsonc`. Each object has `mode` (`"auto"`,
+`"compositor"`, `"simulated"` or `"opaque"`), `opacity` (`0.05..=1`), `radius` (`0..=64` pt),
+`border` (`0..=4` pt), `blur_sigma` (`0..=80` pt) and `frost` (`0..=1`). Defaults preserve the old
+appearance: bar and popups are `auto` at opacity `0.42`, radius `0` / `6`, border `1`,
+`blur_sigma` `18`, frost `0.55`; the dock is `opaque` at opacity `0.86`, radius `5` and the same
+border/blur/frost values. Missing `effects` blocks map legacy keys: `style.blur: true` becomes
+`compositor`, `style.glass: false` becomes `opaque`, and bar glass on or dock `style.glass: true`
+becomes `auto`; an `effects` block takes precedence over the legacy keys.
+
+- `auto` uses compositor blur when Rune reports the compositor supports it, otherwise the dense
+  opaque fallback.
+- `compositor` always requests the compositor material/backdrop; the compositor may ignore it.
+- `simulated` draws a Rune-only themed underlay inside the surface and blurs it with
+  `El::backdrop_blur`; it never blurs the desktop or asks the compositor for material.
+- `opaque` paints a dense solid themed tint with neither material nor blur.
+
+The capability check stays behind Rune's `window_backdrop_supported(WindowBackdrop::Blur)`; the
+bar, dock and settings views contain no compositor-specific protocol code. The compositor boundary
+is a request, not a guarantee: a compositor may ignore a requested blur/material, and in that case
+`auto` is the mode that falls back to opaque, while `compositor` keeps requesting it.
+
+Named profiles live in `~/.config/omynix/apps/omn-settings/effect-profiles.jsonc`, overridable with
+`$OMN_SETTINGS_PROFILES`. The file is JSONC at version `1` with `active` (name or `null`), an
+optional `base` snapshot while a profile is active, and a `profiles` array of `{ name, effects }`.
+Applying a profile captures the current active effects in `base` only on the first apply, then
+writes the profile's effects into both component files and sets `active`. Applying a second profile
+replaces `active` and keeps the original `base`; manual effect edits remain allowed while one is
+active. Unapplying restores `base` to both component files and clears `active`/`base`; it is a
+no-op when no profile is active. Profiles contain only effect settings — themes and colours stay in
+the component config and palette files. Names are trimmed, non-empty and at most 40 Unicode scalar
+values; duplicates are rejected, and deleting the active profile is rejected until unapplied. The
+file is written atomically as pretty JSON and watched alongside the component files.
 
 ### Languages
 
@@ -884,7 +947,10 @@ layer-rule {
 ```
 
 Compositors without behind-window blur draw the tint alone, a little denser so content stays
-readable. `RUNE_SYSTEM_MATERIAL=off` forces that path.
+readable. `RUNE_SYSTEM_MATERIAL=off` forces that path. The portable `effects` modes build on the
+same boundary: `auto` asks for the material/backdrop only when Rune reports it available and falls
+back to the dense tint, `compositor` still requests it, `simulated` stays entirely inside Rune's
+drawn surface with `backdrop_blur` (it never blurs the desktop), and `opaque` requests nothing.
 
 The settings window uses the same blur, requested per element so it covers only its rounded glass
 card, and draws its own tight shadow inside a transparent margin. A global niri window shadow

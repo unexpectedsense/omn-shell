@@ -3,6 +3,7 @@
 
 use omn_config::lang::{CatalogMeta, catalogs};
 use omn_config::{EffectMode, Effects, Monitors, ProfileStore};
+use rune::TextEdit;
 
 use crate::app::{App, DisplayInfo, Page};
 
@@ -121,12 +122,24 @@ fn scene_dock_error(s: &mut App) {
     );
 }
 
-fn scene_effects_default(s: &mut App) {
+fn reset_effects_scene(s: &mut App) {
     s.page = Page::Effects;
+    s.effects = Effects::default();
+    s.saved_effects = Effects::default();
+    s.bar_glass = true;
+    s.glass = false;
+    s.profiles = ProfileStore::default();
+    s.saved_profiles = ProfileStore::default();
+    s.profile_name = TextEdit::default();
+    s.error = None;
+}
+
+fn scene_effects_default(s: &mut App) {
+    reset_effects_scene(s);
 }
 
 fn scene_effects_simulated(s: &mut App) {
-    s.page = Page::Effects;
+    reset_effects_scene(s);
     let mut simulated = Effects::default();
     simulated.bar.mode = EffectMode::Simulated;
     simulated.bar.opacity = 0.58;
@@ -141,7 +154,7 @@ fn scene_effects_simulated(s: &mut App) {
 }
 
 fn scene_effects_profiles(s: &mut App) {
-    s.page = Page::Effects;
+    reset_effects_scene(s);
     let base = Effects::default();
     let mut night = base;
     night.bar.mode = EffectMode::Simulated;

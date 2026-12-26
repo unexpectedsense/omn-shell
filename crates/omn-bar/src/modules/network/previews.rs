@@ -172,7 +172,7 @@ pub(crate) fn panel_init() -> PanelState {
         super::provider::Commands::detached(),
         super::provider::Interest::default(),
         None,
-        settings::Borders::detached(true),
+        settings::Borders::detached_compositor(true),
     );
     state.data = panel_demo();
     state
@@ -236,7 +236,7 @@ fn scene_panel_details_custom(state: &mut PanelState) {
 
 fn scene_panel_light(state: &mut PanelState) {
     state.data = panel_demo();
-    state.borders = settings::Borders::detached_with(true, true, true);
+    state.borders = settings::Borders::detached_compositor_with(true, true);
 }
 
 fn scene_panel_light_solid(state: &mut PanelState) {

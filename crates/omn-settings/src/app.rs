@@ -230,6 +230,7 @@ impl App {
 
     /// [`Self::load`] over explicit paths, so tests can prove the dock→bar→default precedence
     /// without touching the process environment.
+    #[allow(dead_code)]
     pub(crate) fn load_from_paths(
         displays: Vec<DisplayInfo>,
         dock_path: Option<&Path>,
