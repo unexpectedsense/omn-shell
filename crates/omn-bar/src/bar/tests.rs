@@ -615,3 +615,49 @@ fn the_bar_view_follows_the_configured_theme_and_glass() {
     assert!(light_glass.a < light_solid.a, "light glass is more translucent");
     assert!(light_solid.r > dark_solid.r, "light theme paints the light tint");
 }
+
+#[test]
+fn the_bar_view_uses_the_configured_effect_backend() {
+    use omn_config::{EffectMode, SurfaceEffects};
+
+    let render = |mode: EffectMode, supported: bool| {
+        let mut bar = init();
+        let mut effects = SurfaceEffects::bar_defaults();
+        effects.mode = mode;
+        effects.blur_sigma = 24.0;
+        let borders = settings::Borders::detached(true);
+        borders.set_bar_effects(effects);
+        bar.borders = borders;
+        let mut rt = rune::Runtime::new(
+            bar,
+            view,
+            (1280.0, WINDOW_H),
+            rune::Env::new(true, 1.0),
+        );
+        rt.set_window_backdrop_supported(rune::WindowBackdrop::Blur, supported);
+        rt.frame(0.0);
+        let blur = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some("bar"))
+            .expect("the bar element renders")
+            .backdrop_blur;
+        (blur, !rt.system_materials().is_empty())
+    };
+
+    let (blur, material) = render(EffectMode::Auto, true);
+    assert_eq!(blur, 0.0);
+    assert!(material, "auto with support uses system_material");
+    let (blur, material) = render(EffectMode::Auto, false);
+    assert_eq!(blur, 0.0);
+    assert!(!material, "auto without support falls back to opaque");
+    let (blur, material) = render(EffectMode::Compositor, false);
+    assert_eq!(blur, 0.0);
+    assert!(material, "compositor always requests the material");
+    let (blur, material) = render(EffectMode::Simulated, true);
+    assert_eq!(blur, 24.0);
+    assert!(!material, "simulated never requests the compositor material");
+    let (blur, material) = render(EffectMode::Opaque, true);
+    assert_eq!(blur, 0.0);
+    assert!(!material, "opaque uses no blur or material");
+}

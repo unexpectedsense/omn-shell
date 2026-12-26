@@ -15,6 +15,27 @@ pub const BAR_SETTINGS: &str = r#"{
   "style": {
     "glass": true
   },
+  // Portable glass effects. "mode" is auto, compositor, simulated or opaque; colors still come
+  // from the theme/palette. opacity is 0.05..=1, radius 0..=64 pt, border 0..=4 pt, blur_sigma
+  // 0..=80 pt (simulated mode) and frost 0..=1.
+  "effects": {
+    "bar": {
+      "mode": "auto",
+      "opacity": 0.42,
+      "radius": 0,
+      "border": 1,
+      "blur_sigma": 18,
+      "frost": 0.55
+    },
+    "popups": {
+      "mode": "auto",
+      "opacity": 0.42,
+      "radius": 6,
+      "border": 1,
+      "blur_sigma": 18,
+      "frost": 0.55
+    }
+  },
   // Which displays draw the bar. "all" draws every display; "selected" draws only the listed
   // connector names (Display.name, e.g. "DP-1"). A newly connected display needs a restart.
   "monitors": {

@@ -82,7 +82,10 @@ pub(crate) fn watch_config(
                     borders.remember(saved.thick);
                     language.remember(&saved.language);
                     borders.remember_light(saved.light_theme);
-                    borders.remember_glass(saved.glass);
+                    let mut effects = omn_config::Effects::default();
+                    effects.bar = saved.bar_effects;
+                    effects.popups = saved.popups_effects;
+                    borders.remember_effects(effects);
                     if borders.remember_monitors(saved.monitors.clone()) {
                         group.apply(&saved.monitors);
                     }

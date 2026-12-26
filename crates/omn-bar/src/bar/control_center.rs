@@ -5,7 +5,7 @@
 
 use rune::{
     Cx, Cursor, El, Family, Key, KeyEvent, OutsideArea, OverlayHandle, OverlayPlacement,
-    PointerButton, SystemMaterial, TextStyle, Tx, WindowBackdrop, col, el, row, text, tok,
+    PointerButton, TextStyle, Tx, WindowBackdrop, col, el, row, text, tok,
 };
 
 use crate::i18n::{self, Msg};
@@ -337,19 +337,24 @@ fn look_switch(
 /// The card: a title, its Look & feel switches and the language selector.
 pub fn view(state: &State, cx: &mut Cx<State>) -> El {
     let dark = state.borders.dark();
-    let glass = state.borders.glass();
+    let effects = state.borders.popups_effects();
     let colors = state.palette.colors(dark);
-    let blur = glass && cx.window_backdrop_supported(WindowBackdrop::Blur);
+    let supported = cx.window_backdrop_supported(WindowBackdrop::Blur);
+    let backend = crate::theme::effects::resolve(effects.mode, supported);
+    let tint = crate::theme::effects::tint(&state.palette, dark, effects, backend);
     let switches = toggle::toggle_colors(dark, colors.accent);
     let t = tok::theme(dark);
-    let mut card = col()
+    let card = col()
         .w(PANEL_W)
         .padding(12.0)
         .gap(6.0)
         .on_layout(|state: &mut State, rect| state.card_layout(rect))
-        .fill(state.palette.tint_with_glass(dark, glass, blur))
+        .fill(tint)
         .radius(6.0)
-        .border(state.borders.width(), colors.divider)
+        .border(
+            crate::theme::effects::border_width(effects, state.borders.width()),
+            colors.divider,
+        )
         .child(
             row()
                 .h(28.0)
@@ -396,10 +401,7 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
                 )),
         )
         .child(language_section(state, &colors, &t));
-    if glass {
-        card = card.system_material(SystemMaterial::Glass);
-    }
-    card
+    crate::theme::effects::apply_card(card, effects, dark, supported, 6.0)
 }
 
 #[cfg(test)]

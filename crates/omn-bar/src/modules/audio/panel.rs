@@ -8,7 +8,7 @@
 use rune::tok::{self, type_};
 use rune::{
     Cursor, Cx, El, Family, Key, KeyEvent, OutsideArea, OverlayHandle, OverlayPlacement, Phase,
-    PointerButton, ScrollSpec, SystemMaterial, TextStyle, Tx, WindowBackdrop, col, el, row, text,
+    PointerButton, ScrollSpec, TextStyle, Tx, WindowBackdrop, col, el, row, text,
 };
 
 use crate::modules::audio;
@@ -455,23 +455,26 @@ pub fn open_settings(state: &mut State) -> bool {
 /// without ever pushing the footer off the screen.
 pub fn view(state: &State, cx: &mut Cx<State>) -> El {
     let dark = state.borders.dark();
-    let glass = state.borders.glass();
+    let effects = state.borders.popups_effects();
     let colors = state.palette.colors(dark);
     let t = tok::theme(dark);
     let sc = slider::slider_colors(dark, colors.accent);
-    let blur = glass && cx.window_backdrop_supported(WindowBackdrop::Blur);
+    let supported = cx.window_backdrop_supported(WindowBackdrop::Blur);
+    let backend = crate::theme::effects::resolve(effects.mode, supported);
+    let tint = crate::theme::effects::tint(&state.palette, dark, effects, backend);
     let mut card = col()
         .w(PANEL_W)
         .padding(CARD_PAD)
         .gap(CARD_GAP)
         .on_layout(|state: &mut State, rect| state.card_layout(rect))
-        .fill(state.palette.tint_with_glass(dark, glass, blur))
+        .fill(tint)
         .radius(6.0)
-        .border(state.borders.width(), colors.divider)
+        .border(
+            crate::theme::effects::border_width(effects, state.borders.width()),
+            colors.divider,
+        )
         .child(title_row(state, &colors));
-    if glass {
-        card = card.system_material(SystemMaterial::Glass);
-    }
+    card = crate::theme::effects::apply_card(card, effects, dark, supported, 6.0);
     if !state.available {
         return card.child(unavailable_row(&colors, &t));
     }

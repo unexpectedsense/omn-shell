@@ -72,7 +72,7 @@ impl SurfaceEffects {
         Self {
             mode: EffectMode::Auto,
             opacity: 0.42,
-            radius: 12.0,
+            radius: 6.0,
             border: 1.0,
             blur_sigma: 18.0,
             frost: 0.55,

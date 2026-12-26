@@ -4,6 +4,7 @@
 //! the palette live in the workspace's `omn-theme` crate; the modules here re-export them under
 //! the bar's folder and defaults.
 
+pub(crate) mod effects;
 pub(crate) mod jsonc;
 pub(crate) mod palette;
 pub(crate) mod settings;

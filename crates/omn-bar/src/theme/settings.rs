@@ -41,10 +41,15 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
-use omn_config::{Monitors, defaults, read_or_default, set_path, write_atomic};
+use omn_config::{
+    EffectMode, Effects, Monitors, SurfaceEffects, defaults, legacy_mode, parse_effects,
+    read_or_default, set_path, write_atomic,
+};
 use serde_json::Value;
 
 use crate::theme::jsonc;
+
+use super::effects;
 
 /// The border a popup card draws when the switch is on, and the thinner one when it is off.
 pub const THICK_WIDTH: f32 = 2.0;
@@ -66,6 +71,8 @@ pub(crate) struct Saved {
     pub(crate) language: String,
     pub(crate) light_theme: bool,
     pub(crate) glass: bool,
+    pub(crate) bar_effects: SurfaceEffects,
+    pub(crate) popups_effects: SurfaceEffects,
     pub(crate) monitors: Monitors,
 }
 
@@ -89,6 +96,14 @@ fn notify_appearance() {
     }
 }
 
+fn effects_from_glass(glass: bool) -> Effects {
+    let mut effects = Effects::default();
+    let mode = legacy_mode(Some(glass), None, EffectMode::Auto);
+    effects.bar.mode = mode;
+    effects.popups.mode = mode;
+    effects
+}
+
 /// The shared border preference: one value for every display and both popup cards.
 #[derive(Clone)]
 pub struct Borders {
@@ -101,6 +116,8 @@ pub struct Borders {
     light: Arc<AtomicBool>,
     /// Whether the frosted glass treatment is on.
     glass: Arc<AtomicBool>,
+    /// Portable effect settings for the bar and its popup cards.
+    effects: Arc<RwLock<Effects>>,
     /// Where [`Borders::flip`] and [`Language::set`] save; `None` for previews and tests.
     path: Option<PathBuf>,
 }
@@ -115,6 +132,7 @@ impl Borders {
             Monitors::default(),
             DEFAULT_LIGHT_THEME,
             DEFAULT_GLASS,
+            effects_from_glass(DEFAULT_GLASS),
         )
     }
 
@@ -127,6 +145,7 @@ impl Borders {
             Monitors::default(),
             light_theme,
             glass,
+            effects_from_glass(glass),
         )
     }
 
@@ -139,6 +158,7 @@ impl Borders {
             Monitors::default(),
             DEFAULT_LIGHT_THEME,
             DEFAULT_GLASS,
+            effects_from_glass(DEFAULT_GLASS),
         )
     }
 
@@ -149,6 +169,7 @@ impl Borders {
         monitors: Monitors,
         light_theme: bool,
         glass: bool,
+        effects: Effects,
     ) -> Borders {
         Borders {
             thick: Arc::new(AtomicBool::new(thick)),
@@ -156,6 +177,7 @@ impl Borders {
             monitors: Arc::new(RwLock::new(monitors)),
             light: Arc::new(AtomicBool::new(light_theme)),
             glass: Arc::new(AtomicBool::new(glass)),
+            effects: Arc::new(RwLock::new(effects)),
             path,
         }
     }
@@ -196,6 +218,55 @@ impl Borders {
         self.glass.load(Ordering::Relaxed)
     }
 
+    pub fn bar_effects(&self) -> SurfaceEffects {
+        self.effects
+            .read()
+            .unwrap_or_else(|err| err.into_inner())
+            .bar
+    }
+
+    pub fn popups_effects(&self) -> SurfaceEffects {
+        self.effects
+            .read()
+            .unwrap_or_else(|err| err.into_inner())
+            .popups
+    }
+
+    /// Updates the bar surface effect settings, saves the effects block when attached, and
+    /// repaints.
+    #[allow(dead_code)]
+    pub fn set_bar_effects(&self, next: SurfaceEffects) {
+        let (bar, popups, glass) = {
+            let mut guard = self.effects.write().unwrap_or_else(|err| err.into_inner());
+            guard.bar = next;
+            (guard.bar, guard.popups, effects::is_glass(guard.bar))
+        };
+        self.glass.store(glass, Ordering::Relaxed);
+        if let Some(path) = &self.path
+            && let Err(err) = self.save_effects(path, bar, popups, glass)
+        {
+            eprintln!("omn-bar: settings: {}: {err}", path.display());
+        }
+        notify_appearance();
+    }
+
+    /// Updates the popup surface effect settings, saves the effects block when attached, and
+    /// repaints.
+    #[allow(dead_code)]
+    pub fn set_popups_effects(&self, next: SurfaceEffects) {
+        let (bar, popups, glass) = {
+            let mut guard = self.effects.write().unwrap_or_else(|err| err.into_inner());
+            guard.popups = next;
+            (guard.bar, guard.popups, effects::is_glass(guard.bar))
+        };
+        if let Some(path) = &self.path
+            && let Err(err) = self.save_effects(path, bar, popups, glass)
+        {
+            eprintln!("omn-bar: settings: {}: {err}", path.display());
+        }
+        notify_appearance();
+    }
+
     /// Select light or dark, save the leaf when attached, and repaint every surface.
     pub fn set_light(&self, light: bool) {
         if self.light.load(Ordering::Relaxed) == light {
@@ -213,8 +284,44 @@ impl Borders {
             return;
         }
         self.glass.store(glass, Ordering::Relaxed);
-        self.save("style.glass", &Value::Bool(glass));
+        let mode = if glass {
+            EffectMode::Auto
+        } else {
+            EffectMode::Opaque
+        };
+        let (bar, popups) = {
+            let mut guard = self.effects.write().unwrap_or_else(|err| err.into_inner());
+            guard.bar.mode = mode;
+            guard.popups.mode = mode;
+            (guard.bar, guard.popups)
+        };
+        if let Some(path) = &self.path {
+            if let Err(err) = self.save_effects(path, bar, popups, glass) {
+                eprintln!("omn-bar: settings: {}: {err}", path.display());
+            }
+        } else {
+            self.save("style.glass", &Value::Bool(glass));
+        }
         notify_appearance();
+    }
+
+    fn save_effects(
+        &self,
+        path: &Path,
+        bar: SurfaceEffects,
+        popups: SurfaceEffects,
+        legacy_glass: bool,
+    ) -> io::Result<()> {
+        let text = read_or_default(path, defaults::BAR_SETTINGS)?;
+        let mut edited = set_path(&text, "style.glass", &Value::Bool(legacy_glass))
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "could not edit style.glass"))?;
+        edited = set_path(&edited, "effects.bar", &effects::surface_value(bar))
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "could not edit effects.bar"))?;
+        edited = set_path(&edited, "effects.popups", &effects::surface_value(popups))
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "could not edit effects.popups"))?;
+        effects::validate(&edited).map_err(|why| io::Error::new(io::ErrorKind::InvalidData, why))?;
+        parse(&edited).map_err(|why| io::Error::new(io::ErrorKind::InvalidData, why))?;
+        write_atomic(path, &edited)
     }
 
     fn save(&self, key: &str, value: &Value) {
@@ -236,13 +343,40 @@ impl Borders {
     }
 
     /// Takes the glass flag read from disk; returns whether it changed and repaints on a change.
+    #[allow(dead_code)]
     pub fn remember_glass(&self, glass: bool) -> bool {
-        if self.glass.swap(glass, Ordering::Relaxed) != glass {
-            notify_appearance();
-            true
-        } else {
-            false
+        let changed = self.glass.swap(glass, Ordering::Relaxed) != glass;
+        {
+            let mut guard = self.effects.write().unwrap_or_else(|err| err.into_inner());
+            let mode = if glass {
+                EffectMode::Auto
+            } else {
+                EffectMode::Opaque
+            };
+            guard.bar.mode = mode;
+            guard.popups.mode = mode;
         }
+        if changed {
+            notify_appearance();
+        }
+        changed
+    }
+
+    /// Takes effect settings read from disk; returns whether the bar or popup settings changed.
+    pub fn remember_effects(&self, next: Effects) -> bool {
+        let changed = {
+            let mut guard = self.effects.write().unwrap_or_else(|err| err.into_inner());
+            let changed = guard.bar != next.bar || guard.popups != next.popups;
+            guard.bar = next.bar;
+            guard.popups = next.popups;
+            changed
+        };
+        self.glass
+            .store(effects::is_glass(next.bar), Ordering::Relaxed);
+        if changed {
+            notify_appearance();
+        }
+        changed
     }
 
     /// The card border width this preference asks for.
@@ -368,6 +502,11 @@ pub fn load() -> (Borders, Vec<String>) {
                 saved.monitors,
                 saved.light_theme,
                 saved.glass,
+                Effects {
+                    bar: saved.bar_effects,
+                    popups: saved.popups_effects,
+                    ..Effects::default()
+                },
             ),
             warnings,
         ),
@@ -379,6 +518,7 @@ pub fn load() -> (Borders, Vec<String>) {
                 Monitors::default(),
                 DEFAULT_LIGHT_THEME,
                 DEFAULT_GLASS,
+                effects_from_glass(DEFAULT_GLASS),
             );
             match write_default(&path) {
                 Ok(()) => (
@@ -396,6 +536,7 @@ pub fn load() -> (Borders, Vec<String>) {
                 Monitors::default(),
                 DEFAULT_LIGHT_THEME,
                 DEFAULT_GLASS,
+                effects_from_glass(DEFAULT_GLASS),
             ),
             vec![err.to_string()],
         ),
@@ -521,6 +662,11 @@ fn parse(text: &str) -> Result<(Saved, Vec<String>), String> {
             DEFAULT_GLASS
         }
     };
+    let defaults_effects = effects_from_glass(glass);
+    let parsed = parse_effects(object, defaults_effects, &mut warnings);
+    let bar_effects = parsed.bar;
+    let popups_effects = parsed.popups;
+    let glass = effects::is_glass(bar_effects);
     let monitors = Monitors::from_object(object, &mut warnings);
     Ok((
         Saved {
@@ -528,6 +674,8 @@ fn parse(text: &str) -> Result<(Saved, Vec<String>), String> {
             language,
             light_theme,
             glass,
+            bar_effects,
+            popups_effects,
             monitors,
         },
         warnings,
@@ -897,4 +1045,70 @@ mod tests {
         assert!(borders.light() && !borders.glass());
     }
 
+    #[test]
+    fn effects_override_legacy_style_and_legacy_style_maps_modes() {
+        let (saved, warnings) = parse(r##"{"style":{"glass":false}}"##).expect("valid");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(!saved.glass);
+        assert_eq!(saved.bar_effects.mode, omn_config::EffectMode::Opaque);
+        assert_eq!(saved.popups_effects.mode, omn_config::EffectMode::Opaque);
+
+        let (saved, warnings) = parse(
+            r##"{"style":{"glass":false},"effects":{"bar":{"mode":"simulated","opacity":0.7},"popups":{"mode":"compositor"}}}"##,
+        )
+        .expect("valid");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(saved.glass);
+        assert_eq!(saved.bar_effects.mode, omn_config::EffectMode::Simulated);
+        assert_eq!(saved.bar_effects.opacity, 0.7);
+        assert_eq!(
+            saved.popups_effects.mode,
+            omn_config::EffectMode::Compositor
+        );
+    }
+
+    #[test]
+    fn set_glass_writes_legacy_leaf_and_effects_together() {
+        let path = std::env::temp_dir().join(format!(
+            "omn-bar-settings-effects-{}.jsonc",
+            std::process::id()
+        ));
+        let original = r##"{
+  // keep this comment
+  "thick_borders": true,
+  "language": "auto",
+  "style": { "glass": true }
+}
+"##;
+        std::fs::write(&path, original).expect("a temporary file");
+        let borders = Borders::with_path(Some(path.clone()), true, DEFAULT_LANGUAGE);
+        borders.set_glass(false);
+        let text = std::fs::read_to_string(&path).expect("saved");
+        assert!(text.contains("// keep this comment"), "{text}");
+        let (saved, warnings) = read_from(&path).expect("saved parses");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(!saved.glass);
+        assert_eq!(saved.bar_effects.mode, omn_config::EffectMode::Opaque);
+        assert_eq!(saved.popups_effects.mode, omn_config::EffectMode::Opaque);
+        borders.set_glass(true);
+        let (saved, _) = read_from(&path).expect("saved parses");
+        assert!(saved.glass);
+        assert_eq!(saved.bar_effects.mode, omn_config::EffectMode::Auto);
+        assert_eq!(saved.popups_effects.mode, omn_config::EffectMode::Auto);
+        drop(std::fs::remove_file(&path));
+    }
+
+    #[test]
+    fn remember_effects_updates_modes_and_glass() {
+        let borders = Borders::detached(true);
+        let mut next = omn_config::Effects::default();
+        next.bar.mode = omn_config::EffectMode::Opaque;
+        next.bar.opacity = 0.8;
+        next.popups.mode = omn_config::EffectMode::Simulated;
+        assert!(borders.remember_effects(next));
+        assert!(!borders.remember_effects(next));
+        assert!(!borders.glass());
+        assert_eq!(borders.bar_effects(), next.bar);
+        assert_eq!(borders.popups_effects(), next.popups);
+    }
 }

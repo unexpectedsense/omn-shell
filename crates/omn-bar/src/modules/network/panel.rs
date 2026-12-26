@@ -7,7 +7,7 @@
 use rune::tok::{self, type_};
 use rune::{
     Align, Color, Cx, El, Family, Key, KeyEvent, LineCap, LoopSpec, OverlayHandle, OverlayPlacement,
-    OutsideArea, PointerButton, ScrollSpec, Shape, SystemMaterial, TextEdit, TextStyle, Tx,
+    OutsideArea, PointerButton, ScrollSpec, Shape, TextEdit, TextStyle, Tx,
     WindowBackdrop, canvas, col, el, oklch, row, text, text_input,
 };
 
@@ -617,21 +617,24 @@ pub fn launch(config: &crate::modules::network::config::Config) -> bool {
 /// The panel's view; the headless `omn-bar-panel` window uses the same one.
 pub fn view(state: &State, cx: &mut Cx<State>) -> El {
     let dark = state.borders.dark();
-    let glass = state.borders.glass();
+    let effects = state.borders.popups_effects();
     let t = tok::theme(dark);
     let colors = state.palette.colors(dark);
-    let blur = glass && cx.window_backdrop_supported(WindowBackdrop::Blur);
+    let supported = cx.window_backdrop_supported(WindowBackdrop::Blur);
+    let backend = crate::theme::effects::resolve(effects.mode, supported);
+    let tint = crate::theme::effects::tint(&state.palette, dark, effects, backend);
     let mut card = col()
         .w(PANEL_W)
         .padding(12.0)
         .gap(6.0)
         .on_layout(|state: &mut State, rect| state.card_layout(rect))
-        .fill(state.palette.tint_with_glass(dark, glass, blur))
+        .fill(tint)
         .radius(6.0)
-        .border(state.borders.width(), colors.divider);
-    if glass {
-        card = card.system_material(SystemMaterial::Glass);
-    }
+        .border(
+            crate::theme::effects::border_width(effects, state.borders.width()),
+            colors.divider,
+        );
+    card = crate::theme::effects::apply_card(card, effects, dark, supported, 6.0);
 
     match state.view {
         PanelView::Main => main_view(card, state, &colors, &t, cx.is_reduced_motion()),
