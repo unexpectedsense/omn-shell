@@ -7,10 +7,14 @@
 
 pub mod defaults;
 pub mod edit;
+pub mod effects;
 pub mod files;
 pub mod lang;
 pub mod monitors;
 
 pub use edit::set_path;
+pub use effects::{
+    EffectMode, Effects, SurfaceEffects, legacy_mode, parse_effects, parse_surface,
+};
 pub use files::{read_or_default, write_atomic};
 pub use monitors::{Mode, Monitors};
