@@ -120,11 +120,13 @@
         meta = {
           description = "The omn-shell shell: bar, dock and settings window";
           platforms = [ system ];
+          mainProgram = "omn-bar";
         };
       };
-      app = program: {
+      app = program: description: {
         type = "app";
         inherit program;
+        meta = { inherit description; };
       };
     in
     {
@@ -133,10 +135,10 @@
         inherit omn-bar omn-dock omn-settings omn-shell;
       };
       apps.${system} = {
-        default = app "${omn-bar}/bin/omn-bar";
+        default = app "${omn-bar}/bin/omn-bar" "Frosted Wayland bar built with Rune";
         omn-bar = self.apps.${system}.default;
-        omn-dock = app "${omn-dock}/bin/omn-dock";
-        omn-settings = app "${omn-settings}/bin/omn-settings";
+        omn-dock = app "${omn-dock}/bin/omn-dock" "Magnifying Wayland dock built with Rune";
+        omn-settings = app "${omn-settings}/bin/omn-settings" "Shared settings window for the omn-shell bar and dock";
       };
       devShells.${system}.default = pkgs.mkShell {
         packages = [ rustToolchain pkgs.pkg-config ];
