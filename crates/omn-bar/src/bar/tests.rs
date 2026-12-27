@@ -299,6 +299,370 @@ fn the_status_row_has_no_date_between_bluetooth_and_the_cpu() {
 }
 
 #[test]
+fn toggling_usage_flips_the_wheels_and_emits_one_demand_edge() {
+    use std::sync::mpsc::TryRecvError;
+
+    use crate::modules::usage::provider::{Command, Demand};
+
+    let (commands, rx) = usage::provider::channel();
+    let demand = Demand::new(commands);
+    let mut bar = init();
+    bar.usage_demand = demand.display(0);
+
+    // A fresh bar starts expanded, and registering its display is not an edge.
+    assert!(!bar.wheels.collapsed(), "a bar starts expanded");
+    assert_eq!(rx.try_recv(), Err(TryRecvError::Empty), "no command at start");
+
+    bar.toggle_usage();
+    assert!(bar.wheels.collapsed(), "the first toggle collapses");
+    assert_eq!(rx.try_recv(), Ok(Command::Hidden));
+    assert_eq!(
+        rx.try_recv(),
+        Err(TryRecvError::Empty),
+        "one edge, not a repeated command"
+    );
+
+    bar.toggle_usage();
+    assert!(!bar.wheels.collapsed(), "the second toggle expands");
+    assert_eq!(rx.try_recv(), Ok(Command::Shown));
+    assert_eq!(rx.try_recv(), Err(TryRecvError::Empty));
+
+    bar.toggle_usage();
+    assert!(bar.wheels.collapsed(), "the third toggle collapses again");
+    assert_eq!(rx.try_recv(), Ok(Command::Hidden));
+    assert_eq!(
+        rx.try_recv(),
+        Err(TryRecvError::Empty),
+        "a duplicate demand state queues nothing"
+    );
+}
+
+/// Clicks the centre of a presented key: move, down, up, then one frame to run the handler.
+fn click_key(rt: &mut rune::Runtime<Bar>, key: &str) {
+    let rect = rt
+        .presented(key)
+        .unwrap_or_else(|| panic!("no presented element keyed {key:?}"))
+        .0;
+    let x = rect[0] + rect[2] / 2.0;
+    let y = rect[1] + rect[3] / 2.0;
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+}
+
+/// Advances enough frames for presence transitions and matched handovers to finish (one second).
+fn settle(rt: &mut rune::Runtime<Bar>) {
+    for _ in 0..60 {
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+fn assert_rect_close(actual: [f32; 4], expected: [f32; 4], key: &str) {
+    for i in 0..4 {
+        assert!(
+            (actual[i] - expected[i]).abs() <= 0.5,
+            "{key} rect {actual:?} differs from restored {expected:?}"
+        );
+    }
+}
+
+#[test]
+fn clicking_the_cpu_label_collapses_to_the_compact_stack_and_signals_demand() {
+    use std::sync::mpsc::TryRecvError;
+
+    use crate::modules::usage::provider::{Command, Demand};
+
+    // 2026-12-01T00:00:30Z: away from any minute boundary.
+    let _clock = crate::bar::clock::freeze(1_796_083_230_000);
+    let (commands, rx) = usage::provider::channel();
+    let demand = Demand::new(commands);
+    let mut bar = init();
+    bar.usage_demand = demand.display(0);
+    let mut rt = rune::Runtime::new(
+        bar,
+        view,
+        (1280.0, WINDOW_H),
+        rune::Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    assert_eq!(rx.try_recv(), Err(TryRecvError::Empty));
+
+    click_key(&mut rt, "label-cpu");
+    assert!(rt.state.wheels.collapsed(), "the click collapses the wheels");
+    assert_eq!(rx.try_recv(), Ok(Command::Hidden));
+    assert_eq!(
+        rx.try_recv(),
+        Err(TryRecvError::Empty),
+        "one demand edge for the collapse"
+    );
+
+    settle(&mut rt);
+    assert!(rt.presented("wheel-cpu").is_none(), "the CPU wheel exits");
+    assert!(rt.presented("wheel-ram").is_none(), "the RAM wheel exits");
+    assert!(rt.presented("label-cpu").is_none(), "the expanded CPU label exits");
+    assert!(rt.presented("label-ram").is_none(), "the expanded RAM label exits");
+    let cpu = rt
+        .presented("label-cpu-compact")
+        .expect("the compact CPU label renders")
+        .0;
+    let ram = rt
+        .presented("label-ram-compact")
+        .expect("the compact RAM label renders")
+        .0;
+    assert!(
+        cpu[1] + cpu[3] <= ram[1],
+        "CPU sits above RAM: cpu {cpu:?}, ram {ram:?}"
+    );
+    let stack_gap = ram[1] - (cpu[1] + cpu[3]);
+    assert!(
+        stack_gap.abs() < 0.5,
+        "CPU and RAM almost touch: cpu {cpu:?}, ram {ram:?}, gap {stack_gap}"
+    );
+    assert!(
+        (cpu[3] - wheel::WHEEL_COMPACT_LABEL_H).abs() < 0.5
+            && (ram[3] - wheel::WHEEL_COMPACT_LABEL_H).abs() < 0.5,
+        "each compact label takes its line height: cpu {cpu:?}, ram {ram:?}"
+    );
+    for (name, rect) in [("CPU", cpu), ("RAM", ram)] {
+        assert!(
+            rect[1] >= 0.0 && rect[1] + rect[3] <= SURFACE,
+            "{name} sits inside the bar: {rect:?}"
+        );
+    }
+    let cpu_center = cpu[0] + cpu[2] / 2.0;
+    let ram_center = ram[0] + ram[2] / 2.0;
+    assert!(
+        (cpu_center - ram_center).abs() < 0.5,
+        "the compact labels share a horizontal centre: {cpu_center} vs {ram_center}"
+    );
+
+    let tree = rt.accessibility_json();
+    let mut names = Vec::new();
+    accessibility_names(&tree, &mut names);
+    let mut distinct = Vec::new();
+    for name in names
+        .into_iter()
+        .filter(|name| name == wheel::CPU_LABEL || name == wheel::RAM_LABEL)
+    {
+        if distinct.last() != Some(&name) {
+            distinct.push(name);
+        }
+    }
+    assert_eq!(
+        distinct,
+        vec![wheel::CPU_LABEL.to_owned(), wheel::RAM_LABEL.to_owned()],
+        "the compact accessibility names read CPU then RAM"
+    );
+}
+
+#[test]
+fn both_labels_collapse_and_both_compact_labels_restore_expanded_geometry() {
+    let _clock = crate::bar::clock::freeze(1_796_083_230_000);
+    let mut rt = rune::Runtime::new(
+        init(),
+        view,
+        (1280.0, WINDOW_H),
+        rune::Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    let keys = [
+        "wheel-cpu",
+        "wheel-ram",
+        "label-cpu",
+        "label-ram",
+        "sound",
+        "status-divider",
+        "controls",
+    ];
+    let baseline: Vec<[f32; 4]> = keys
+        .iter()
+        .map(|key| {
+            rt.presented(key)
+                .unwrap_or_else(|| panic!("{key} renders in the expanded bar"))
+                .0
+        })
+        .collect();
+
+    for (entry, exit) in [
+        ("label-cpu", "label-cpu-compact"),
+        ("label-cpu", "label-ram-compact"),
+        ("label-ram", "label-cpu-compact"),
+        ("label-ram", "label-ram-compact"),
+    ] {
+        click_key(&mut rt, entry);
+        assert!(rt.state.wheels.collapsed(), "{entry} collapses");
+        settle(&mut rt);
+        assert!(
+            rt.presented("label-cpu-compact").is_some()
+                && rt.presented("label-ram-compact").is_some(),
+            "{entry} leaves the compact labels"
+        );
+        assert!(
+            rt.presented("wheel-cpu").is_none() && rt.presented("wheel-ram").is_none(),
+            "{entry} removes the wheels"
+        );
+
+        click_key(&mut rt, exit);
+        assert!(!rt.state.wheels.collapsed(), "{exit} expands");
+        settle(&mut rt);
+        for (key, expected) in keys.iter().zip(baseline.iter()) {
+            let actual = rt
+                .presented(key)
+                .unwrap_or_else(|| panic!("{key} returns after clicking {exit}"))
+                .0;
+            assert_rect_close(actual, *expected, key);
+        }
+        assert!(
+            rt.presented("label-cpu-compact").is_none()
+                && rt.presented("label-ram-compact").is_none(),
+            "the compact labels exit after clicking {exit}"
+        );
+    }
+}
+
+#[test]
+fn hiding_and_showing_the_bar_keeps_the_usage_stack_collapsed() {
+    let _clock = crate::bar::clock::freeze(1_796_083_230_000);
+    let mut rt = rune::Runtime::new(
+        init(),
+        view,
+        (1280.0, WINDOW_H),
+        rune::Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    click_key(&mut rt, "label-cpu");
+    assert!(rt.state.wheels.collapsed(), "the click collapses");
+    settle(&mut rt);
+
+    rt.update(|s, tx| motion::hide_target(s, tx));
+    rt.frame(1.0 / 60.0);
+    settle(&mut rt);
+    assert!(rt.state.wheels.collapsed(), "hiding keeps the stack collapsed");
+    assert!(
+        rt.presented("label-cpu-compact").is_some()
+            && rt.presented("label-ram-compact").is_some(),
+        "the compact labels stay rendered while hidden"
+    );
+
+    rt.update(|s, tx| motion::show_target(s, tx));
+    rt.frame(1.0 / 60.0);
+    settle(&mut rt);
+    assert!(rt.state.wheels.collapsed(), "showing keeps the stack collapsed");
+    assert!(
+        rt.presented("label-cpu-compact").is_some()
+            && rt.presented("label-ram-compact").is_some(),
+        "showing renders the compact labels, not the wheels"
+    );
+    assert!(
+        rt.presented("wheel-cpu").is_none() && rt.presented("wheel-ram").is_none(),
+        "showing does not expand the wheels"
+    );
+}
+
+#[test]
+fn a_collapsed_bar_stores_the_latest_reading_and_shows_it_on_expansion() {
+    let _clock = crate::bar::clock::freeze(1_796_083_230_000);
+    let mut bar = init();
+    bar.clock.pinned = true;
+    let mut rt = rune::Runtime::new(
+        bar,
+        view,
+        (1280.0, WINDOW_H),
+        rune::Env::new(true, 1.0),
+    );
+    rt.poll = Some(poll);
+    rt.frame(0.0);
+
+    let first = usage::Reading {
+        cpu: Some(20),
+        ram: Some(40),
+    };
+    assert!(
+        usage::provider::apply_reading(&mut rt.state, first),
+        "an expanded bar redraws for a new reading"
+    );
+    rt.frame(1.0 / 60.0);
+    settle(&mut rt);
+    assert_eq!(rt.state.wheels.cpu.meter().value, 20);
+    assert_eq!(rt.state.wheels.ram.meter().value, 40);
+
+    rt.state.toggle_usage();
+    assert!(rt.state.wheels.collapsed(), "the bar collapses");
+    settle(&mut rt);
+
+    let latest = usage::Reading {
+        cpu: Some(70),
+        ram: Some(80),
+    };
+    assert!(
+        !usage::provider::apply_reading(&mut rt.state, latest),
+        "a collapsed bar stores a reading without requesting a redraw"
+    );
+    assert_eq!(
+        rt.state.usage, latest,
+        "the collapsed bar keeps the latest reading"
+    );
+
+    // No publish follows the expansion; the next poll applies the stored reading itself.
+    rt.state.toggle_usage();
+    assert!(!rt.state.wheels.collapsed(), "the bar expands");
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.wheels.cpu.meter().value, 70);
+    assert_eq!(rt.state.wheels.ram.meter().value, 80);
+}
+
+#[test]
+fn a_collapsed_bar_does_not_redraw_for_late_usage_readings() {
+    let _clock = crate::bar::clock::freeze(1_796_083_230_000);
+    let mut bar = init();
+    bar.clock.pinned = true;
+    let mut rt = rune::Runtime::new(
+        bar,
+        view,
+        (1280.0, WINDOW_H),
+        rune::Env::new(true, 1.0),
+    );
+    rt.poll = Some(poll);
+    rt.frame(0.0);
+    rt.state.usage = usage::Reading {
+        cpu: Some(40),
+        ram: Some(50),
+    };
+    rt.frame(1.0 / 60.0);
+    settle(&mut rt);
+
+    click_key(&mut rt, "label-cpu");
+    assert!(rt.state.wheels.collapsed(), "the click collapses");
+    settle(&mut rt);
+    let commits = rt.stats.commits;
+    let cpu = rt.state.wheels.cpu.meter();
+    let ram = rt.state.wheels.ram.meter();
+
+    rt.state.usage = usage::Reading {
+        cpu: Some(95),
+        ram: Some(88),
+    };
+    for _ in 0..30 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(
+        rt.stats.commits, commits,
+        "a collapsed bar ignores late readings without a redraw"
+    );
+    assert_eq!(
+        rt.state.wheels.cpu.meter(),
+        cpu,
+        "the collapsed CPU wheel keeps its target and position"
+    );
+    assert_eq!(
+        rt.state.wheels.ram.meter(),
+        ram,
+        "the collapsed RAM wheel keeps its target and position"
+    );
+}
+
+#[test]
 fn the_bar_starts_blank_until_the_sampler_publishes() {
     let mut rt = rune::Runtime::new(
         init(),
@@ -740,4 +1104,34 @@ fn the_effect_preview_scenes_pin_simulated_and_opaque_modes() {
         find_control(name)(&mut state);
         assert_eq!(state.borders.popups_effects().mode, mode, "{name}");
     }
+}
+
+#[test]
+fn the_compact_scene_collapses_the_wheels_and_renders_the_stack() {
+    let find = |name: &str| {
+        previews::SCENES
+            .iter()
+            .find(|(scene_name, _)| *scene_name == name)
+            .map(|(_, scene)| *scene)
+            .unwrap_or_else(|| panic!("the {name} scene exists"))
+    };
+    let mut bar = init();
+    find("bar-dark-compact")(&mut bar);
+    assert!(bar.wheels.collapsed(), "the scene collapses the wheels");
+    let mut rt = rune::Runtime::new(
+        bar,
+        view,
+        (1280.0, WINDOW_H),
+        rune::Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    assert!(
+        rt.presented("label-cpu-compact").is_some()
+            && rt.presented("label-ram-compact").is_some(),
+        "the compact stack renders"
+    );
+    assert!(
+        rt.presented("wheel-cpu").is_none() && rt.presented("wheel-ram").is_none(),
+        "the wheel windows do not render"
+    );
 }

@@ -90,6 +90,11 @@ fn scene_bar_dark(s: &mut Bar) {
     };
 }
 
+fn scene_bar_dark_compact(s: &mut Bar) {
+    scene_bar_dark(s);
+    s.wheels.set_collapsed(true);
+}
+
 fn scene_bar_light(s: &mut Bar) {
     scene_bar_dark(s);
     s.borders = settings::Borders::detached_with(true, true, true);
@@ -195,6 +200,7 @@ pub(crate) const CONTROL_SCENES: &[(&str, fn(&mut control_center::State))] = &[
 #[allow(clippy::type_complexity)]
 pub(crate) const SCENES: &[(&str, fn(&mut Bar))] = &[
     ("bar-dark", scene_bar_dark),
+    ("bar-dark-compact", scene_bar_dark_compact),
     ("bar-light", scene_bar_light),
     ("bar-solid", scene_bar_solid),
     ("bar-light-solid", scene_bar_light_solid),

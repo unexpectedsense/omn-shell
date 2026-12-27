@@ -98,6 +98,8 @@ for s in bar-dark bar-light bar-solid bar-light-solid; do
   run "$BIN" --window omn-bar --scene "$s" --snap "$SNAPSHOTS/$s.png" \
     --size 1280x33 --scale 2 --theme dark --at 1.0
 done
+run "$BIN" --window omn-bar --scene bar-dark-compact \
+  --snap "$SNAPSHOTS/bar-dark-compact.png" --size 1280x33 --scale 2 --theme dark --at 1.0
 
 # The toggle and the volume icon: the groups README leaves out.
 for s in toggle-dark-off toggle-dark-on toggle-light-off toggle-light-on; do

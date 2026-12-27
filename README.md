@@ -563,8 +563,9 @@ cargo run -p omn-bar -- --window omn-bar-volume --scene volume \
 
 ## CPU and RAM
 
-Two wheels sit in the right-hand status row, immediately left of the sound icon. Each is a 44 pt
-window inset 1.5 pt from the bar's top and bottom, rounded and clipped at the corners, with a vertical
+Two wheels sit in the right-hand status row, immediately left of the sound icon. Each is a 26 pt
+window (narrow, sized for three digits with minimal horizontal padding either side of its edge
+rules) inset 3 pt from the bar's top and bottom, rounded and clipped at the corners, with a vertical
 vignette and a faint gold rule down each side that fades to nothing at its ends. The current value
 is centred in the largest type; the numbers above and below ride a cylinder —
 `y = R · sin(d · 38°)`, shrinking by `cos(d · 38°)`.
@@ -599,6 +600,13 @@ slider do, so the view never names a colour of its own.
 
 The digits take `WHEEL_FONT_RATIO` of the window height (0.44, tunable between 0.36 and 0.44).
 
+Pressing either the `CPU` or the `RAM` label toggles both wheels together. Collapsed hides the
+two wheel windows with a short scale and fade and shows a centred vertical `CPU`/`RAM` stack in
+their place; the compact labels stay clickable and expand the pair again. Expanding restores the
+original geometry and any spin that was in flight, resuming from the same position. The flag is
+in-memory per display, starts expanded, survives hiding and showing the bar, and is not persisted
+to any config file.
+
 The wheels read the machine itself, through one shared sampler. It reads
 `/proc/stat` every 3 s and `/proc/meminfo` every 10 s; the CPU share is
 `100 · (1 - Δidle / Δtotal)` with `idle + iowait` as idle, and the memory share is
@@ -606,11 +614,14 @@ The wheels read the machine itself, through one shared sampler. It reads
 `MemFree + Buffers + Cached + SReclaimable - Shmem` when an older kernel has no `MemAvailable`.
 The first CPU read only takes the baseline, so the first percentage lands after one interval.
 Five consecutive failed reads paint `--` on that wheel alone; a good read clears the run, and
-after one the next CPU read re-establishes the baseline. Hiding the bar stops the reads and
-forgets that baseline, so the paused interval never reaches the next share. The wheel preview
-(`omn-bar-wheel`) starts on `CPU_VALUE` and `RAM_VALUE`; the live bar starts on `--` and fills
-each wheel as its first reading arrives. The `bar-dark` scene pins both wheels at 63 and 88, so
-the full-bar capture needs no sampler and reproduces byte for byte.
+after one the next CPU read re-establishes the baseline. Reads stop whenever the bar is manually
+hidden or no selected display has expanded wheels, and resume with the existing baseline rules
+when both conditions clear again, so a paused interval never reaches the next share. A label
+press only updates an in-memory demand gate. The wheel preview (`omn-bar-wheel`) starts on
+`CPU_VALUE` and `RAM_VALUE`; the live bar starts on `--` and fills each wheel as its first
+reading arrives. The `bar-dark` scene pins both wheels at 63 and 88, so the full-bar capture
+needs no sampler and reproduces byte for byte; `bar-dark-compact` uses the same pinned state
+with both wheels collapsed.
 
 The block sits between the status divider and the sound icon, with the `bluetooth` button to its
 left and the volume, Bluetooth, network, battery and control switch to its right.
@@ -628,14 +639,17 @@ for s in bar-dark bar-light bar-solid bar-light-solid; do
   cargo run -p omn-bar -- --window omn-bar --scene "$s" \
     --snap "crates/omn-bar/snapshots/$s.png" --size 1280x33 --scale 2 --theme dark --at 1.0
 done
+cargo run -p omn-bar -- --window omn-bar --scene bar-dark-compact \
+  --snap crates/omn-bar/snapshots/bar-dark-compact.png --size 1280x33 --scale 2 --theme dark --at 1.0
 ```
 
 `wheel-dark-63-5` is the halfway point of the real `63 → 64` spin. `bar-dark` is the whole bar with
 every live value pinned: the clock stays at `TUE DEC 01 11:41` as literal English strings, and the
 CPU and RAM wheels rest at 63 and 88. `bar-light`, `bar-solid` and `bar-light-solid` pin the
-configured light and glass-off appearances. It reads no clock, time zone, language or sampler, so it is
-byte-identical across runs and is checked by `crates/omn-bar/snapshots/SHA256SUMS` like the other
-captures.
+configured light and glass-off appearances. `bar-dark-compact` pins the same state with the
+collapsed `CPU`/`RAM` stack in place of the wheels. It reads no clock, time zone, language or
+sampler, so it is byte-identical across runs and is checked by
+`crates/omn-bar/snapshots/SHA256SUMS` like the other captures.
 
 ## Configuration
 

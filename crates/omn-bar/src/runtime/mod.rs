@@ -80,13 +80,14 @@ pub(crate) fn run() {
         let (network_commands, provider_rx) = network::provider::channel();
         let (audio_commands, audio_rx) = audio::provider::channel();
         let (usage_commands, usage_rx) = usage::provider::channel();
+        let usage_demand = usage::provider::Demand::new(usage_commands.clone());
         let network_interest = network::provider::Interest::default();
         let mut bars: Vec<OverlayHandle<Bar>> = Vec::new();
         let mut panels: Vec<OverlayHandle<network::panel::State>> = Vec::new();
         let mut controls: Vec<OverlayHandle<control_center::State>> = Vec::new();
         let mut sounds: Vec<OverlayHandle<SoundState>> = Vec::new();
         let mut display_names: Vec<Option<String>> = Vec::new();
-        for display in displays {
+        for (index, display) in displays.into_iter().enumerate() {
             display_names.push(display.name.clone());
             let width = (display.size.0 as f32 / display.scale.max(0.1) as f32).max(64.0);
             let height = (display.size.1 as f32 / display.scale.max(0.1) as f32).max(64.0);
@@ -136,6 +137,7 @@ pub(crate) fn run() {
                 audio_commands: audio_commands.clone(),
                 network_commands: network_commands.clone(),
                 network_interest: network_interest.clone(),
+                usage_demand: usage_demand.display(index),
             };
             let handle = overlays::bar(&mut app, display, setup);
             bars.push(handle);
@@ -148,6 +150,7 @@ pub(crate) fn run() {
             controls.clone(),
             sounds.clone(),
             display_names,
+            usage_demand.clone(),
         );
         group.apply(&borders.monitors());
         // A language change reaches every surface through this hook: the bar relabels its clock
@@ -207,7 +210,7 @@ pub(crate) fn run() {
                 &usage_slot,
             );
         }
-        ipc::server::serve(group.clone(), usage_commands.clone());
+        ipc::server::serve(group.clone());
         config_watch::watch_config(
             bars.clone(),
             panels,

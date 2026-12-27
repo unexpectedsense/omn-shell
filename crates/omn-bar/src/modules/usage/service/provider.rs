@@ -5,6 +5,7 @@
 //! failure rules are plain methods so the tests can replay a scripted backend without sleeping.
 
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -153,11 +154,157 @@ impl Commands {
             // The provider thread has already stopped; there is no one left to tell.
         }
     }
+
+    /// A handle whose receiver is already gone, for tests and previews that only need the API.
+    pub fn detached() -> Self {
+        let (commands, rx) = mpsc::channel();
+        drop(rx);
+        Commands(commands)
+    }
 }
 
 pub fn channel() -> (Commands, Receiver<Command>) {
     let (commands, rx) = mpsc::channel();
     (Commands(commands), rx)
+}
+
+/// The process-wide sampler demand: the bar is manually shown and at least one selected display
+/// has an expanded usage wheel. Edges are sent to the sampler exactly once.
+#[derive(Clone)]
+pub struct Demand {
+    state: Arc<Mutex<DemandState>>,
+    commands: Commands,
+}
+
+impl Demand {
+    pub fn new(commands: Commands) -> Self {
+        Demand {
+            state: Arc::new(Mutex::new(DemandState::default())),
+            commands,
+        }
+    }
+
+    pub fn detached() -> Self {
+        Demand::new(Commands::detached())
+    }
+
+    pub fn display(&self, index: usize) -> DisplayDemand {
+        self.state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .ensure(index);
+        DisplayDemand {
+            state: Arc::clone(&self.state),
+            commands: self.commands.clone(),
+            index,
+        }
+    }
+
+    pub fn set_manual_shown(&self, shown: bool) {
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        state.manual_shown = shown;
+        state.update(&self.commands);
+    }
+
+    /// Single-display selection setter kept for the demand-gate unit tests; runtime paths use
+    /// [`Demand::set_selected_all`] so a selection swap never emits a transient edge.
+    #[cfg(test)]
+    pub fn set_selected(&self, index: usize, selected: bool) {
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        state.ensure(index);
+        state.displays[index].selected = selected;
+        state.update(&self.commands);
+    }
+
+    /// Replaces every display's selected flag under one lock, so a selection swap
+    /// (`[true, false]` to `[false, true]`) emits no transient `Hidden`/`Shown` edge.
+    pub(crate) fn set_selected_all(&self, selected: &[bool]) {
+        if selected.is_empty() {
+            return;
+        }
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        state.ensure(selected.len() - 1);
+        for (index, &selected) in selected.iter().enumerate() {
+            state.displays[index].selected = selected;
+        }
+        state.update(&self.commands);
+    }
+}
+
+/// One display's handle to the shared demand gate.
+#[derive(Clone)]
+pub struct DisplayDemand {
+    state: Arc<Mutex<DemandState>>,
+    commands: Commands,
+    index: usize,
+}
+
+impl DisplayDemand {
+    pub fn detached() -> DisplayDemand {
+        Demand::detached().display(0)
+    }
+
+    pub fn set_expanded(&self, expanded: bool) {
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        state.ensure(self.index);
+        state.displays[self.index].expanded = expanded;
+        state.update(&self.commands);
+    }
+}
+
+#[derive(Clone, Copy)]
+struct DisplayState {
+    selected: bool,
+    expanded: bool,
+}
+
+impl Default for DisplayState {
+    fn default() -> Self {
+        DisplayState {
+            selected: true,
+            expanded: true,
+        }
+    }
+}
+
+struct DemandState {
+    manual_shown: bool,
+    displays: Vec<DisplayState>,
+    effective: bool,
+}
+
+impl Default for DemandState {
+    fn default() -> Self {
+        DemandState {
+            manual_shown: true,
+            displays: Vec::new(),
+            effective: true,
+        }
+    }
+}
+
+impl DemandState {
+    fn ensure(&mut self, index: usize) {
+        if index >= self.displays.len() {
+            self.displays.resize(index + 1, DisplayState::default());
+        }
+    }
+
+    fn measure(&self) -> bool {
+        self.manual_shown && self.displays.iter().any(|d| d.selected && d.expanded)
+    }
+
+    fn update(&mut self, commands: &Commands) {
+        let next = self.measure();
+        if next != self.effective {
+            self.effective = next;
+            commands.command(if next {
+                Command::Shown
+            } else {
+                Command::Hidden
+            });
+        }
+    }
 }
 
 /// Keeps the thread joinable so the process can stop it before exiting.
@@ -242,17 +389,20 @@ fn run<B: Backend>(backend: B, bars: Vec<OverlayHandle<Bar>>, rx: Receiver<Comma
     }
 }
 
+/// Applies one published reading to a bar: a changed reading is always stored so a collapsed
+/// bar has the latest value when it expands, but a collapsed bar asks for no redraw or wake.
+pub(crate) fn apply_reading(state: &mut Bar, reading: Reading) -> bool {
+    if state.usage == reading {
+        return false;
+    }
+    state.usage = reading;
+    !state.wheels.collapsed()
+}
+
 /// Hands one reading to every bar, redrawing only the displays whose value changed.
 fn publish(bars: &[OverlayHandle<Bar>], reading: Reading) {
     for bar in bars {
-        bar.update_if(move |state: &mut Bar, _| {
-            if state.usage == reading {
-                false
-            } else {
-                state.usage = reading;
-                true
-            }
-        });
+        bar.update_if(move |state: &mut Bar, _| apply_reading(state, reading));
     }
 }
 
@@ -493,5 +643,164 @@ mod tests {
         assert!(!sampler.sample_cpu());
         assert!(sampler.sample_cpu());
         assert_eq!(sampler.reading().cpu, Some(50));
+    }
+
+    fn no_command(rx: &Receiver<Command>) {
+        assert_eq!(rx.try_recv(), Err(mpsc::TryRecvError::Empty));
+    }
+
+    #[test]
+    fn collapsing_displays_emits_only_edge_changes() {
+        let (commands, rx) = channel();
+        let demand = Demand::new(commands);
+        let first = demand.display(0);
+        let second = demand.display(1);
+        no_command(&rx);
+
+        // One display still expanded keeps demand on.
+        first.set_expanded(false);
+        no_command(&rx);
+
+        second.set_expanded(false);
+        assert_eq!(rx.try_recv(), Ok(Command::Hidden));
+        no_command(&rx);
+
+        // Repeating the same states is not an edge.
+        second.set_expanded(false);
+        no_command(&rx);
+        first.set_expanded(true);
+        assert_eq!(rx.try_recv(), Ok(Command::Shown));
+        no_command(&rx);
+        first.set_expanded(true);
+        no_command(&rx);
+    }
+
+    #[test]
+    fn manual_visibility_gates_display_demand() {
+        let (commands, rx) = channel();
+        let demand = Demand::new(commands);
+        let first = demand.display(0);
+        let second = demand.display(1);
+
+        demand.set_manual_shown(false);
+        assert_eq!(rx.try_recv(), Ok(Command::Hidden));
+        no_command(&rx);
+
+        // Collapse and expand while hidden stay silent.
+        first.set_expanded(false);
+        second.set_expanded(false);
+        first.set_expanded(true);
+        no_command(&rx);
+
+        demand.set_manual_shown(true);
+        assert_eq!(rx.try_recv(), Ok(Command::Shown));
+        no_command(&rx);
+
+        // Showing with everything collapsed stays silent.
+        demand.set_manual_shown(false);
+        assert_eq!(rx.try_recv(), Ok(Command::Hidden));
+        first.set_expanded(false);
+        demand.set_manual_shown(true);
+        no_command(&rx);
+
+        first.set_expanded(true);
+        assert_eq!(rx.try_recv(), Ok(Command::Shown));
+        no_command(&rx);
+        first.set_expanded(false);
+        assert_eq!(rx.try_recv(), Ok(Command::Hidden));
+        no_command(&rx);
+    }
+
+    #[test]
+    fn selecting_a_display_contributes_to_demand() {
+        let (commands, rx) = channel();
+        let demand = Demand::new(commands);
+        demand.display(0);
+        let second = demand.display(1);
+
+        // Deselecting the only expanded display turns demand off.
+        second.set_expanded(false);
+        no_command(&rx);
+        demand.set_selected(0, false);
+        assert_eq!(rx.try_recv(), Ok(Command::Hidden));
+        no_command(&rx);
+
+        demand.set_selected(0, true);
+        assert_eq!(rx.try_recv(), Ok(Command::Shown));
+        no_command(&rx);
+
+        // Deselecting an already collapsed display changes nothing.
+        demand.set_selected(1, false);
+        no_command(&rx);
+
+        // Reselecting while manually hidden stays silent.
+        second.set_expanded(true);
+        demand.set_selected(1, true);
+        no_command(&rx);
+        demand.set_manual_shown(false);
+        assert_eq!(rx.try_recv(), Ok(Command::Hidden));
+        no_command(&rx);
+        demand.set_selected(1, false);
+        demand.set_selected(1, true);
+        no_command(&rx);
+    }
+
+    #[test]
+    fn swapping_the_selected_display_emits_no_transient_edges() {
+        let (commands, rx) = channel();
+        let demand = Demand::new(commands);
+        demand.display(0);
+        demand.display(1);
+        no_command(&rx);
+
+        demand.set_selected_all(&[true, false]);
+        no_command(&rx);
+
+        // Swapping the selection in one batch keeps demand on: no Hidden then Shown.
+        demand.set_selected_all(&[false, true]);
+        no_command(&rx);
+
+        demand.set_selected_all(&[false, false]);
+        assert_eq!(rx.try_recv(), Ok(Command::Hidden));
+        no_command(&rx);
+        demand.set_selected_all(&[true, false]);
+        assert_eq!(rx.try_recv(), Ok(Command::Shown));
+        no_command(&rx);
+    }
+
+    #[test]
+    fn registering_a_display_does_not_re_emit_an_active_edge() {
+        let (commands, rx) = channel();
+        let demand = Demand::new(commands);
+        let first = demand.display(0);
+        no_command(&rx);
+
+        // Effective demand is already on, so the new default-expanded display is silent.
+        let second = demand.display(1);
+        no_command(&rx);
+
+        // The registered display still counts as expanded demand.
+        first.set_expanded(false);
+        no_command(&rx);
+        second.set_expanded(false);
+        assert_eq!(rx.try_recv(), Ok(Command::Hidden));
+        no_command(&rx);
+    }
+
+    #[test]
+    fn detached_handles_accept_setters_silently() {
+        let demand = Demand::detached();
+        let display = demand.display(0);
+        display.set_expanded(false);
+        demand.set_selected(0, false);
+        demand.set_manual_shown(false);
+        demand.set_manual_shown(true);
+
+        let detached = DisplayDemand::detached();
+        detached.set_expanded(false);
+        detached.set_expanded(true);
+
+        let commands = Commands::detached();
+        commands.command(Command::Stop);
     }
 }

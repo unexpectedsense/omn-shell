@@ -26,6 +26,8 @@ pub(crate) mod view;
 pub(crate) mod widgets;
 
 #[cfg(test)]
+mod motion_tests;
+#[cfg(test)]
 mod tests;
 
 pub(crate) struct Bar {
@@ -85,6 +87,8 @@ pub(crate) struct Bar {
     /// The latest CPU/RAM reading: `None` until the sampler publishes, which the wheel paints
     /// as `--`.
     pub(crate) usage: usage::Reading,
+    /// This display's voice in the process-wide sampler demand: whether its wheels are expanded.
+    pub(crate) usage_demand: usage::provider::DisplayDemand,
     /// Where the bar sits: `[0, 0]` shown, lifted by `motion::LIFT` when hidden.
     pub(crate) slide: Live<[f32; 2]>,
     /// The bar's alpha: `1.0` shown, `0.0` hidden.
@@ -107,6 +111,7 @@ pub(crate) struct Setup {
     pub(crate) audio_commands: audio::provider::Commands,
     pub(crate) network_commands: network::provider::Commands,
     pub(crate) network_interest: network::provider::Interest,
+    pub(crate) usage_demand: usage::provider::DisplayDemand,
 }
 
 impl Bar {
@@ -142,6 +147,7 @@ impl Bar {
             waker: None,
             wheels: wheel::Deck::new(wheel::CPU_VALUE, wheel::RAM_VALUE),
             usage: usage::Reading::default(),
+            usage_demand: setup.usage_demand,
             slide: Live::new([0.0, 0.0]),
             fade: Live::new(1.0),
         }
@@ -243,6 +249,13 @@ impl Bar {
             state.toggle(width);
         });
     }
+
+    /// Collapses or restores both usage wheels and tells the demand gate whether this display
+    /// still needs a sample. The sampler pauses only when no selected display is expanded.
+    pub(crate) fn toggle_usage(&mut self) {
+        let collapsed = self.wheels.toggle_collapsed();
+        self.usage_demand.set_expanded(!collapsed);
+    }
 }
 /// The default bar a headless snapshot and the render tests start from.
 pub(crate) fn init() -> Bar {
@@ -262,6 +275,7 @@ pub(crate) fn init() -> Bar {
         audio_commands: audio::provider::Commands::detached(),
         network_commands: network::provider::Commands::detached(),
         network_interest: network::provider::Interest::default(),
+        usage_demand: usage::provider::DisplayDemand::detached(),
     })
 }
 

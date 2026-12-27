@@ -13,7 +13,7 @@ use rune::{
 
 use crate::{
     Bar, SURFACE, WINDOW_H, bar, bar::control_center, bar::motion, modules::audio,
-    modules::network, theme::palette, theme::settings,
+    modules::network, modules::usage, theme::palette, theme::settings,
 };
 
 use crate::modules::audio::panel::{
@@ -297,6 +297,12 @@ impl Visibility {
         &self.selected
     }
 
+    /// Which displays the last applied monitor selection picked, by index, so the sampler demand
+    /// gate can mirror the mask without holding the visibility lock.
+    pub(crate) fn selected_flags(&self) -> &[bool] {
+        &self.selected
+    }
+
     #[cfg(test)]
     pub(crate) fn active(&self) -> &[bool] {
         &self.active
@@ -400,6 +406,7 @@ pub(crate) struct BarGroup {
     sounds: Vec<OverlayHandle<audio::panel::State>>,
     state: Arc<Mutex<Visibility>>,
     tickets: Arc<AtomicU64>,
+    usage_demand: usage::provider::Demand,
 }
 
 impl BarGroup {
@@ -409,6 +416,7 @@ impl BarGroup {
         controls: Vec<OverlayHandle<control_center::State>>,
         sounds: Vec<OverlayHandle<audio::panel::State>>,
         names: Vec<Option<String>>,
+        usage_demand: usage::provider::Demand,
     ) -> Self {
         Self {
             bars,
@@ -417,6 +425,7 @@ impl BarGroup {
             sounds,
             state: Arc::new(Mutex::new(Visibility::new(names))),
             tickets: Arc::new(AtomicU64::new(0)),
+            usage_demand,
         }
     }
 
@@ -428,7 +437,15 @@ impl BarGroup {
 
     /// Apply a monitor selection live, logging its warnings once per reload/start-up.
     pub(crate) fn apply(&self, monitors: &Monitors) {
-        let plan = self.lock().apply(monitors);
+        // Copy the selection while the lock is held, then feed the demand gate after releasing
+        // it so the gate never runs a channel send under the visibility lock.
+        let (plan, selected) = {
+            let mut visibility = self.lock();
+            let plan = visibility.apply(monitors);
+            let selected = visibility.selected_flags().to_vec();
+            (plan, selected)
+        };
+        self.usage_demand.set_selected_all(&selected);
         for warning in &plan.warnings {
             eprintln!("omn-bar: {warning}");
         }
@@ -438,12 +455,14 @@ impl BarGroup {
     /// Process-wide manual hide: fade and lift the bars, then unmap and free the zone.
     pub(crate) fn hide(&self) {
         let plan = self.lock().set_manual(false);
+        self.usage_demand.set_manual_shown(false);
         self.execute(plan.changes);
     }
 
     /// Process-wide manual show: map and restore the selected displays' zones and manual state.
     pub(crate) fn show(&self) {
         let plan = self.lock().set_manual(true);
+        self.usage_demand.set_manual_shown(true);
         self.execute(plan.changes);
     }
 

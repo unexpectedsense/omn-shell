@@ -22,10 +22,10 @@ fn close(a: f32, b: f32) -> bool {
 #[test]
 fn the_window_keeps_the_bar_height_less_a_margin_at_each_end() {
     assert_eq!(BAR_H, SURFACE);
-    assert_eq!(WHEEL_V_MARGIN, 1.5);
+    assert_eq!(WHEEL_V_MARGIN, 3.0);
     assert_eq!(WHEEL_H, BAR_H - 2.0 * WHEEL_V_MARGIN);
-    assert_eq!(WHEEL_H, 30.0);
-    assert_eq!(window_rect(), [0.0, 0.0, 44.0, WHEEL_H]);
+    assert_eq!(WHEEL_H, 27.0);
+    assert_eq!(window_rect(), [0.0, 0.0, 26.0, WHEEL_H]);
 }
 
 #[test]
@@ -129,6 +129,15 @@ fn a_hundred_fits_across_the_tunable_range() {
             WHEEL_W
         );
     }
+    // At the active ratio the window leaves only a hair of padding beyond the two edge rules.
+    let style = TextStyle::new(WHEEL_FONT_SIZE, WHEEL_WEIGHT)
+        .family(WHEEL_FAMILY)
+        .features(WHEEL_FEATURES);
+    let padding = (WHEEL_W - 2.0 * WHEEL_EDGE_W - advance("100", style)) / 2.0;
+    assert!(
+        (0.0..0.5).contains(&padding),
+        "\"100\" leaves {padding} pt per side beyond the edge rules at the active ratio"
+    );
 }
 
 #[test]
@@ -621,6 +630,210 @@ fn a_deck_takes_each_side_of_a_reading() {
 }
 
 #[test]
+fn toggling_collapses_and_ignores_readings_while_keeping_the_wheels() {
+    let mut deck = Deck::new(63, 88);
+    assert!(!deck.collapsed(), "a new deck starts expanded");
+    assert!(deck.set_reading(
+        Reading {
+            cpu: Some(70),
+            ram: Some(80),
+        },
+        0.0
+    ));
+    deck.step(0.55);
+    let cpu_before = deck.cpu.meter();
+    let ram_before = deck.ram.meter();
+
+    assert!(deck.toggle_collapsed(), "the first toggle returns true");
+    assert!(deck.collapsed());
+    assert!(!deck.set_reading(
+        Reading {
+            cpu: Some(10),
+            ram: Some(20),
+        },
+        1.0
+    ));
+    assert!(!deck.set_reading(
+        Reading {
+            cpu: None,
+            ram: None,
+        },
+        2.0
+    ));
+    assert_eq!(deck.cpu.meter(), cpu_before);
+    assert_eq!(deck.ram.meter(), ram_before);
+    assert!(!deck.toggle_collapsed(), "the second toggle returns false");
+    assert!(!deck.collapsed());
+}
+
+#[test]
+fn a_collapsed_deck_keeps_a_blank_side_blank() {
+    let mut deck = Deck::new(63, 88);
+    assert!(deck.set_reading(
+        Reading {
+            cpu: None,
+            ram: Some(50),
+        },
+        0.0
+    ));
+    let cpu_before = deck.cpu.meter();
+    assert!(cpu_before.blank);
+
+    deck.set_collapsed(true);
+    assert!(!deck.set_reading(
+        Reading {
+            cpu: Some(90),
+            ram: None,
+        },
+        1.0
+    ));
+    assert_eq!(
+        deck.cpu.meter(),
+        cpu_before,
+        "the blank side keeps its rows, position and flag"
+    );
+    assert_eq!(deck.ram.meter().value, 50);
+    assert!(!deck.ram.meter().blank, "the real side stays unblanked");
+
+    deck.set_collapsed(false);
+    assert!(deck.set_reading(
+        Reading {
+            cpu: Some(90),
+            ram: None,
+        },
+        2.0
+    ));
+    assert!(
+        !deck.cpu.meter().blank,
+        "an expanded reading brings the side back"
+    );
+    assert_eq!(deck.cpu.meter().value, 90);
+    assert!(
+        deck.ram.meter().blank,
+        "the missing side blanks after expanding"
+    );
+}
+
+#[test]
+fn a_collapsed_deck_does_not_step_or_wake_for_a_due_reading() {
+    let mut deck = Deck::new(0, 0);
+    assert!(deck.set_reading(
+        Reading {
+            cpu: Some(100),
+            ram: Some(100),
+        },
+        0.0
+    ));
+    deck.step(0.55);
+    assert!(deck.set_reading(
+        Reading {
+            cpu: Some(20),
+            ram: Some(30),
+        },
+        0.6
+    ));
+    assert_eq!(deck.cpu.meter().value, 100);
+    assert_eq!(deck.ram.meter().value, 100);
+
+    deck.set_collapsed(true);
+    assert!(!deck.step(2.0), "a collapsed deck emits no step");
+    assert!(!deck.step(5.0));
+    assert_eq!(deck.wait(2.0), None, "a collapsed deck asks for no wake");
+    assert_eq!(deck.cpu.meter().value, 100, "the due reading did not start");
+    assert_eq!(deck.ram.meter().value, 100);
+
+    deck.set_collapsed(false);
+    assert!(deck.set_reading(
+        Reading {
+            cpu: Some(40),
+            ram: Some(50),
+        },
+        5.0
+    ));
+    assert!(!deck.spinning(), "the shifted hold still runs");
+    assert!(!deck.step(6.0), "the hold has not ended yet");
+    assert!(
+        deck.step(6.5),
+        "the queued reading starts once the hold ends"
+    );
+    assert_eq!(deck.cpu.meter().value, 40);
+    assert_eq!(deck.ram.meter().value, 50);
+    assert!(deck.spinning());
+}
+
+#[test]
+fn a_mid_spin_wheel_freezes_while_collapsed_and_resumes_from_the_same_position() {
+    let mut deck = Deck::new(63, 88);
+    assert!(deck.set_reading(
+        Reading {
+            cpu: Some(68),
+            ram: Some(88),
+        },
+        0.0
+    ));
+    assert!(deck.step(0.2));
+    let pos = deck.cpu.pos();
+    assert!(pos > 3.0 && pos < 8.0, "the CPU wheel is mid-spin");
+    assert!(deck.cpu.is_spinning());
+
+    deck.set_collapsed(true);
+    for now in [0.3, 0.55, 1.0, 10.0] {
+        assert!(!deck.step(now), "a collapsed deck emits no frames at {now}");
+        assert_eq!(deck.cpu.pos(), pos, "the wheel stays put at {now}");
+        assert_eq!(deck.wait(now), None);
+    }
+
+    deck.set_collapsed(false);
+    assert!(deck.step(10.0), "expanding resumes the spin");
+    assert!(
+        close(deck.cpu.pos(), pos),
+        "it resumes at the same position"
+    );
+    assert!(deck.cpu.is_spinning());
+    assert!(deck.step(10.1), "the spin keeps moving");
+    assert!(deck.cpu.pos() > pos);
+    assert!(deck.cpu.is_spinning(), "it has not jumped to the landing");
+    assert!(deck.step(10.34), "the last bit of the spin still runs");
+    assert!(deck.cpu.is_spinning());
+    assert!(deck.step(10.36), "it lands after the remaining spin time");
+    assert!(!deck.cpu.is_spinning());
+    assert_eq!(deck.cpu.meter().value, 68);
+    assert_eq!(deck.cpu.meter().rows, rest_rows(68));
+    assert_eq!(deck.cpu.meter().pos, WHEEL_PAD as f32);
+}
+
+#[test]
+fn a_new_spin_after_expanding_starts_at_the_expanded_now() {
+    let mut deck = Deck::new(63, 88);
+    assert!(deck.set_reading(
+        Reading {
+            cpu: Some(70),
+            ram: Some(88),
+        },
+        0.0
+    ));
+    deck.step(0.55);
+    deck.set_collapsed(true);
+    deck.set_collapsed(false);
+    assert!(deck.set_reading(
+        Reading {
+            cpu: Some(60),
+            ram: Some(88),
+        },
+        5.0
+    ));
+    assert!(deck.cpu.is_spinning());
+    assert!(
+        deck.step(5.54),
+        "the new spin runs from 5.0, not 5.0 + collapsed time"
+    );
+    assert!(deck.cpu.is_spinning());
+    assert!(deck.step(5.56), "it lands one spin duration after 5.0");
+    assert!(!deck.cpu.is_spinning());
+    assert_eq!(deck.cpu.meter().value, 60);
+}
+
+#[test]
 fn the_documented_crate_paths_resolve() {
     // The split promises `crate::modules::usage::wheel::…` keeps working for every item the module docs and the
     // bar reach. Naming them here makes a dropped re-export a test failure, not a later surprise.
@@ -658,3 +871,4 @@ fn the_documented_crate_paths_resolve() {
     let _ = crate::modules::usage::wheel::WHEEL_WARN_AT;
     let _ = crate::modules::usage::wheel::WHEEL_CRITICAL_AT;
 }
+

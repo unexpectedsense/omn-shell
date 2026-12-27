@@ -175,6 +175,8 @@ fn right(
         s.wheels.cpu.meter(),
         s.wheels.ram.meter(),
         &wheel::wheel_colors(dark),
+        s.wheels.collapsed(),
+        |s: &mut Bar| s.toggle_usage(),
     );
     let mut right = row().h_full().items_center().gap(8.0);
     if !s.items.right.is_empty() {

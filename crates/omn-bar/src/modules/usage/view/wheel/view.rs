@@ -2,7 +2,7 @@
 
 use std::f32::consts::{FRAC_PI_2, PI};
 
-use rune::{Color, El, Family, TextStyle, el, row, text};
+use rune::{Color, Cursor, El, Family, MotionIntent, TextStyle, Transition, col, el, row, text};
 
 use super::*;
 
@@ -95,31 +95,128 @@ pub fn window_rect() -> [f32; 4] {
     [0.0, 0.0, WHEEL_W, WHEEL_H]
 }
 
-/// The labelled pair: `[CPU label][wheel][wheel][RAM label]`. The labels stay outside the pair,
-/// and the two windows meet at the centre with a hairline gap.
-pub fn block(cpu: WheelMeter, ram: WheelMeter, colors: &WheelColors) -> El {
+/// The labelled pair: `[CPU label][wheel][wheel][RAM label]`, or the compact vertical stack when
+/// collapsed. Each label is a matched, pressable button shared across the two layouts, so the
+/// pressed label travels into place while the wheels scale and fade. The callback is generic so
+/// this module does not name the bar's state type; the bar passes its toggle in.
+pub fn block<S: 'static>(
+    cpu: WheelMeter,
+    ram: WheelMeter,
+    colors: &WheelColors,
+    collapsed: bool,
+    toggle: impl Fn(&mut S) + Clone + 'static,
+) -> El {
+    let layout = if collapsed {
+        // Distinct keys keep the outgoing expanded row rigid while it fades instead of squeezing
+        // its wheels through each other as the parent reflows to the compact width.
+        col()
+            .key("usage-compact")
+            .h(BAR_H)
+            .items_center()
+            .justify_center()
+            .gap(WHEEL_STACK_GAP)
+            .child(compact_label(
+                &cpu,
+                colors,
+                "label-cpu-compact",
+                "usage-label-cpu",
+                toggle.clone(),
+            ))
+            .child(compact_label(
+                &ram,
+                colors,
+                "label-ram-compact",
+                "usage-label-ram",
+                toggle,
+            ))
+    } else {
+        row()
+            .key("usage-expanded")
+            .h(BAR_H)
+            .items_center()
+            .gap(WHEEL_WHEEL_GAP)
+            .child(labelled(
+                cpu,
+                colors,
+                "wheel-cpu",
+                "label-cpu",
+                "usage-label-cpu",
+                true,
+                toggle.clone(),
+            ))
+            .child(labelled(
+                ram,
+                colors,
+                "wheel-ram",
+                "label-ram",
+                "usage-label-ram",
+                false,
+                toggle,
+            ))
+    };
+    // The expanded wheels and the compact stack cross-fade and travel as one visual block; the
+    // matched labels deliberately pass over the fading wheel faces while the status row reflows.
+    row().motion_intent(MotionIntent::COMPOSITE).child(layout)
+}
+
+/// A label button in the compact stack: the same matched id and press action as the expanded
+/// label, with a fixed row height and a small horizontal inset for a usable hit area.
+fn compact_label<S: 'static>(
+    meter: &WheelMeter,
+    colors: &WheelColors,
+    text_key: &'static str,
+    matched_id: &'static str,
+    toggle: impl Fn(&mut S) + 'static,
+) -> El {
     row()
-        .h(BAR_H)
+        .h(WHEEL_COMPACT_LABEL_H)
         .items_center()
-        .gap(WHEEL_WHEEL_GAP)
-        .child(labelled(cpu, colors, "wheel-cpu", "label-cpu", true))
-        .child(labelled(ram, colors, "wheel-ram", "label-ram", false))
+        .justify_center()
+        .px(WHEEL_COMPACT_LABEL_PAD)
+        .hit()
+        .cursor(Cursor::Pointer)
+        .role("button")
+        .label(meter.label)
+        .matched(matched_id)
+        .on_press(toggle)
+        .child(
+            text(meter.label.to_owned())
+                .font(WHEEL_LABEL)
+                .color(colors.label)
+                .key(text_key),
+        )
 }
 
 /// One labelled wheel. `label_before` puts the CPU's label on the outside left and the RAM's on
-/// the outside right, so neither label sits between the two windows.
-fn labelled(
+/// the outside right, so neither label sits between the two windows. The wrapper adds no
+/// horizontal padding, keeping the expanded geometry and pixels identical to the bare label.
+fn labelled<S: 'static>(
     meter: WheelMeter,
     colors: &WheelColors,
     wheel_key: &'static str,
     label_key: &'static str,
+    matched_id: &'static str,
     label_before: bool,
+    toggle: impl Fn(&mut S) + 'static,
 ) -> El {
-    let label = text(meter.label.to_owned())
-        .font(WHEEL_LABEL)
-        .color(colors.label)
-        .key(label_key);
-    let wheel = view(&meter, colors).key(wheel_key);
+    let label = row()
+        .h(BAR_H)
+        .items_center()
+        .hit()
+        .cursor(Cursor::Pointer)
+        .role("button")
+        .label(meter.label)
+        .matched(matched_id)
+        .on_press(toggle)
+        .child(
+            text(meter.label.to_owned())
+                .font(WHEEL_LABEL)
+                .color(colors.label)
+                .key(label_key),
+        );
+    let wheel = view(&meter, colors)
+        .key(wheel_key)
+        .transition(Transition::scale(0.85));
     let pair = row()
         .h(BAR_H)
         .items_center()
@@ -148,6 +245,8 @@ pub fn view(meter: &WheelMeter, colors: &WheelColors) -> El {
             ],
         )
         .role("image")
+        // The rows on the belt overlap like a scrolling dial, so they are layers of one visual.
+        .motion_intent(MotionIntent::COMPOSITE)
         .label(if meter.blank {
             format!("{} --", meter.label)
         } else {

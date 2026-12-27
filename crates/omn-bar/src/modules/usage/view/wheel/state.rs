@@ -378,6 +378,22 @@ impl Wheel {
         false
     }
 
+    /// The start time of the spin in flight, if any.
+    fn spin_start(&self) -> Option<f64> {
+        self.moving.then_some(self.started)
+    }
+
+    /// Move the spin's start and a queued reading's finite hold deadline by `by` seconds,
+    /// preserving both as seen at the frozen time. A resting wheel has nothing to shift.
+    fn shift(&mut self, by: f64) {
+        if self.moving {
+            self.started += by;
+        }
+        if self.pending.is_some() && self.hold_until.is_finite() {
+            self.hold_until += by;
+        }
+    }
+
     /// Seconds until this wheel next needs a frame: `0` while a spin runs, the rest of the hold
     /// while a reading waits, and `None` when it can sleep until the bar's minute wake.
     pub fn wait(&self, now: f64) -> Option<f64> {
@@ -397,6 +413,11 @@ impl Wheel {
 pub struct Deck {
     pub cpu: Wheel,
     pub ram: Wheel,
+    collapsed: bool,
+    /// The last time a poll ran while expanded.
+    last_poll: Option<f64>,
+    /// The frozen clock reference taken on collapsing until the first expanded poll rebases.
+    frozen_at: Option<f64>,
 }
 
 impl Deck {
@@ -404,6 +425,50 @@ impl Deck {
         Self {
             cpu: Wheel::new(CPU_LABEL, cpu),
             ram: Wheel::new(RAM_LABEL, ram),
+            collapsed: false,
+            last_poll: None,
+            frozen_at: None,
+        }
+    }
+
+    /// Whether the pair is collapsed.
+    pub fn collapsed(&self) -> bool {
+        self.collapsed
+    }
+
+    /// The reference the collapsed clock freezes at: the last observed poll, or a running spin's
+    /// start when no poll has run yet.
+    fn freeze_time(&self) -> Option<f64> {
+        self.last_poll
+            .or_else(|| self.cpu.spin_start().or_else(|| self.ram.spin_start()))
+    }
+
+    /// Collapse or expand the pair, freezing the animation clock at the last observed poll time.
+    pub fn set_collapsed(&mut self, collapsed: bool) {
+        if collapsed {
+            if !self.collapsed {
+                self.collapsed = true;
+                if self.frozen_at.is_none() {
+                    self.frozen_at = self.freeze_time();
+                }
+            }
+        } else {
+            self.collapsed = false;
+        }
+    }
+
+    /// Flip the collapsed flag and return its new value.
+    pub fn toggle_collapsed(&mut self) -> bool {
+        self.set_collapsed(!self.collapsed);
+        self.collapsed
+    }
+
+    /// Shift the wheels' active clock deadlines by the time spent collapsed, once.
+    fn rebase(&mut self, now: f64) {
+        if let Some(frozen_at) = self.frozen_at.take() {
+            let shift = now - frozen_at;
+            self.cpu.shift(shift);
+            self.ram.shift(shift);
         }
     }
 
@@ -416,8 +481,14 @@ impl Deck {
         cpu || ram
     }
 
-    /// Retarget both wheels from a reading, blanking the side that has none.
+    /// Retarget both wheels from a reading, blanking the side that has none. A collapsed deck
+    /// ignores the reading.
     pub fn set_reading(&mut self, reading: Reading, now: f64) -> bool {
+        if self.collapsed {
+            return false;
+        }
+        self.rebase(now);
+        self.last_poll = Some(now);
         let cpu = match reading.cpu {
             Some(value) => self.cpu.set(value, now),
             None => self.cpu.blank(),
@@ -429,8 +500,13 @@ impl Deck {
         cpu || ram
     }
 
-    /// Step both wheels; reports whether either drew motion.
+    /// Step both wheels; reports whether either drew motion. A collapsed deck advances nothing.
     pub fn step(&mut self, now: f64) -> bool {
+        if self.collapsed {
+            return false;
+        }
+        self.rebase(now);
+        self.last_poll = Some(now);
         let cpu = self.cpu.step(now);
         let ram = self.ram.step(now);
         cpu || ram
@@ -441,8 +517,12 @@ impl Deck {
         self.cpu.is_spinning() || self.ram.is_spinning()
     }
 
-    /// Seconds until either wheel next needs a frame; `None` when both can rest.
+    /// Seconds until either wheel next needs a frame; `None` when both can rest or the deck is
+    /// collapsed.
     pub fn wait(&self, now: f64) -> Option<f64> {
+        if self.collapsed {
+            return None;
+        }
         match (self.cpu.wait(now), self.ram.wait(now)) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (Some(a), None) | (None, Some(a)) => Some(a),

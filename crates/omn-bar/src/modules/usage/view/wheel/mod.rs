@@ -45,12 +45,12 @@ use crate::SURFACE;
 pub const BAR_H: f32 = SURFACE;
 /// The quiet margin above and below the window, so the wheel is contained by the bar instead of
 /// touching its edges.
-pub const WHEEL_V_MARGIN: f32 = 1.5;
+pub const WHEEL_V_MARGIN: f32 = 3.0;
 /// The wheel window: the bar's height less one margin at each end. Every vertical measure below
 /// derives from this, so the wheel keeps its proportions inside the frame.
 pub const WHEEL_H: f32 = BAR_H - 2.0 * WHEEL_V_MARGIN;
-/// The fixed window width, wide enough for `100` with tabular figures.
-pub const WHEEL_W: f32 = 44.0;
+/// The fixed window width, sized for `100` with tabular figures and minimal horizontal padding.
+pub const WHEEL_W: f32 = 26.0;
 /// The window's corner radius; the frame is inset from the bar's edges, so the radius closes on
 /// all four corners without a shadow.
 pub const WHEEL_CORNER_RADIUS: f32 = 3.0;
@@ -74,6 +74,14 @@ pub const WHEEL_LABEL: TextStyle = TextStyle::new(7.2, 500.0)
 /// The room between a label and its wheel, and between the two wheels at the centre.
 pub const WHEEL_LABEL_GAP: f32 = 6.0;
 pub const WHEEL_WHEEL_GAP: f32 = 2.0;
+/// The compact stack inside the bar: two label rows at the label's resolved line height
+/// (7.2 pt × 1.25 = 9.0), almost touching with no gap.
+/// `2 * WHEEL_COMPACT_LABEL_H + WHEEL_STACK_GAP = 18 <= BAR_H`.
+pub const WHEEL_COMPACT_LABEL_H: f32 = 9.0;
+pub const WHEEL_STACK_GAP: f32 = 0.0;
+/// A small horizontal inset on each compact label wrapper, so its hit area is usable without
+/// making the stack any wider than the bar's right status row needs.
+pub const WHEEL_COMPACT_LABEL_PAD: f32 = 3.0;
 
 #[cfg(test)]
 mod tests;
