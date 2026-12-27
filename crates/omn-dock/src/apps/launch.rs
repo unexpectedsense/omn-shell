@@ -208,7 +208,8 @@ fn launch(job: Job) {
     let home = home.as_deref();
     match job {
         Job::Shell(command) => shell(&command, home),
-        Job::Run { argv, fallback } => {
+        Job::Run { mut argv, fallback } => {
+            expand_tilde(&mut argv, home);
             let started = direct(&argv).is_some_and(|(program, args)| {
                 let mut command = Command::new(program);
                 command.args(args);
@@ -217,6 +218,22 @@ fn launch(job: Job) {
             if !started {
                 shell(&fallback, home);
             }
+        }
+    }
+}
+
+/// Expand a leading `~` or `~/` in each argument to `home`, as a shell does for an unquoted word.
+/// The Desktop Entry spec does not expand tildes in `Exec`, but hand-written entries commonly use
+/// them; without this the program receives a literal `~/...` and fails to find the file.
+fn expand_tilde(argv: &mut [String], home: Option<&Path>) {
+    let Some(home) = home.and_then(Path::to_str) else {
+        return;
+    };
+    for arg in argv {
+        if arg == "~" {
+            *arg = home.to_owned();
+        } else if let Some(rest) = arg.strip_prefix("~/") {
+            *arg = format!("{home}/{rest}");
         }
     }
 }
@@ -564,6 +581,32 @@ mod tests {
             None,
             "an empty program has none either"
         );
+    }
+
+    #[test]
+    fn a_leading_tilde_is_expanded_for_direct_launches() {
+        let mut args = vec![
+            "appimage-run".to_owned(),
+            "~/AppImages/opencode.AppImage".to_owned(),
+            "~".to_owned(),
+            "~other/keep".to_owned(),
+            "literal/~/keep".to_owned(),
+        ];
+        expand_tilde(&mut args, Some(Path::new("/home/person")));
+        assert_eq!(
+            args,
+            [
+                "appimage-run",
+                "/home/person/AppImages/opencode.AppImage",
+                "/home/person",
+                "~other/keep",
+                "literal/~/keep",
+            ]
+        );
+
+        let mut unchanged = vec!["~/keep".to_owned()];
+        expand_tilde(&mut unchanged, None);
+        assert_eq!(unchanged, ["~/keep"]);
     }
 
     #[test]
