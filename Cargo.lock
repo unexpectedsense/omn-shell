@@ -2134,7 +2134,7 @@ dependencies = [
 
 [[package]]
 name = "omn-bar"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "omn-config",
  "omn-theme",
@@ -2145,7 +2145,7 @@ dependencies = [
 
 [[package]]
 name = "omn-config"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "omn-theme",
  "rune",
@@ -2154,7 +2154,7 @@ dependencies = [
 
 [[package]]
 name = "omn-dock"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "omn-config",
  "omn-theme",
@@ -2166,7 +2166,7 @@ dependencies = [
 
 [[package]]
 name = "omn-settings"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "omn-config",
  "omn-theme",
@@ -2176,7 +2176,7 @@ dependencies = [
 
 [[package]]
 name = "omn-theme"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "rune",
  "serde_json",

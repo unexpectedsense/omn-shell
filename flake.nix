@@ -12,6 +12,7 @@
   outputs = { self, nixpkgs, rust-overlay }:
     let
       system = "x86_64-linux";
+      version = (builtins.fromTOML (builtins.readFile ./Cargo.toml)).workspace.package.version;
       pkgs = import nixpkgs {
         inherit system;
         overlays = [ rust-overlay.overlays.default ];
@@ -70,7 +71,7 @@
       mkShellPackage = { pname, description }:
         rustPlatform.buildRustPackage {
           inherit pname;
-          version = "0.0.1";
+          inherit version;
           src = source;
           buildAndTestSubdir = "crates/${pname}";
           cargoLock = {
@@ -115,7 +116,8 @@
         description = "Shared settings window for the omn-shell bar and dock";
       };
       omn-shell = pkgs.symlinkJoin {
-        name = "omn-shell";
+        pname = "omn-shell";
+        inherit version;
         paths = [ omn-bar omn-dock omn-settings ];
         meta = {
           description = "The omn-shell shell: bar, dock and settings window";
