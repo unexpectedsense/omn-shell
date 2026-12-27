@@ -111,14 +111,14 @@
         pname = "omn-dock";
         description = "Bottom dock for niri built with Rune";
       };
-      omn-settings = mkShellPackage {
-        pname = "omn-settings";
+      omn-settings-app = mkShellPackage {
+        pname = "omn-settings-app";
         description = "Shared settings window for the omn-shell bar and dock";
       };
       omn-shell = pkgs.symlinkJoin {
         pname = "omn-shell";
         inherit version;
-        paths = [ omn-bar omn-dock omn-settings ];
+        paths = [ omn-bar omn-dock omn-settings-app ];
         meta = {
           description = "The omn-shell shell: bar, dock and settings window";
           platforms = [ system ];
@@ -134,13 +134,13 @@
     {
       packages.${system} = {
         default = omn-bar;
-        inherit omn-bar omn-dock omn-settings omn-shell;
+        inherit omn-bar omn-dock omn-settings-app omn-shell;
       };
       apps.${system} = {
         default = app "${omn-bar}/bin/omn-bar" "Frosted Wayland bar built with Rune";
         omn-bar = self.apps.${system}.default;
         omn-dock = app "${omn-dock}/bin/omn-dock" "Magnifying Wayland dock built with Rune";
-        omn-settings = app "${omn-settings}/bin/omn-settings" "Shared settings window for the omn-shell bar and dock";
+        omn-settings-app = app "${omn-settings-app}/bin/omn-settings-app" "Shared settings window for the omn-shell bar and dock";
       };
       devShells.${system}.default = pkgs.mkShell {
         packages = [ rustToolchain pkgs.pkg-config ];

@@ -101,8 +101,8 @@ fn component(line: &str) -> Option<&'static str> {
         Some("omn-bar")
     } else if line.contains("omn_dock") {
         Some("omn-dock")
-    } else if line.contains("omn_settings") {
-        Some("omn-settings")
+    } else if line.contains("omn_settings_app") {
+        Some("omn-settings-app")
     } else {
         None
     }
@@ -157,12 +157,12 @@ fn detects_a_component_name_in_a_shared_crate() {
     let dir = std::env::temp_dir().join(format!("omn-config-layers-{}", std::process::id()));
     fs::create_dir_all(&dir).expect("create the fixture");
     let file = dir.join("lib.rs");
-    fs::write(&file, "use omn_settings::App;\n").expect("write the fixture");
+    fs::write(&file, "use omn_settings_app::App;\n").expect("write the fixture");
     let found = component_violations(&dir, "omn-config");
     fs::remove_dir_all(&dir).expect("clean the fixture");
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(
-        found[0].contains("omn-config may not name omn-settings"),
+        found[0].contains("omn-config may not name omn-settings-app"),
         "{found:?}"
     );
 }

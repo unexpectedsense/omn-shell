@@ -2,7 +2,7 @@
 
 `omn-shell` is a Cargo workspace with five members today: the shared crates `crates/omn-theme`
 and `crates/omn-config`, and the binaries `crates/omn-bar` (the bar), `crates/omn-dock` (the dock)
-and `crates/omn-settings` (the settings window). The root manifest holds the shared dependencies,
+and `crates/omn-settings-app` (the settings window). The root manifest holds the shared dependencies,
 the single `[patch]` table and the shared lints; the members hold the code. The layer rule below is
 the bar's; the dock has its own `dock`/`runtime` split, its own snapshots, its own coarse layer
 check (`crates/omn-dock/tests/layers.rs`), and no import from `omn-bar` (a binary crate). The
@@ -27,7 +27,7 @@ through `omn-config`.
 │   ├── src/                    # main.rs, dock/, runtime/, visibility.rs, wm/
 │   ├── tests/                  # layers.rs
 │   └── snapshots/
-├── crates/omn-settings/
+├── crates/omn-settings-app/
 │   ├── Cargo.toml              # the binary
 │   └── src/                    # main.rs, app.rs, view.rs, theme.rs, socket.rs, worker.rs, previews.rs
 ├── crates/omn-theme/
@@ -189,7 +189,7 @@ The workspace is the seam for that move: a shared crate becomes another member u
 as `omn-theme` and `omn-config` did, and the root manifest already owns the dependencies, the
 Rune pin and the patches. Shared crates never name a component: `crates/omn-dock/tests/layers.rs`
 scans `crates/omn-theme/src` and `crates/omn-config/src` and rejects `omn_bar`, `omn_dock` and
-`omn_settings`. The settings window connects those shared pieces to Rune: its `app.rs` holds the
+`omn_settings_app`. The settings window connects those shared pieces to Rune: its `app.rs` holds the
 displayed values and generation, its `worker.rs` performs the preflighted two-file transaction and
 2 s watcher, and its `view.rs` draws the Control Center-style sidebar and pages.
 
@@ -206,4 +206,4 @@ displayed values and generation, its `worker.rs` performs the preflighted two-fi
 | The bar's state, regions, layout and popups | `bar` |
 | Starting threads, providers, sockets, watching config files | `runtime` |
 | Shared JSONC edits, atomic writes, defaults, monitor value, catalog metadata | `omn-config` |
-| The shared settings window, its save worker and activation socket | `omn-settings` |
+| The shared settings window, its save worker and activation socket | `omn-settings-app` |

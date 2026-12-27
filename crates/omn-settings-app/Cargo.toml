@@ -1,9 +1,9 @@
 [package]
-name = "omn-settings"
+name = "omn-settings-app"
 version.workspace = true
 edition = "2024"
 license = "MIT"
-default-run = "omn-settings"
+default-run = "omn-settings-app"
 
 [dependencies]
 omn-config = { path = "../omn-config" }

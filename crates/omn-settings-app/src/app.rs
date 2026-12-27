@@ -544,7 +544,7 @@ impl App {
             return;
         };
         if sender.send(job).is_err() {
-            eprintln!("omn-settings: the save worker is not running");
+            eprintln!("omn-settings-app: the save worker is not running");
         }
     }
 

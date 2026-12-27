@@ -2,7 +2,7 @@
 
 A desktop shell for [niri](https://github.com/YaLTeR/niri), built with
 [Rune](https://github.com/anomalyco/rune). It holds three components today: `omn-bar`,
-`omn-dock` and the shared `omn-settings` window, with component-neutral code in `omn-theme` and
+`omn-dock` and the shared `omn-settings-app` window, with component-neutral code in `omn-theme` and
 `omn-config`.
 
 ## omn-bar
@@ -93,7 +93,7 @@ the right, with a Lucide cog settings icon immediately to its right as the first
 rule, drawn over a translucent rounded tile that is near-white in the light theme. The optional
 `separator.label` message (empty by default, so no text is drawn) follows the icon only when no
 unpinned app is running; a non-empty label sits on its right and an empty label hides only the
-text. Plain left and Ctrl+left presses on the icon launch `omn-settings`; the separator rule
+text. Plain left and Ctrl+left presses on the icon launch `omn-settings-app`; the separator rule
 itself is inert, Ctrl+pressing a non-empty message also opens settings, and a plain press on the
 message is reserved for a future About popup and does nothing today. The settings icon
 magnifies under the pointer like an app icon; the separator and message do not magnify, and none
@@ -152,22 +152,24 @@ their `id` and optional `cmd`, and `specialIcon` maps an app id to an icon-theme
 [`docs/dock-roadmap.md`](docs/dock-roadmap.md) is the step-by-step plan to parity with the AGS
 dock, and the only place that work is tracked.
 
-## omn-settings
+## omn-settings-app
 
-The shared settings window for the bar and the dock:
+The shared settings window for the bar and the dock. Its stable runtime identifiers keep the old
+`omn-settings` name, so existing compositor rules, sockets, environment variables and profiles keep
+working after the crate/binary rename.
 
 ```sh
-cargo run -p omn-settings     # or omn-settings, or ./result/bin/omn-settings
-omn-settings focus            # focus the running window through its activation socket
+cargo run -p omn-settings-app     # or omn-settings-app, or ./result/bin/omn-settings-app
+omn-settings-app focus            # focus the running window through its activation socket
 ```
 
 It opens one centred, floating, borderless glass window (about 720 × 480 pt) with `Bar`, `Dock`,
 `Effects` and `Lens` pages in sidebar order; it starts on `Dock`. Its dark/light palette follows the
 dock's `theme` value read from `dock.jsonc` and switches live with the `Light theme` toggle. A
-second `omn-settings`
+second `omn-settings-app`
 invocation sends `focus` over `$OMN_SETTINGS_SOCKET`, else
 `$XDG_RUNTIME_DIR/omn-settings.sock`; when the running window answers the new process exits `0`
-and the first focuses its window (`omn-settings focus` exits `1` when no window answers and `2` for
+and the first focuses its window (`omn-settings-app focus` exits `1` when no window answers and `2` for
 unknown verbs). Without a runtime folder the window still opens and the failure is logged once.
 
 - **Dock page**: the shared `Monitors` selection: `All monitors` (keeps the remembered list) or
@@ -234,13 +236,13 @@ per-element backdrop blur with a subtle top sheen, so the wallpaper shows throug
 nix develop          # runtime libraries and the pinned toolchain
 cargo build -p omn-bar --release
 cargo build -p omn-dock
-cargo build -p omn-settings
+cargo build -p omn-settings-app
 cargo test --workspace
 
 # or the packages directly
-nix build .#omn-bar .#omn-dock .#omn-settings
+nix build .#omn-bar .#omn-dock .#omn-settings-app
 nix build .#omn-shell           # one symlinkJoin with all three binaries
-nix run .#omn-bar               # default; also .#omn-dock and .#omn-settings
+nix run .#omn-bar               # default; also .#omn-dock and .#omn-settings-app
 ```
 
 All three binaries have Nix packages built from the same workspace recipe, with the runtime
@@ -419,7 +421,7 @@ no pin and no open window is hidden regardless, and a `monitors` mask that selec
 display answers `hidden`.
 
 The settings window has its own activation socket (`$OMN_SETTINGS_SOCKET`, else
-`$XDG_RUNTIME_DIR/omn-settings.sock`) and the `omn-settings focus` verb; it focuses the existing
+`$XDG_RUNTIME_DIR/omn-settings.sock`) and the `omn-settings-app focus` verb; it focuses the existing
 window rather than opening a second one, and exits `1` when none runs.
 
 A niri binding:
@@ -427,7 +429,7 @@ A niri binding:
 ```kdl
 Mod+Shift+ArrowUp { spawn "omn-bar" "toggle"; }
 Mod+Shift+ArrowDown { spawn "omn-dock" "toggle"; }
-Mod+comma { spawn "omn-settings"; }
+Mod+comma { spawn "omn-settings-app"; }
 ```
 
 ## Control centre
@@ -791,7 +793,7 @@ failure. External edits are picked up by the watchers: `thick_borders`, `theme`,
 the `effects` blocks are remembered by the bar's shared settings handle, `language` reloads the
 catalogs, `monitors` masks the displays live, and profile-file edits refresh the active profile.
 Deleting the file brings back the defaults.
-The settings file's display precedence in `omn-settings` is a valid `monitors` in `dock.jsonc`,
+The settings file's display precedence in `omn-settings-app` is a valid `monitors` in `dock.jsonc`,
 then a valid one here, then `all`.
 
 ### Effects and profiles
@@ -987,7 +989,7 @@ against a real black `Hello`.
 
 `omn-shell` is a Cargo workspace with five members: the shared crates `crates/omn-theme` and
 `crates/omn-config`, and the binaries `crates/omn-bar`, `crates/omn-dock` and
-`crates/omn-settings`. The root manifest holds the shared dependencies, one `[patch]` table and
+`crates/omn-settings-app`. The root manifest holds the shared dependencies, one `[patch]` table and
 the shared lints. The shared crates never name a component: `omn-theme` holds the colour type,
 JSONC reader and palette; `omn-config` holds the surgical JSONC editor, atomic file helpers,
 canonical default texts, the monitor selection value and language catalog metadata. The bar's
@@ -1010,7 +1012,7 @@ own layer check (`crates/omn-dock/tests/layers.rs`). It must not import from `om
 binary crate: anything both need lives in `omn-theme` or `omn-config`. The settings window is a
 separate binary too, depending only on `omn-config`, `omn-theme` and `rune`; neither component
 imports it, and it edits the two config files for them. The layer checks reject `omn_bar`,
-`omn_dock` and `omn_settings` inside the shared crates.
+`omn_dock` and `omn_settings_app` inside the shared crates.
 
 `crates/omn-bar/tests/architecture.rs` checks every `crate::`/`super::` path under
 `crates/omn-bar/src/`, resolves reexports, and fails on a new upward import. A short allowlist

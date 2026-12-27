@@ -1,4 +1,4 @@
-//! `omn-settings`: the shared settings window for the shell's bar and dock.
+//! `omn-settings-app`: the shared settings window for the shell's bar and dock.
 //!
 //! Running with no arguments opens one centred, floating, borderless glass window around
 //! 720 × 480 pt, starting on the Dock page (the shared monitor selection). The Bar page carries
@@ -7,12 +7,12 @@
 //!
 //! A second invocation sends `focus` over the short-lived activation socket at
 //! `$OMN_SETTINGS_SOCKET`, else `$XDG_RUNTIME_DIR/omn-settings.sock`; when the running window
-//! answers, the second process exits 0 and the first focuses its window. `omn-settings focus`
+//! answers, the second process exits 0 and the first focuses its window. `omn-settings-app focus`
 //! sends the same request explicitly (exit 1 when no window is listening, 2 for unknown verbs).
 //!
 //! ```sh
-//! cargo run -p omn-settings
-//! omn-settings focus
+//! cargo run -p omn-settings-app
+//! omn-settings-app focus
 //! ```
 
 #![forbid(unsafe_code)]
@@ -72,9 +72,9 @@ const ABOUT: &str = "The shared settings window for the bar and dock.";
 
 const HELP: &str = "\
 Usage:
-  omn-settings
-  omn-settings [COMMAND]
-  omn-settings [OPTIONS]
+  omn-settings-app
+  omn-settings-app [COMMAND]
+  omn-settings-app [OPTIONS]
 
 No command opens the settings window.
 
@@ -92,7 +92,7 @@ Environment:
 ";
 
 fn main() {
-    if omn_config::cli::handle_meta("omn-settings", env!("CARGO_PKG_VERSION"), ABOUT, HELP) {
+    if omn_config::cli::handle_meta("omn-settings-app", env!("CARGO_PKG_VERSION"), ABOUT, HELP) {
         return;
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -115,7 +115,7 @@ fn main() {
             .collect();
         let (state, warnings) = App::load(infos);
         for warning in warnings {
-            eprintln!("omn-settings: {warning}");
+            eprintln!("omn-settings-app: {warning}");
         }
         let rune_app = RuneApp::new(AppSpec {
             scenes: previews::SCENES,
@@ -125,7 +125,7 @@ fn main() {
         let handle = rune_app.handle();
         let shared_generation = std::sync::Arc::clone(&state.shared_generation);
         let created_focus = std::sync::Arc::clone(&focus);
-        let window = WindowSpec::from_app("omn-settings", rune_app)
+        let window = WindowSpec::from_app("omn-settings-app", rune_app)
             .state(state)
             .options(WindowOptions {
                 transparent: true,
@@ -137,6 +137,8 @@ fn main() {
             })
             .float_on_open()
             .centered()
+            // Stable app id so existing compositor rules (and the dock's settings-window
+            // detection) keep matching after the crate/binary rename.
             .app_id("omn-settings")
             .on_created(move |window_handle| created_focus.attach(window_handle));
         worker::start(&handle, shared_generation);

@@ -83,7 +83,7 @@ Verified in this repository today:
 - Since the original steps: the control socket (`omn-dock show|hide|toggle|status`), monitor
   masking, manual visibility separate from clock-driven auto-hide with the 6 pt trigger strip, the
   always-present separator with the configurable `OMN` message, its Lucide cog settings icon
-  that launches `omn-settings`, and the Nix packages (`omn-bar`, `omn-dock`, `omn-settings` and
+  that launches `omn-settings-app`, and the Nix packages (`omn-bar`, `omn-dock`, `omn-settings-app` and
   the `omn-shell` join) are landed.
 
 Missing, in the order below: tuning with a full row, other compositors, and the parity gate.
@@ -356,7 +356,7 @@ Depends on: step 4.
 
 ### [x] Step 6 — Nix packaging
 
-- Added `packages.omn-dock`, `packages.omn-settings` and their `apps` entries through one shared
+- Added `packages.omn-dock`, `packages.omn-settings-app` and their `apps` entries through one shared
   `mkShellPackage` recipe (`buildAndTestSubdir = "crates/<pname>"`, the same runtime libraries,
   the same `LD_LIBRARY_PATH` wrapper and metadata), alongside `omn-bar`; `packages.default` and
   the default app stay `omn-bar`.
@@ -367,7 +367,7 @@ Depends on: step 4.
   three-crate workspace and was not worth the duplication.
 - **Wrapper PATH.** The wrapper still sets only `LD_LIBRARY_PATH`; compositor CLIs (`niri`,
   `mmsg`, `hyprctl`) stay on the session's `PATH` so a missing backend still reports itself.
-- Done when check: `nix build .#omn-dock .#omn-shell .#omn-bar .#omn-settings` is green in this
+- Done when check: `nix build .#omn-dock .#omn-shell .#omn-bar .#omn-settings-app` is green in this
   commit; the packaged binary and `./target/debug/omn-dock` share the same source and lock. The
   live `nix run .#omn-dock` draw on a stock niri session and the parity run remain **to confirm**
   at step 9, since no live session was started here.
@@ -722,11 +722,11 @@ the open coexistence note and the earlier option record.
 - **Monitors — decided and landed.** `monitors: { mode: all | selected, selected: [...] }` is shared
   by `dock.jsonc` and the bar's `settings.jsonc`; names are matched exactly against
   `Display.name` (case-sensitive), unnamed displays are omitted under `selected` with one warning,
-  and new displays need a restart (no hot-plug of surfaces). `omn-settings` edits both files.
+  and new displays need a restart (no hot-plug of surfaces). `omn-settings-app` edits both files.
 - **`autoHide` — decided and landed.** `autoHide.enabled` (default `false`) and `autoHide.delay`
   (ms, 0..=5000, default 500) collapse the dock to a transparent 6 pt trigger strip; manual
   `omn-dock hide` is a separate persistent flag. The hidden dock drops its reserved zone.
-- **Settings and Cookies — decided.** The shared `omn-settings` window replaces the AGS monitor
+- **Settings and Cookies — decided.** The shared `omn-settings-app` window replaces the AGS monitor
   setup item (and adds the bar's thick-borders and language controls); the dock opens it from the
   cog icon by the separator or Ctrl+message. No Cookies equivalent is carried over, and the
   plain message press is reserved inert for a future `About OMN`.

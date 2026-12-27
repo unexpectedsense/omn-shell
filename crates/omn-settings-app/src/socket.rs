@@ -1,5 +1,5 @@
-//! The single-instance activation socket: a second `omn-settings` sends `focus`, the first one
-//! receives it on its socket thread and focuses its window.
+//! The single-instance activation socket: a second `omn-settings-app` sends `focus`, the first
+//! one receives it on its socket thread and focuses its window.
 //!
 //! The socket is `$OMN_SETTINGS_SOCKET` when set, else `$XDG_RUNTIME_DIR/omn-settings.sock`.
 //! Without a runtime folder the window still opens; the failed activation channel only logs once.
@@ -142,13 +142,13 @@ pub(crate) fn start_at(
 ) -> bool {
     let Some(path) = path else {
         eprintln!(
-            "omn-settings: no activation socket: set $XDG_RUNTIME_DIR or $OMN_SETTINGS_SOCKET"
+            "omn-settings-app: no activation socket: set $XDG_RUNTIME_DIR or $OMN_SETTINGS_SOCKET"
         );
         return false;
     };
     if let Err(err) = serve(&path, on_focus) {
         eprintln!(
-            "omn-settings: no activation socket at {}: {err}",
+            "omn-settings-app: no activation socket at {}: {err}",
             path.display()
         );
         return false;
@@ -163,11 +163,11 @@ pub(crate) fn client_mode(name: &str) -> i32 {
 
 fn command_exit(name: &str, path: Option<&Path>) -> i32 {
     if name != FOCUS {
-        eprintln!("omn-settings: unknown command `{name}`; try `{FOCUS}`");
+        eprintln!("omn-settings-app: unknown command `{name}`; try `{FOCUS}`");
         return 2;
     }
     let Some(path) = path else {
-        eprintln!("omn-settings: no activation socket: set $XDG_RUNTIME_DIR or $OMN_SETTINGS_SOCKET");
+        eprintln!("omn-settings-app: no activation socket: set $XDG_RUNTIME_DIR or $OMN_SETTINGS_SOCKET");
         return 1;
     };
     match client_focus(path) {
@@ -177,7 +177,7 @@ fn command_exit(name: &str, path: Option<&Path>) -> i32 {
         }
         Err(err) => {
             eprintln!(
-                "omn-settings: no settings window listening at {}: {err}",
+                "omn-settings-app: no settings window listening at {}: {err}",
                 path.display()
             );
             1
@@ -201,7 +201,7 @@ mod tests {
     fn temp_socket(name: &str) -> PathBuf {
         let serial = NEXT.fetch_add(1, Ordering::Relaxed);
         std::env::temp_dir().join(format!(
-            "omn-settings-{name}-{}-{serial}.sock",
+            "omn-settings-app-{name}-{}-{serial}.sock",
             std::process::id()
         ))
     }

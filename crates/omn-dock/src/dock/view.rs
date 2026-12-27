@@ -275,7 +275,7 @@ pub(crate) fn view(s: &Dock, cx: &mut Cx<Dock>) -> El {
 
     // The settings button's icon immediately right of the rule magnifies like an app icon (bell
     // scale, shared expansion and rise) and owns the running dot and hover label for the settings
-    // window; it takes no app slot and opens `omn-settings` on a plain or Ctrl press.
+    // window; it takes no app slot and opens `omn-settings-app` on a plain or Ctrl press.
     let rest_settings = g.rest_settings_rect();
     let mut settings_slot = el()
         .key("dock-settings-slot")

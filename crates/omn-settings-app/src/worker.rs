@@ -296,7 +296,7 @@ pub(crate) fn save_monitors_with(
         };
         if let Err(rollback_err) = rollback {
             eprintln!(
-                "omn-settings: could not roll back {}: {rollback_err}",
+                "omn-settings-app: could not roll back {}: {rollback_err}",
                 dock_path.display()
             );
         }
@@ -398,7 +398,7 @@ fn commit_changes(fs: &impl Fs, changes: &[Change<'_>]) -> Result<(), SaveError>
                 };
                 if let Err(rollback_err) = rollback {
                     eprintln!(
-                        "omn-settings: could not roll back {}: {rollback_err}",
+                        "omn-settings-app: could not roll back {}: {rollback_err}",
                         done.path.display()
                     );
                 }
@@ -989,7 +989,7 @@ pub(crate) fn start(handle: &AppHandle<App>, shared_generation: Arc<AtomicU64>) 
                             profiles.as_deref(),
                         );
                         for warning in &state.warnings {
-                            eprintln!("omn-settings: {warning}");
+                            eprintln!("omn-settings-app: {warning}");
                         }
                         let observed = shared_generation.load(Ordering::SeqCst);
                         if observed == generation {
@@ -1002,7 +1002,7 @@ pub(crate) fn start(handle: &AppHandle<App>, shared_generation: Arc<AtomicU64>) 
                 Err(RecvTimeoutError::Timeout) => {
                     if let Some(state) = watcher.poll() {
                         for warning in &state.warnings {
-                            eprintln!("omn-settings: {warning}");
+                            eprintln!("omn-settings-app: {warning}");
                         }
                         let observed = shared_generation.load(Ordering::SeqCst);
                         let handle = handle.clone();
@@ -1022,7 +1022,7 @@ mod tests {
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "omn-settings-{name}-{}",
+            "omn-settings-app-{name}-{}",
             std::process::id()
         ));
         std::fs::remove_dir_all(&dir).unwrap_or(());

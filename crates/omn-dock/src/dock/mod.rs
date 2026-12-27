@@ -1063,7 +1063,7 @@ impl Dock {
     }
 
     /// Focus the open settings window when the compositor reports one, else queue
-    /// `omn-settings` through the launcher; a failed queue only logs.
+    /// `omn-settings-app` through the launcher; a failed queue only logs.
     pub(crate) fn launch_settings(&mut self) {
         if let Some(window) = self
             .windows

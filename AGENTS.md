@@ -12,7 +12,7 @@ the workspace line, window title, clock, network, sound, battery and control cen
 items `items.jsonc` adds. `omn-dock` is a bottom dock for the same compositor: one surface per
 display, a centred pill that magnifies under the pointer and draws the pinned apps' icons, the
 synthetic separator, cog settings icon and message, and the unpinned running apps after them,
-with monitor masking, manual visibility and clock-driven auto-hide. `omn-settings` is the shared
+with monitor masking, manual visibility and clock-driven auto-hide. `omn-settings-app` is the shared
 settings window: the
 `Dock` page edits the monitor selection in both files and `dots.show`/`tooltip.enabled`/
 `theme`/`style.glass`/`effects.dock` in `dock.jsonc`; the `Bar` page edits `thick_borders`,
@@ -33,32 +33,32 @@ file atomically with rollback.
 nix develop       # runtime libraries (Wayland, GL/EGL, Vulkan, fontconfig) + toolchain
 cargo build -p omn-bar   # ./target/debug/omn-bar
 cargo build -p omn-dock  # ./target/debug/omn-dock
-cargo build -p omn-settings # ./target/debug/omn-settings
+cargo build -p omn-settings-app # ./target/debug/omn-settings-app
 cargo test --workspace   # fast once built; the whole suite must pass
-nix build .#omn-bar .#omn-dock .#omn-settings
+nix build .#omn-bar .#omn-dock .#omn-settings-app
 nix build .#omn-shell    # symlinkJoin with all three binaries
 ```
 
 - A plain `cargo` build needs the `nix develop` environment for its runtime libraries.
 - The bar runs windowless: start it, stop it with `Ctrl+C` or `pkill -x omn-bar`.
 - The dock runs windowless too: start it, stop it with `Ctrl+C` or `pkill -x omn-dock`.
-- `omn-settings` opens one ordinary toplevel window; a second invocation focuses the running one
-  through its activation socket (`omn-settings focus` is the explicit client verb).
+- `omn-settings-app` opens one ordinary toplevel window; a second invocation focuses the running one
+  through its activation socket (`omn-settings-app focus` is the explicit client verb).
 - Launch the binary you just built (`./target/debug/omn-bar`, `./target/debug/omn-dock`,
-  `./target/debug/omn-settings`) directly. A packaged copy from the Nix store or the desktop shell
+  `./target/debug/omn-settings-app`) directly. A packaged copy from the Nix store or the desktop shell
   may be a different build, and two bars (or two docks) stack.
 - `./target/debug/omn-bar status|show|hide|toggle` and
   `./target/debug/omn-dock status|show|hide|toggle` talk to the running component over
   `$OMN_BAR_SOCKET`/`$OMN_DOCK_SOCKET` (else `$XDG_RUNTIME_DIR/omn-<component>.sock`) and print
   `shown`/`hidden`; use `status` to confirm a restart. The dock's `toggle` and `status` use the
-  effective aggregate across displays. `omn-settings focus` uses `$OMN_SETTINGS_SOCKET` or
+  effective aggregate across displays. `omn-settings-app focus` uses `$OMN_SETTINGS_SOCKET` or
   `$XDG_RUNTIME_DIR/omn-settings.sock`.
 
 ## Layout
 
 The repository is a Cargo workspace: the root manifest holds the shared dependencies and one
 `[patch]` table, and `crates/` holds five members: the shared crates `omn-theme` and `omn-config`,
-and the binaries `omn-bar`, `omn-dock` and `omn-settings`. The bar's layer rule and its allowlist
+and the binaries `omn-bar`, `omn-dock` and `omn-settings-app`. The bar's layer rule and its allowlist
 live in `docs/architecture.md`; `crates/omn-bar/tests/architecture.rs` enforces them. In short:
 `runtime -> bar -> modules -> (ui, desktop) -> (theme, i18n)`. `crates/omn-dock/tests/layers.rs`
 enforces the dock's `dock`/`runtime` split and checks that the shared crates never name a
@@ -69,7 +69,7 @@ component.
   `theme/jsonc.rs` and `theme/palette.rs` are shims over it, so call sites keep their paths.
 - `crates/omn-config/src/` — `lib.rs`, `edit.rs` (the surgical JSONC leaf editor), `files.rs`
   (atomic writes and read-or-default), `defaults.rs` (canonical bar/dock default texts, also used
-  by `omn-settings`), `monitors.rs` (`Monitors`/`Mode` parse, match, warnings) and `lang.rs`
+  by `omn-settings-app`), `monitors.rs` (`Monitors`/`Mode` parse, match, warnings) and `lang.rs`
   (catalog folder path, `meta` reading and `auto`-first choices). It never names a component.
 - `crates/omn-bar/src/main.rs` — the entry point: crate docs, the module list, `fn main` and the
   crate-root re-exports (`Bar`, `SURFACE`, `WINDOW_H`, `Clock`, `epoch_ms`).
@@ -122,7 +122,7 @@ component.
   `crates/omn-dock/src/wm/` — `mod.rs` (the trait, `Window`, `WmEvent`, `Selection` and the
   headless gate), `detect.rs` (environment only), `no_wm.rs`, `fake.rs`, and
   `niri/{mod,parse,stream}.rs` (the cache, the JSON parsers and the `niri msg` stream).
-- `crates/omn-settings/src/` — `main.rs` (client mode, window/focus setup, activation socket),
+- `crates/omn-settings-app/src/` — `main.rs` (client mode, window/focus setup, activation socket),
   `socket.rs` (single-instance `focus` socket), `app.rs` (page state, monitor rows, language
   choices, effect surfaces and profile actions, completion/external refresh and the action queue),
   `view.rs` (the glass Control Center layout, the Effects page and accessibility names),
@@ -173,14 +173,14 @@ component.
   translucent rounded tile sits immediately to its right as the first item after the rule.
   `separator.label` (default empty, so no message text shows) follows the icon when there are no
   dynamic apps. Plain and Ctrl presses on the icon and Ctrl+press
-  on the message queue `omn-settings` through the launcher; the rule and a plain message press are
+  on the message queue `omn-settings-app` through the launcher; the rule and a plain message press are
   inert. The settings icon magnifies like an app icon; the separator and message do not, and the
   bell is evaluated continuously across them and gaps instead of resting the row; only leaving the
   band or holding Ctrl freezes/rests it.
 - Dock visibility is `selected && content && !manual_hidden && !auto_hidden`; the hub owns the
   per-display gates, the deadlines and the aggregate `show`/`hide`/`toggle`/`shown` commands.
   Auto-hide runs on the Rune runtime clock (`wake_after`/`poll`) and an idle poll returns false.
-- `omn-settings` is a binary crate too and must not be imported by the bar or the dock. Its press
+- `omn-settings-app` is a binary crate too and must not be imported by the bar or the dock. Its press
   handlers only update displayed state, bump the generation and send a job; the save worker does
   every read, preflight, atomic rewrite and rollback, and the watcher polls the two files every 2 s.
 - The AGS dock is the reference for behaviour, not code to copy: its geometry, curve and
@@ -215,7 +215,7 @@ sound, apps, items and `settings.jsonc` (`thick_borders`, `language`, `theme` da
 `style.glass`, `monitors`). In `colors.jsonc`, top-level keys are the dark overrides and an
 optional `"light"` object holds the same keys for light; omitted light keys use built-in light
 colours. JSONC; the first run writes defaults; most files reload while the bar runs
-(`sound.jsonc` is read at start-up). Invalid values warn and keep the default. `omn-settings`
+(`sound.jsonc` is read at start-up). Invalid values warn and keep the default. `omn-settings-app`
 edits `thick_borders`/`language`/`theme`/`style.glass` and the monitor block in `settings.jsonc`,
 and the monitor block plus `dots.show`/`tooltip.enabled`/`theme`/`style.glass` in `dock.jsonc`,
 with targeted edits preserving comments and unknown keys. The bar's control centre exposes the
@@ -236,7 +236,7 @@ documented default on the first run, out-of-range values clamp, invalid values w
 default. The anchor and the sweep are start-up only because they size the surface and decide the
 poll; newly connected displays need a restart, while selecting another existing display applies
 live. Every other key applies live, and a changed pinned list or separator label resizes off the
-UI thread. The watcher reads the file, the first run writes the defaults, `omn-settings` writes
+UI thread. The watcher reads the file, the first run writes the defaults, `omn-settings-app` writes
 both config files and the profile library through its save worker (ordered preflight with rollback
 on any failure), and the pin toggle is the only file write on a dock press path — one read plus
 one atomic rewrite on the press that flips it.
@@ -286,7 +286,7 @@ never add compositor-specific protocol code to the bar, dock or settings views.
   headless number leaves out.
 - Known exception: the bar's own control-card settings save is written on the press that flips
   it, one small atomic read-modify-rewrite through `omn-config`. The dock's pin toggle is the
-  other accepted press-path write. `omn-settings` keeps its saves off the UI thread in its worker;
+  other accepted press-path write. `omn-settings-app` keeps its saves off the UI thread in its worker;
   do not add more file work to a press path.
 
 ## Working style

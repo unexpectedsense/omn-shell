@@ -3322,7 +3322,7 @@ fn the_settings_icon_magnifies_under_the_pointer() {
     dock.press(false);
     assert_eq!(
         launcher.jobs(),
-        vec![Job::Shell("omn-settings".to_owned())]
+        vec![Job::Shell("omn-settings-app".to_owned())]
     );
 }
 
@@ -3528,11 +3528,11 @@ fn presses_on_the_settings_icon_and_ctrl_message_queue_omn_settings() {
     dock.press(false);
     assert_eq!(
         dock.last_action,
-        Some(Action::Shell("omn-settings".to_owned()))
+        Some(Action::Shell("omn-settings-app".to_owned()))
     );
     assert_eq!(
         launcher.jobs(),
-        vec![Job::Shell("omn-settings".to_owned())]
+        vec![Job::Shell("omn-settings-app".to_owned())]
     );
 
     // Ctrl+left on the settings icon opens settings too.
@@ -3543,7 +3543,7 @@ fn presses_on_the_settings_icon_and_ctrl_message_queue_omn_settings() {
     dock.press(true);
     assert_eq!(
         launcher.jobs(),
-        vec![Job::Shell("omn-settings".to_owned())]
+        vec![Job::Shell("omn-settings-app".to_owned())]
     );
     dock.set_ctrl_frozen(false);
 
@@ -3561,7 +3561,7 @@ fn presses_on_the_settings_icon_and_ctrl_message_queue_omn_settings() {
     dock.press(true);
     assert_eq!(
         launcher.jobs(),
-        vec![Job::Shell("omn-settings".to_owned())]
+        vec![Job::Shell("omn-settings-app".to_owned())]
     );
     dock.set_ctrl_frozen(false);
 
@@ -3583,7 +3583,7 @@ fn presses_on_the_settings_icon_and_ctrl_message_queue_omn_settings() {
     assert_eq!(dock.last_action, Some(Action::Shell("fixture-a".to_owned())));
     assert_ne!(
         launcher.jobs(),
-        vec![Job::Shell("omn-settings".to_owned())]
+        vec![Job::Shell("omn-settings-app".to_owned())]
     );
 }
 
@@ -3609,7 +3609,7 @@ fn a_failed_settings_launch_logs_without_changing_visibility_or_pins() {
     dock.press(false);
     assert_eq!(
         dock.last_action,
-        Some(Action::Shell("omn-settings".to_owned()))
+        Some(Action::Shell("omn-settings-app".to_owned()))
     );
     assert_eq!(*dock.apps, *apps_before);
     assert!(!dock.auto_hidden);

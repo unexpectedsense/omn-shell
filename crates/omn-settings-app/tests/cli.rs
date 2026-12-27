@@ -2,13 +2,13 @@ use std::process::Command;
 
 const NAME: &str = env!("CARGO_PKG_NAME");
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const BIN: &str = env!("CARGO_BIN_EXE_omn-settings");
+const BIN: &str = env!("CARGO_BIN_EXE_omn-settings-app");
 
 fn run(arg: &str) -> std::process::Output {
     Command::new(BIN)
         .arg(arg)
         .output()
-        .expect("run omn-settings")
+        .expect("run omn-settings-app")
 }
 
 #[test]

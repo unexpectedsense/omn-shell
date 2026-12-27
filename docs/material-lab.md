@@ -58,7 +58,7 @@ En Rune conviven varias técnicas distintas de vidrio:
 - Si el compositor no lo soporta, cae al `fill` o a un tinte neutro.
 - `RUNE_SYSTEM_MATERIAL=off` fuerza el fallback a tinte plano.
 - Ejemplos de referencia: `examples/glass-card`, `examples/glass-panel`, y el
-  uso real en `omn-settings` / `omn-bar`.
+  uso real en `omn-settings-app` / `omn-bar`.
 
 #### `WindowBackdrop`
 
@@ -168,10 +168,10 @@ Consideraciones de niri:
 
 - niri puede activar `xray` (blur del wallpaper en lugar de las ventanas de
   debajo) y `noise` (grano) según sus reglas `window-rule`/`layer-rule`.
-- Las reglas actuales de `omn-bar`, `omn-dock` y `omn-settings` ya usan
+- Las reglas actuales de `omn-bar`, `omn-dock` y `omn-settings-app` ya usan
   `xray false` y `noise 0.0`.
 - Si se quiere un acabado limpio para el laboratorio, se puede añadir una regla
-  `window-rule` para `omn-material-lab` similar a la de `omn-settings`; no se
+  `window-rule` para `omn-material-lab` similar a la de `omn-settings-app`; no se
   aplicó automáticamente ninguna regla nueva.
 
 ### 1.4 Dónde se toman los colores
