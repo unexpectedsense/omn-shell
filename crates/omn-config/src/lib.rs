@@ -5,6 +5,7 @@
 //! no clock and no UI. Callers own their file paths and threading; the helpers here only edit
 //! text, parse values and write atomically.
 
+pub mod cli;
 pub mod defaults;
 pub mod edit;
 pub mod effects;

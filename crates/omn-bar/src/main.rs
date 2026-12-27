@@ -96,7 +96,35 @@ mod runtime;
 mod theme;
 mod ui;
 
+const ABOUT: &str = "A frosted top bar for the niri compositor.";
+
+const HELP: &str = "\
+Usage:
+  omn-bar
+  omn-bar [COMMAND]
+  omn-bar [OPTIONS]
+
+No command starts the bar.
+
+Commands:
+  show       Show the bar on every display
+  hide       Hide the bar on every display
+  toggle     Toggle the bar on every display
+  status     Print whether the bar is shown or hidden
+  help       Show this help
+  version    Show the version
+
+Options:
+  -h, --help       Show this help (also: help)
+  -v, --version    Show the version (also: version)
+
+Environment:
+  OMN_BAR_SOCKET   Control socket (default: $XDG_RUNTIME_DIR/omn-bar.sock)
+";
 
 fn main() {
+    if omn_config::cli::handle_meta("omn-bar", env!("CARGO_PKG_VERSION"), ABOUT, HELP) {
+        return;
+    }
     runtime::run();
 }

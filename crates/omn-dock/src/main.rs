@@ -96,7 +96,40 @@ mod runtime;
 mod visibility;
 mod wm;
 
+const ABOUT: &str = "A bottom dock for the niri compositor.";
+
+const HELP: &str = "\
+Usage:
+  omn-dock
+  omn-dock [COMMAND]
+  omn-dock --migrate-ags [SOURCE]
+  omn-dock [OPTIONS]
+
+No command starts the dock.
+
+Commands:
+  show       Show the dock on every display
+  hide       Hide the dock on every display
+  toggle     Toggle the dock on every display
+  status     Print whether the dock is shown or hidden
+  help       Show this help
+  version    Show the version
+
+Options:
+      --migrate-ags [SOURCE]  Copy the AGS pinned list into dock.jsonc.new
+                              (default source: ~/.config/omn-dock-ags/config.json)
+  -h, --help                  Show this help (also: help)
+  -v, --version               Show the version (also: version)
+
+Environment:
+  OMN_DOCK_CONFIG  Dock configuration file
+  OMN_DOCK_SOCKET  Control socket (default: $XDG_RUNTIME_DIR/omn-dock.sock)
+";
+
 fn main() {
+    if omn_config::cli::handle_meta("omn-dock", env!("CARGO_PKG_VERSION"), ABOUT, HELP) {
+        return;
+    }
     // The migration is a one-shot file operation, dispatched before any window exists: a
     // `--migrate-ags` run on a headless box must never wait for a compositor.
     let mut args = std::env::args_os().skip(1);

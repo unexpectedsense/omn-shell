@@ -68,7 +68,33 @@ impl FocusState {
     }
 }
 
+const ABOUT: &str = "The shared settings window for the bar and dock.";
+
+const HELP: &str = "\
+Usage:
+  omn-settings
+  omn-settings [COMMAND]
+  omn-settings [OPTIONS]
+
+No command opens the settings window.
+
+Commands:
+  focus      Focus the running settings window
+  help       Show this help
+  version    Show the version
+
+Options:
+  -h, --help       Show this help (also: help)
+  -v, --version    Show the version (also: version)
+
+Environment:
+  OMN_SETTINGS_SOCKET  Activation socket (default: $XDG_RUNTIME_DIR/omn-settings.sock)
+";
+
 fn main() {
+    if omn_config::cli::handle_meta("omn-settings", env!("CARGO_PKG_VERSION"), ABOUT, HELP) {
+        return;
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(first) = args.first().filter(|arg| !arg.starts_with('-')) {
         std::process::exit(socket::client_mode(first));
