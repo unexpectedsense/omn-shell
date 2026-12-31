@@ -754,6 +754,7 @@ pub enum Msg {
     ControlGlass,
     ControlLanguage,
     ControlLanguageAuto,
+    ControlSettings,
 }
 
 impl Msg {
@@ -939,6 +940,7 @@ impl Msg {
         Msg::ControlGlass,
         Msg::ControlLanguage,
         Msg::ControlLanguageAuto,
+        Msg::ControlSettings,
     ];
 
     /// The stable catalog key this message reads.
@@ -1123,6 +1125,7 @@ impl Msg {
             Msg::ControlGlass => "control.glass",
             Msg::ControlLanguage => "control.language",
             Msg::ControlLanguageAuto => "control.language_auto",
+            Msg::ControlSettings => "control.settings",
         }
     }
 

@@ -209,6 +209,7 @@
     "control.light_theme": "Light theme",
     "control.glass": "Glass",
     "control.language": "Language",
-    "control.language_auto": "Automatic"
+    "control.language_auto": "Automatic",
+    "control.settings": "Settings"
   }
 }

@@ -79,7 +79,8 @@ component.
 - `crates/omn-bar/src/bar/` — the bar itself: `mod.rs` (state, `Setup`, `init`, popups, `poll`),
   `view.rs` (the left/centre/right regions and the frame), `widgets.rs` (buttons, items, workspace
   lines, `items_setup`), `layout.rs` (measurements and text styles), `clock.rs` (the wall clock),
-  `center_group.rs` and `control_center.rs` (the centre pill and the control popup),
+  `center_group.rs` and `control_center.rs` (the centre pill and the control popup, whose
+  header's cog launches `omn-settings-app`), `settings_icon.rs` (that Rune-drawn Lucide cog),
   `motion.rs` (the fade/lift), `previews.rs` and `tests.rs`.
 - `crates/omn-bar/src/runtime/` — the wiring: `mod.rs` (`run`, configuration, overlays, providers),
   `overlays.rs`, `providers.rs`, `headless.rs`, `config_watch.rs`, and `ipc/` (`mod.rs`,

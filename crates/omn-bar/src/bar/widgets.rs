@@ -149,7 +149,7 @@ fn item_button(
 
 /// Runs a command and reaps it on its own thread, so a click never forks on the UI thread and the
 /// child leaves no zombie behind. The child sees the `PATH` the bar was started with.
-fn launch(command: Vec<String>) {
+pub(super) fn launch(command: Vec<String>) {
     let Some((program, args)) = command.split_first() else {
         return;
     };

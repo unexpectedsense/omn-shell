@@ -514,15 +514,17 @@ Mod+comma { spawn "omn-settings-app"; }
 
 ## Control centre
 
-The switch icon right of the battery opens a small card. Its `Look & feel` section has switches
-for thick popup borders, `Light theme` and `Glass`, and a `Language` selector. The theme and glass
-switches share the bar's `settings.jsonc` handle with the Wi-Fi, sound and control-centre cards, so
-a change repaints every bar surface at once. The selector shows `Automatic` (follow the system
-locale) or one catalog's `<name> (<abbr>)`, and pressing it drops a row per language in `lang/`;
-opening the card rescans that folder. A choice is saved in `settings.jsonc` and applies to the
-bar and both panels at once. Escape, a primary press outside the card, or the icon again closes
-it. Pressing the Wi-Fi icon while the card is open switches to the Wi-Fi panel in the same click,
-and the reverse works too. Its snapshots regenerate with:
+The switch icon right of the battery opens a small card. Its header carries a compact,
+background-free settings cog on the right; pressing it launches `omn-settings-app` (which focuses
+an existing settings window through its activation socket) and closes the card. Its `Look & feel`
+section has switches for thick popup borders, `Light theme` and `Glass`, and a `Language`
+selector. The theme and glass switches share the bar's `settings.jsonc` handle with the Wi-Fi,
+sound and control-centre cards, so a change repaints every bar surface at once. The selector shows
+`Automatic` (follow the system locale) or one catalog's `<name> (<abbr>)`, and pressing it drops a
+row per language in `lang/`; opening the card rescans that folder. A choice is saved in
+`settings.jsonc` and applies to the bar and both panels at once. Escape, a primary press outside
+the card, or the icon again closes it. Pressing the Wi-Fi icon while the card is open switches to
+the Wi-Fi panel in the same click, and the reverse works too. Its snapshots regenerate with:
 
 ```sh
 for s in off on; do

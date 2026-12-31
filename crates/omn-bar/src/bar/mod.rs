@@ -22,6 +22,7 @@ pub(crate) mod control_center;
 pub(crate) mod layout;
 pub(crate) mod motion;
 pub(crate) mod previews;
+pub(crate) mod settings_icon;
 pub(crate) mod view;
 pub(crate) mod widgets;
 

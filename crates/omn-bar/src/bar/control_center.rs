@@ -3,6 +3,8 @@
 //! One per display. The bar hands it the button's rect and shows the card below it; the card is
 //! an overlay of its own so the Wi-Fi panel and this one never share state.
 
+use std::sync::Arc;
+
 use rune::{
     Cx, Cursor, El, Family, Key, KeyEvent, OutsideArea, OverlayHandle, OverlayPlacement,
     PointerButton, TextStyle, Tx, WindowBackdrop, col, el, row, text, tok,
@@ -14,11 +16,21 @@ use crate::theme::settings;
 use crate::ui::toggle;
 use crate::ui::panel;
 
+use super::settings_icon;
+use super::widgets;
+
 /// The card's width and its height bounds, and the gap under the bar button.
 pub const PANEL_W: f32 = 220.0;
 pub const MIN_H: f32 = 110.0;
 pub const MAX_H: f32 = 320.0;
 pub const PANEL_GAP: f32 = 6.0;
+
+/// The header's settings button hit area and glyph size.
+const SETTINGS_BUTTON: f32 = 24.0;
+/// The shared settings window's binary; it focuses an existing window over its own socket.
+const SETTINGS_COMMAND: &str = "omn-settings-app";
+
+type Launcher = Arc<dyn Fn(Vec<String>) + Send + Sync>;
 
 /// The card's title: Inter at its blackest cut, like the Wi-Fi card's heading.
 const TITLE: TextStyle = TextStyle::new(13.0, 900.0).family(Family::Named("Inter"));
@@ -45,6 +57,8 @@ pub struct State {
     pub language: settings::Language,
     /// Whether the language list is dropped down.
     pub language_open: bool,
+    /// Where the header's settings button sends its command; tests inject a recorder.
+    launch: Launcher,
 }
 
 impl State {
@@ -68,6 +82,7 @@ impl State {
             borders,
             language,
             language_open: false,
+            launch: Arc::new(|command| widgets::launch(command)),
         }
     }
 
@@ -193,6 +208,29 @@ pub fn flip_theme_switch(state: &mut State) {
 /// Toggles the shared frosted glass treatment, saving it and repainting every surface.
 pub fn flip_glass_switch(state: &mut State) {
     state.borders.set_glass(!state.borders.glass());
+}
+
+/// Launches the settings window off the UI thread and closes the card.
+fn open_settings(state: &mut State) {
+    (state.launch)(vec![SETTINGS_COMMAND.to_owned()]);
+    shut(state);
+}
+
+/// The header's compact settings button: just the cog, with no tile or hover wash.
+fn settings_button(colors: &palette::Colors) -> El {
+    let label = i18n::t(Msg::ControlSettings);
+    row()
+        .key("control-settings")
+        .size(SETTINGS_BUTTON, SETTINGS_BUTTON)
+        .items_center()
+        .justify_center()
+        .hit()
+        .cursor(Cursor::Pointer)
+        .role("button")
+        .label(label.clone())
+        .help(label)
+        .on_press(open_settings)
+        .child(settings_icon::view(SETTINGS_BUTTON, colors.base))
 }
 
 /// The selector's rows: `Automatic` first, then one per catalog.
@@ -362,8 +400,10 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
                 .child(
                     text(i18n::t(Msg::ControlTitle))
                         .font(TITLE)
-                        .color(colors.heading),
-                ),
+                        .color(colors.heading)
+                        .grow(1.0),
+                )
+                .child(settings_button(&colors)),
         )
         .child(el().w_full().h(1.0).fill(colors.divider))
         .child(
@@ -406,7 +446,7 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
 
 #[cfg(test)]
 mod tests {
-    use rune::{Mods, OverlayPlacement, PointerButton, Tx};
+    use rune::{Color, Mods, OverlayPlacement, PointerButton, Tx};
 
     use super::*;
 
@@ -708,4 +748,105 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_settings_button_paints_only_the_cog_without_a_tile() {
+        let state = state();
+        let mut rt = rune::Runtime::new(
+            state,
+            view,
+            (PANEL_W, 300.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let find = |rt: &rune::Runtime<State>| {
+            rt.elements()
+                .into_iter()
+                .find(|element| element.key.as_deref() == Some("control-settings"))
+                .expect("the settings button renders")
+        };
+        let button = find(&rt);
+        assert_eq!(button.fill, Color::TRANSPARENT, "the button has no tile fill");
+        assert_eq!(button.radius, 0.0, "the button has no rounded tile");
+        let rect = button.rect;
+        let x = rect[0] + rect[2] / 2.0;
+        let y = rect[1] + rect[3] / 2.0;
+        rt.pointer_move(x, y);
+        rt.frame(1.0 / 60.0);
+        let hovered = find(&rt);
+        assert_eq!(
+            hovered.fill,
+            Color::TRANSPARENT,
+            "hovering draws no background"
+        );
+        assert_eq!(hovered.hover, 0.0, "the button has no hover wash");
+    }
+
+    #[test]
+    fn the_header_has_a_compact_settings_button_with_an_accessible_name() {
+        let state = state();
+        let mut rt = rune::Runtime::new(
+            state,
+            view,
+            (PANEL_W, 300.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let button = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some("control-settings"))
+            .expect("the settings button renders");
+        assert_eq!(button.role, "button");
+        assert_eq!(button.label.as_deref(), Some("Settings"));
+        assert_eq!(button.help.as_deref(), Some("Settings"));
+        assert_eq!((button.rect[2], button.rect[3]), (SETTINGS_BUTTON, SETTINGS_BUTTON));
+        assert!(
+            (button.rect[0] + button.rect[2] - (PANEL_W - 12.0)).abs() < 0.5,
+            "the button sits at the header's right edge: {:?}",
+            button.rect
+        );
+        assert!(
+            button.rect[1] >= 12.0 && button.rect[1] + button.rect[3] <= 12.0 + 28.0,
+            "the button stays inside the 28 pt header row: {:?}",
+            button.rect
+        );
+    }
+
+    #[test]
+    fn pressing_the_settings_button_launches_the_app_and_closes_the_card() {
+        let mut state = state();
+        state.open = true;
+        let commands = Arc::new(std::sync::Mutex::new(Vec::<Vec<String>>::new()));
+        let seen = Arc::clone(&commands);
+        state.launch = Arc::new(move |command| {
+            seen.lock()
+                .expect("the fake launcher's command list")
+                .push(command);
+        });
+        let mut rt = rune::Runtime::new(
+            state,
+            view,
+            (PANEL_W, 300.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let rect = rt
+            .presented("control-settings")
+            .expect("the settings button is hit-testable")
+            .0;
+        let x = rect[0] + rect[2] / 2.0;
+        let y = rect[1] + rect[3] / 2.0;
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+        assert!(!rt.state.open, "the card closes after launching settings");
+        assert_eq!(
+            commands
+                .lock()
+                .expect("the fake launcher's command list")
+                .as_slice(),
+            &[vec!["omn-settings-app".to_owned()]]
+        );
+    }
 }

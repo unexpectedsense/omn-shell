@@ -193,6 +193,7 @@
     "control.light_theme": "Tema claro",
     "control.glass": "Vidrio",
     "control.language": "Idioma",
-    "control.language_auto": "Automático"
+    "control.language_auto": "Automático",
+    "control.settings": "Configuración"
   }
 }
