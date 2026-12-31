@@ -2,7 +2,7 @@
 //! depends on the machine or the user's files.
 
 use omn_config::lang::{CatalogMeta, catalogs};
-use omn_config::{EffectMode, Effects, Monitors, ProfileStore};
+use omn_config::{BluetoothSettings, EffectMode, Effects, Monitors, ProfileStore};
 use rune::TextEdit;
 
 use crate::app::{App, DisplayInfo, Page};
@@ -122,6 +122,32 @@ fn scene_dock_error(s: &mut App) {
     );
 }
 
+fn reset_bluetooth_scene(s: &mut App) {
+    s.page = Page::Bluetooth;
+    let defaults = BluetoothSettings::default();
+    s.bluetooth_downloads = TextEdit::new(&defaults.downloads_dir);
+    s.bluetooth_opener = TextEdit::new(&defaults.opener);
+    s.bluetooth_downloads_dirty = false;
+    s.bluetooth_opener_dirty = false;
+    s.saved_bluetooth = defaults;
+    s.error = None;
+}
+
+fn scene_bluetooth(s: &mut App) {
+    reset_bluetooth_scene(s);
+}
+
+fn scene_bluetooth_custom(s: &mut App) {
+    reset_bluetooth_scene(s);
+    let custom = BluetoothSettings {
+        downloads_dir: "/home/you/Downloads/bluetooth".to_owned(),
+        opener: "nautilus --new-window".to_owned(),
+    };
+    s.bluetooth_downloads = TextEdit::new(&custom.downloads_dir);
+    s.bluetooth_opener = TextEdit::new(&custom.opener);
+    s.saved_bluetooth = custom;
+}
+
 fn reset_effects_scene(s: &mut App) {
     s.page = Page::Effects;
     s.effects = Effects::default();
@@ -197,6 +223,8 @@ pub(crate) const SCENES: &[(&str, fn(&mut App))] = &[
     ("settings-bar-light-solid", scene_bar_light_solid),
     ("settings-bar-unavailable", scene_bar_unavailable),
     ("settings-bar-open", scene_bar_open),
+    ("settings-bluetooth", scene_bluetooth),
+    ("settings-bluetooth-custom", scene_bluetooth_custom),
     ("effects-default", scene_effects_default),
     ("effects-simulated", scene_effects_simulated),
     ("effects-profiles", scene_effects_profiles),
@@ -221,5 +249,29 @@ mod tests {
         scene_effects_profiles(&mut state);
         assert_eq!(state.profiles.active.as_deref(), Some("Night"));
         assert!(state.profiles.profile("Day").is_some());
+    }
+
+    #[test]
+    fn bluetooth_scenes_are_registered_and_open_the_bluetooth_page() {
+        for name in ["settings-bluetooth", "settings-bluetooth-custom"] {
+            let scene = SCENES
+                .iter()
+                .find(|(scene_name, _)| *scene_name == name)
+                .unwrap_or_else(|| panic!("{name} scene is registered"));
+            let mut state = preview_init();
+            (scene.1)(&mut state);
+            assert_eq!(state.page, Page::Bluetooth, "{name}");
+        }
+        let mut state = preview_init();
+        scene_bluetooth(&mut state);
+        assert_eq!(state.bluetooth_downloads.text, "~/Downloads/bluetooth");
+        assert_eq!(state.bluetooth_opener.text, "nautilus");
+        assert_eq!(state.saved_bluetooth, BluetoothSettings::default());
+        assert!(state.error.is_none());
+        scene_bluetooth_custom(&mut state);
+        assert_eq!(state.bluetooth_downloads.text, "/home/you/Downloads/bluetooth");
+        assert_eq!(state.bluetooth_opener.text, "nautilus --new-window");
+        assert_eq!(state.saved_bluetooth.downloads_dir, "/home/you/Downloads/bluetooth");
+        assert_eq!(state.saved_bluetooth.opener, "nautilus --new-window");
     }
 }

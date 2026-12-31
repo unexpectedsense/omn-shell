@@ -9,7 +9,8 @@ use std::sync::mpsc::Sender;
 
 use omn_config::lang::{CatalogMeta, catalogs, lang_dir};
 use omn_config::{
-    EffectMode, Effects, Monitors, Mode, ProfileStore, SurfaceEffects, legacy_mode, parse_effects,
+    BluetoothSettings, EffectMode, Effects, Monitors, Mode, ProfileStore, SurfaceEffects,
+    legacy_mode, parse_bluetooth, parse_effects, validate_downloads_dir, validate_opener,
 };
 use omn_theme::jsonc;
 use rune::{Key, KeyEvent, TextEdit, Tx};
@@ -24,12 +25,13 @@ pub(crate) const HEIGHT: f32 = 480.0;
 /// The sidebar's width.
 pub(crate) const SIDEBAR_W: f32 = 190.0;
 
-/// The sidebar pages in order: Bar, Dock, Effects, then Lens; the window opens on Dock.
+/// The sidebar pages in order: Bar, Dock, Bluetooth, Effects, then Lens; the window opens on Dock.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Page {
     Bar,
     #[default]
     Dock,
+    Bluetooth,
     Effects,
     Lens,
 }
@@ -137,6 +139,12 @@ pub(crate) struct App {
     pub(crate) profiles: ProfileStore,
     /// The new-profile name field on the Effects page.
     pub(crate) profile_name: TextEdit,
+    /// The Bluetooth downloads folder and opener drafts on the Bluetooth page.
+    pub(crate) bluetooth_downloads: TextEdit,
+    pub(crate) bluetooth_opener: TextEdit,
+    /// Whether each Bluetooth draft has unsaved edits from the user.
+    pub(crate) bluetooth_downloads_dirty: bool,
+    pub(crate) bluetooth_opener_dirty: bool,
     /// Discovered catalog metadata (code and display name), in the bar's order.
     pub(crate) catalogs: Vec<CatalogMeta>,
     /// The optional colour overrides from `colors.jsonc`; empty keeps the built-in palette.
@@ -153,6 +161,7 @@ pub(crate) struct App {
     pub(crate) saved_bar_glass: bool,
     pub(crate) saved_effects: Effects,
     pub(crate) saved_profiles: ProfileStore,
+    pub(crate) saved_bluetooth: BluetoothSettings,
     /// Inline save error, naming the failing path when there is one.
     pub(crate) error: Option<String>,
     /// Monotonic save generation; stale worker completions are ignored.
@@ -199,8 +208,13 @@ impl App {
             effects: Effects::default(),
             profiles: ProfileStore::default(),
             profile_name: TextEdit::default(),
+            bluetooth_downloads: TextEdit::default(),
+            bluetooth_opener: TextEdit::default(),
+            bluetooth_downloads_dirty: false,
+            bluetooth_opener_dirty: false,
             saved_effects: Effects::default(),
             saved_profiles: ProfileStore::default(),
+            saved_bluetooth: BluetoothSettings::default(),
             catalogs,
             palette: Palette::default(),
             error: None,
@@ -274,6 +288,9 @@ impl App {
         app.saved_effects = disk.effects;
         app.profiles = disk.profiles.clone();
         app.saved_profiles = disk.profiles;
+        app.bluetooth_downloads = TextEdit::new(&disk.bluetooth.downloads_dir);
+        app.bluetooth_opener = TextEdit::new(&disk.bluetooth.opener);
+        app.saved_bluetooth = disk.bluetooth;
         (app, warnings)
     }
 
@@ -528,6 +545,47 @@ impl App {
         }
     }
 
+    /// Mark the downloads draft as edited and return it for the text input callback.
+    pub(crate) fn edit_bluetooth_downloads(&mut self) -> &mut TextEdit {
+        self.bluetooth_downloads_dirty = true;
+        &mut self.bluetooth_downloads
+    }
+
+    /// Mark the opener draft as edited and return it for the text input callback.
+    pub(crate) fn edit_bluetooth_opener(&mut self) -> &mut TextEdit {
+        self.bluetooth_opener_dirty = true;
+        &mut self.bluetooth_opener
+    }
+
+    /// Validate both Bluetooth drafts and queue one atomic save job; invalid input keeps drafts.
+    pub(crate) fn save_bluetooth(&mut self) {
+        let downloads_dir = match validate_downloads_dir(&self.bluetooth_downloads.text) {
+            Ok(value) => value,
+            Err(why) => {
+                self.error = Some(format!("Downloads folder {why}"));
+                return;
+            }
+        };
+        let opener = match validate_opener(&self.bluetooth_opener.text) {
+            Ok(value) => value,
+            Err(why) => {
+                self.error = Some(format!("Opener {why}"));
+                return;
+            }
+        };
+        self.error = None;
+        self.bluetooth_downloads_dirty = false;
+        self.bluetooth_opener_dirty = false;
+        let generation = self.next_generation();
+        self.send_job(Job::Bluetooth {
+            generation,
+            value: BluetoothSettings {
+                downloads_dir,
+                opener,
+            },
+        });
+    }
+
     /// Install the save worker channel once the window starts. Press paths only send on it.
     pub(crate) fn attach_worker(&mut self, sender: Sender<Job>) {
         self.jobs = Some(sender);
@@ -592,7 +650,8 @@ impl App {
                 generation,
                 effects: self.effects,
             },
-            JobKind::ProfileAdd
+            JobKind::Bluetooth
+            | JobKind::ProfileAdd
             | JobKind::ProfileUpdate
             | JobKind::ProfileDelete
             | JobKind::ProfileApply
@@ -614,7 +673,13 @@ impl App {
                     Saved::Profiles(value) => Some(value.clone()),
                     _ => None,
                 };
+                let saved_bluetooth_value = match &saved {
+                    Saved::Bluetooth(value) => Some(value.clone()),
+                    _ => None,
+                };
+                let mut saved_changed = false;
                 if completion.generation > self.saved_generation {
+                    saved_changed = true;
                     match saved {
                         Saved::Monitors(value) => self.saved_monitors = value,
                         Saved::ThickBorders(value) => self.saved_thick_borders = value,
@@ -631,10 +696,12 @@ impl App {
                             self.saved_glass = value.dock.mode != EffectMode::Opaque;
                         }
                         Saved::Profiles(value) => self.saved_profiles = value,
+                        Saved::Bluetooth(value) => self.saved_bluetooth = value,
                     }
                     self.saved_generation = completion.generation;
                 }
                 if completion.generation == self.generation {
+                    let mut drafts_changed = false;
                     if let Some(value) = saved_effects_value {
                         self.effects = value;
                         self.sync_glass_flags();
@@ -642,7 +709,21 @@ impl App {
                     if let Some(value) = saved_profiles_value {
                         self.profiles = value;
                     }
-                    return self.error.take().is_some();
+                    if let Some(value) = saved_bluetooth_value {
+                        if !self.bluetooth_downloads_dirty
+                            && self.bluetooth_downloads.text != value.downloads_dir
+                        {
+                            self.bluetooth_downloads = TextEdit::new(&value.downloads_dir);
+                            drafts_changed = true;
+                        }
+                        if !self.bluetooth_opener_dirty
+                            && self.bluetooth_opener.text != value.opener
+                        {
+                            self.bluetooth_opener = TextEdit::new(&value.opener);
+                            drafts_changed = true;
+                        }
+                    }
+                    return drafts_changed || saved_changed || self.error.take().is_some();
                 }
                 false
             }
@@ -675,6 +756,13 @@ impl App {
                     }
                     JobKind::BarGlass => {
                         self.bar_glass = self.saved_bar_glass;
+                    }
+                    JobKind::Bluetooth => {
+                        self.bluetooth_downloads =
+                            TextEdit::new(&self.saved_bluetooth.downloads_dir);
+                        self.bluetooth_opener = TextEdit::new(&self.saved_bluetooth.opener);
+                        self.bluetooth_downloads_dirty = false;
+                        self.bluetooth_opener_dirty = false;
                     }
                     JobKind::Effects
                     | JobKind::ProfileAdd
@@ -748,6 +836,20 @@ impl App {
         if self.bar_glass != state.bar_glass || self.saved_bar_glass != state.bar_glass {
             self.bar_glass = state.bar_glass;
             self.saved_bar_glass = state.bar_glass;
+            changed = true;
+        }
+        if self.saved_bluetooth != state.bluetooth {
+            self.saved_bluetooth = state.bluetooth.clone();
+            changed = true;
+        }
+        if !self.bluetooth_downloads_dirty
+            && self.bluetooth_downloads.text != state.bluetooth.downloads_dir
+        {
+            self.bluetooth_downloads = TextEdit::new(&state.bluetooth.downloads_dir);
+            changed = true;
+        }
+        if !self.bluetooth_opener_dirty && self.bluetooth_opener.text != state.bluetooth.opener {
+            self.bluetooth_opener = TextEdit::new(&state.bluetooth.opener);
             changed = true;
         }
         if self.effects != state.effects || self.saved_effects != state.effects {
@@ -1032,6 +1134,7 @@ pub(crate) struct DiskState {
     pub(crate) bar_glass: bool,
     pub(crate) effects: Effects,
     pub(crate) profiles: ProfileStore,
+    pub(crate) bluetooth: BluetoothSettings,
     pub(crate) warnings: Vec<String>,
 }
 
@@ -1068,6 +1171,7 @@ pub(crate) fn read_disk_from_paths_with_profiles(
             dock: dock.effects,
         },
         profiles,
+        bluetooth: bar.bluetooth,
         warnings,
     }
 }
@@ -1238,6 +1342,7 @@ struct BarSettings {
     glass: bool,
     effects: Effects,
     monitors: Option<Monitors>,
+    bluetooth: BluetoothSettings,
 }
 
 fn read_bar_settings(path: Option<&Path>, warnings: &mut Vec<String>) -> BarSettings {
@@ -1248,6 +1353,7 @@ fn read_bar_settings(path: Option<&Path>, warnings: &mut Vec<String>) -> BarSett
         glass: true,
         effects: Effects::default(),
         monitors: None,
+        bluetooth: BluetoothSettings::default(),
     };
     let Some(path) = path else {
         return defaults();
@@ -1335,6 +1441,7 @@ fn read_bar_settings(path: Option<&Path>, warnings: &mut Vec<String>) -> BarSett
     if let Some(value) = object.get("monitors") {
         settings.monitors = Some(Monitors::from_value(value, "monitors", warnings));
     }
+    settings.bluetooth = parse_bluetooth(object, warnings);
     settings
 }
 
@@ -1738,6 +1845,7 @@ mod tests {
             glass: true,
             effects: Effects::default(),
             monitors: None,
+            bluetooth: BluetoothSettings::default(),
         };
         settings.thick = match object.get("thick_borders") {
             None => true,
@@ -2215,4 +2323,194 @@ mod tests {
         assert!(state.error.is_some());
     }
 
+
+    #[test]
+    fn bluetooth_settings_are_read_with_defaults_and_warnings() {
+        let dir = temp_dir("bluetoothread");
+        let dock = dir.join("dock.jsonc");
+        let bar = dir.join("settings.jsonc");
+        let (state, warnings) = App::load_from_paths(displays(), Some(&dock), Some(&bar), None);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(state.saved_bluetooth, omn_config::BluetoothSettings::default());
+        assert_eq!(state.bluetooth_downloads.text, "~/Downloads/bluetooth");
+        assert_eq!(state.bluetooth_opener.text, "nautilus");
+        assert!(!state.bluetooth_downloads_dirty && !state.bluetooth_opener_dirty);
+
+        std::fs::write(
+            &bar,
+            r#"{"bluetooth":{"downloads_dir":"/tmp/in","opener":"nautilus --new-window"}}"#,
+        )
+        .unwrap();
+        let (state, warnings) = App::load_from_paths(displays(), Some(&dock), Some(&bar), None);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(state.saved_bluetooth.downloads_dir, "/tmp/in");
+        assert_eq!(state.saved_bluetooth.opener, "nautilus --new-window");
+        assert_eq!(state.bluetooth_downloads.text, "/tmp/in");
+        assert_eq!(state.bluetooth_opener.text, "nautilus --new-window");
+
+        std::fs::write(
+            &bar,
+            r#"{"bluetooth":{"downloads_dir":"relative","opener":"nautilus '"}}"#,
+        )
+        .unwrap();
+        let (state, warnings) = App::load_from_paths(displays(), Some(&dock), Some(&bar), None);
+        assert_eq!(state.saved_bluetooth, omn_config::BluetoothSettings::default());
+        assert_eq!(state.bluetooth_downloads.text, "~/Downloads/bluetooth");
+        assert_eq!(state.bluetooth_opener.text, "nautilus");
+        assert!(warnings.iter().any(|w| w.contains("bluetooth.downloads_dir")), "{warnings:?}");
+        assert!(warnings.iter().any(|w| w.contains("bluetooth.opener")), "{warnings:?}");
+        std::fs::remove_dir_all(&dir).unwrap_or(());
+    }
+
+    #[test]
+    fn saving_bluetooth_validates_both_fields_and_queues_one_job() {
+        let mut state = app();
+        let (sender, receiver) = mpsc::channel();
+        state.attach_worker(sender);
+        for (downloads, opener) in [
+            ("", "nautilus"),
+            ("Downloads/bluetooth", "nautilus"),
+            ("~bob/x", "nautilus"),
+            ("/tmp/x", ""),
+            ("/tmp/x", "nautilus --new-window '"),
+        ] {
+            state.bluetooth_downloads = TextEdit::new(downloads);
+            state.bluetooth_opener = TextEdit::new(opener);
+            state.bluetooth_downloads_dirty = true;
+            state.bluetooth_opener_dirty = true;
+            state.save_bluetooth();
+            assert!(state.error.is_some(), "{downloads:?} / {opener:?}");
+            assert!(state.bluetooth_downloads_dirty && state.bluetooth_opener_dirty);
+            assert!(receiver.try_recv().is_err(), "invalid input queues no job");
+        }
+
+        state.bluetooth_downloads = TextEdit::new("  /tmp/in  ");
+        state.bluetooth_opener = TextEdit::new("  nautilus --new-window  ");
+        state.bluetooth_downloads_dirty = true;
+        state.bluetooth_opener_dirty = true;
+        state.save_bluetooth();
+        assert!(state.error.is_none(), "{:?}", state.error);
+        let job = receiver.try_recv().expect("one job");
+        assert!(receiver.try_recv().is_err());
+        match job {
+            Job::Bluetooth { generation, value } => {
+                assert_eq!(generation, 1);
+                assert_eq!(
+                    value,
+                    omn_config::BluetoothSettings {
+                        downloads_dir: "/tmp/in".to_owned(),
+                        opener: "nautilus --new-window".to_owned(),
+                    }
+                );
+            }
+            other => panic!("unexpected job: {other:?}"),
+        }
+        assert!(!state.bluetooth_downloads_dirty && !state.bluetooth_opener_dirty);
+    }
+
+    #[test]
+    fn bluetooth_completion_updates_clean_drafts_and_failure_restores_saved_values() {
+        let mut state = app();
+        let (sender, receiver) = mpsc::channel();
+        state.attach_worker(sender);
+        state.edit_bluetooth_downloads().text = "  /tmp/in  ".to_owned();
+        state.edit_bluetooth_opener().text = "  nautilus --new-window  ".to_owned();
+        assert!(state.bluetooth_downloads_dirty && state.bluetooth_opener_dirty);
+        state.save_bluetooth();
+        assert!(!state.bluetooth_downloads_dirty && !state.bluetooth_opener_dirty);
+        let Job::Bluetooth { generation, .. } = receiver.try_recv().unwrap() else {
+            panic!("expected bluetooth job");
+        };
+        assert_eq!(generation, 1);
+        assert!(state.apply_completion(Completion {
+            generation: 1,
+            outcome: Outcome::Saved(Saved::Bluetooth(omn_config::BluetoothSettings {
+                downloads_dir: "/tmp/in".to_owned(),
+                opener: "nautilus --new-window".to_owned(),
+            })),
+        }));
+        assert_eq!(state.saved_bluetooth.downloads_dir, "/tmp/in");
+        assert_eq!(state.bluetooth_downloads.text, "/tmp/in");
+        assert_eq!(state.bluetooth_opener.text, "nautilus --new-window");
+
+        state.bluetooth_downloads = TextEdit::new("/tmp/next");
+        state.save_bluetooth();
+        let Job::Bluetooth { generation: job_2, .. } = receiver.try_recv().unwrap() else {
+            panic!("expected bluetooth job");
+        };
+        assert_eq!(job_2, 2);
+        state.edit_bluetooth_opener().text = "dolphin".to_owned();
+        assert!(state.apply_completion(Completion {
+            generation: job_2,
+            outcome: Outcome::Saved(Saved::Bluetooth(omn_config::BluetoothSettings {
+                downloads_dir: "/tmp/next".to_owned(),
+                opener: "nautilus".to_owned(),
+            })),
+        }));
+        assert_eq!(state.saved_bluetooth.downloads_dir, "/tmp/next");
+        assert_eq!(state.bluetooth_downloads.text, "/tmp/next");
+        assert_eq!(state.bluetooth_opener.text, "dolphin", "dirty draft survives");
+        assert!(state.bluetooth_opener_dirty);
+
+        state.bluetooth_downloads = TextEdit::new("/tmp/fail");
+        state.bluetooth_opener = TextEdit::new("nautilus");
+        state.save_bluetooth();
+        let Job::Bluetooth { generation: job_3, .. } = receiver.try_recv().unwrap() else {
+            panic!("expected bluetooth job");
+        };
+        assert_eq!(job_3, 3);
+        assert!(state.apply_completion(Completion {
+            generation: job_3,
+            outcome: Outcome::Failed {
+                kind: JobKind::Bluetooth,
+                error: "/tmp/settings.jsonc: permission denied".to_owned(),
+            },
+        }));
+        assert_eq!(state.bluetooth_downloads.text, "/tmp/next");
+        assert_eq!(state.bluetooth_opener.text, "nautilus");
+        assert!(!state.bluetooth_downloads_dirty && !state.bluetooth_opener_dirty);
+        assert!(
+            state
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("settings.jsonc"))
+        );
+    }
+
+    #[test]
+    fn external_refresh_updates_clean_bluetooth_drafts_but_not_dirty_ones() {
+        let mut state = app();
+        state.saved_bluetooth = omn_config::BluetoothSettings::default();
+        state.bluetooth_downloads = TextEdit::new("~/Downloads/bluetooth");
+        state.bluetooth_opener = TextEdit::new("nautilus");
+        state.edit_bluetooth_opener().text = "dolphin".to_owned();
+        let external_bluetooth = omn_config::BluetoothSettings {
+            downloads_dir: "/tmp/ext".to_owned(),
+            opener: "thunar".to_owned(),
+        };
+        let external = DiskState {
+            monitors: Monitors::default(),
+            thick_borders: true,
+            language: "auto".to_owned(),
+            dots: true,
+            tooltip: true,
+            light_theme: false,
+            glass: false,
+            bar_light_theme: false,
+            bar_glass: true,
+            effects: Effects::default(),
+            profiles: omn_config::ProfileStore::default(),
+            bluetooth: external_bluetooth.clone(),
+            warnings: Vec::new(),
+        };
+        assert!(state.apply_external(&external, 0));
+        assert_eq!(state.saved_bluetooth, external_bluetooth);
+        assert_eq!(state.bluetooth_downloads.text, "/tmp/ext");
+        assert_eq!(state.bluetooth_opener.text, "dolphin", "dirty opener stays");
+        assert!(state.bluetooth_opener_dirty);
+
+        state.bluetooth_opener_dirty = false;
+        assert!(state.apply_external(&external, 0));
+        assert_eq!(state.bluetooth_opener.text, "thunar");
+    }
 }

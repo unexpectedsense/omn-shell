@@ -164,7 +164,7 @@ omn-settings-app focus            # focus the running window through its activat
 ```
 
 It opens one centred, floating, borderless glass window (about 720 × 480 pt) with `Bar`, `Dock`,
-`Effects` and `Lens` pages in sidebar order; it starts on `Dock`. Its dark/light palette follows the
+`Bluetooth`, `Effects` and `Lens` pages in sidebar order; it starts on `Dock`. Its dark/light palette follows the
 dock's `theme` value read from `dock.jsonc` and switches live with the `Light theme` toggle. A
 second `omn-settings-app`
 invocation sends `focus` over `$OMN_SETTINGS_SOCKET`, else
@@ -195,6 +195,12 @@ unknown verbs). Without a runtime folder the window still opens and the failure 
   current choice; opening it lists `Automatic` plus every discovered catalog in an anchored,
   height-capped scrollable list. A saved code with no catalog stays visible as a disabled,
   unavailable choice until another is selected.
+- **Bluetooth page**: `Downloads folder` (`bluetooth.downloads_dir`) and `Open with`
+  (`bluetooth.opener`) text fields with a `Save` button. Both paths and the opener are validated
+  together on Save or Return; invalid input shows an inline error, keeps the drafts and queues no
+  write. Typing alone never writes. A valid save trims both values and lets the worker edit only
+  those two leaves in `settings.jsonc` in one atomic write, preserving comments, key order and
+  unknown keys. External file edits refresh clean fields without clobbering a field being edited.
 - **Effects page**: three surface cards (`Bar`, `Popups` and `Dock`), each with a mode selector
   (`Auto`, `Compositor`, `Simulated`, `Opaque`) and opacity, border, blur sigma and frost sliders,
   plus a read-only `Compositor blur: available/unavailable` capability note from Rune's
@@ -430,11 +436,15 @@ Incoming Bluetooth file pushes use `org.bluez.obex.Agent1` registered through
 `org.bluez.obex.AgentManager1` on a second session-bus connection; registering activates `obexd`,
 which advertises OBEX Object Push on the adapter. An incoming push auto-opens the panel (if needed)
 with an `Incoming file` dialog naming the sender device, filename and size; `Accept` returns a unique
-path under `~/Downloads` (never overwriting an existing file) and `Reject`, Close or `Esc` declines
-it. Accepted transfers show a compact progress row with received percentage/bytes, a bar, and a
-cancel button while active; completed rows also carry a small folder icon that opens the file's
-location, and finished rows stay until dismissed. Progress comes
-from `org.bluez.obex.Transfer1` property signals, so there is no polling.
+path under obexd's cache root and `Reject`, Close or `Esc` declines it. Accepted transfers show a
+compact progress row with received percentage/bytes, a bar, and a cancel button while active;
+when a transfer completes it is moved into the configured `bluetooth.downloads_dir` (default
+`~/Downloads/bluetooth`, created if missing) with a unique name so no existing file is overwritten.
+Completed rows carry a small folder icon that opens the file's folder directly with the configured
+`bluetooth.opener` (default `nautilus`; optional arguments allowed, the folder is appended as the
+last argument, no shell or `xdg-open`), and finished rows stay until dismissed. Both settings apply
+live without restarting the bar; progress comes from `org.bluez.obex.Transfer1` property signals, so
+there is no polling.
 
 The bar talks to BlueZ over D-Bus with `zbus`, off the UI thread: one provider thread reads the
 managed objects, follows adapter/device/battery signals without polling and runs blocking pair,
@@ -857,6 +867,13 @@ weight, the language and the shared monitor selection:
     "bar": { "mode": "auto", "opacity": 0.42, "radius": 0, "border": 1, "blur_sigma": 18, "frost": 0.55 },
     "popups": { "mode": "auto", "opacity": 0.42, "radius": 6, "border": 1, "blur_sigma": 18, "frost": 0.55 }
   },
+  // Bluetooth file transfers. `downloads_dir` is an absolute path or `~/...`; completed
+  // files are moved there and the folder is created when missing.
+  "bluetooth": {
+    "downloads_dir": "~/Downloads/bluetooth",
+    // Program that opens a completed transfer's folder. May include arguments.
+    "opener": "nautilus"
+  },
   // Which displays draw the bar. "all" draws every display; "selected" draws only the listed
   // connector names (Display.name, e.g. "DP-1"). A newly connected display needs a restart.
   "monitors": {
@@ -867,15 +884,18 @@ weight, the language and the shared monitor selection:
 ```
 
 A missing key keeps its default (`thick_borders: true`, `language: "auto"`, `theme: "dark"`,
-`style.glass: true`, `effects.bar`/`effects.popups` auto at the values above), an unknown key is
-ignored, and a value of the wrong type warns and keeps the default. Out-of-range effect numbers
-clamp to their documented ranges. The switches and the selector edit only their own leaf in the
-file, keeping comments, key order and unknown keys; the settings window edits the monitor block in
-both this file and `dock.jsonc` as one preflighted transaction, and writes `effects.bar`/
-`effects.popups`/`effects.dock` plus the profile library through the same worker with rollback on
-failure. External edits are picked up by the watchers: `thick_borders`, `theme`, `style.glass` and
-the `effects` blocks are remembered by the bar's shared settings handle, `language` reloads the
-catalogs, `monitors` masks the displays live, and profile-file edits refresh the active profile.
+`style.glass: true`, `effects.bar`/`effects.popups` auto at the values above,
+`bluetooth.downloads_dir: "~/Downloads/bluetooth"`, `bluetooth.opener: "nautilus"`), an unknown key
+is ignored, and a value of the wrong type or an invalid Bluetooth path/opener warns and keeps the
+default. Out-of-range effect numbers clamp to their documented ranges. The switches and the
+selector edit only their own leaf in the file, keeping comments, key order and unknown keys; the
+settings window edits the monitor block in both this file and `dock.jsonc` as one preflighted
+transaction, writes `bluetooth.downloads_dir` and `bluetooth.opener` together in one atomic edit,
+and writes `effects.bar`/`effects.popups`/`effects.dock` plus the profile library through the same
+worker with rollback on failure. External edits are picked up by the watchers: `thick_borders`,
+`theme`, `style.glass`, `bluetooth` and the `effects` blocks are remembered by the bar's shared
+settings handle, `language` reloads the catalogs, `monitors` masks the displays live, and
+profile-file edits refresh the active profile.
 Deleting the file brings back the defaults.
 The settings file's display precedence in `omn-settings-app` is a valid `monitors` in `dock.jsonc`,
 then a valid one here, then `all`.

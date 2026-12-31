@@ -42,8 +42,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use omn_config::{
-    EffectMode, Effects, Monitors, SurfaceEffects, defaults, legacy_mode, parse_effects,
-    read_or_default, set_path, write_atomic,
+    BluetoothSettings, EffectMode, Effects, Monitors, SurfaceEffects, DEFAULT_OPENER, defaults,
+    legacy_mode, parse_bluetooth, parse_command, parse_effects, read_or_default,
+    resolve_downloads_dir, set_path, write_atomic,
 };
 use serde_json::Value;
 
@@ -74,6 +75,7 @@ pub(crate) struct Saved {
     pub(crate) bar_effects: SurfaceEffects,
     pub(crate) popups_effects: SurfaceEffects,
     pub(crate) monitors: Monitors,
+    pub(crate) bluetooth: BluetoothSettings,
 }
 
 type AppearanceHook = Arc<dyn Fn() + Send + Sync>;
@@ -118,6 +120,8 @@ pub struct Borders {
     glass: Arc<AtomicBool>,
     /// Portable effect settings for the bar and its popup cards.
     effects: Arc<RwLock<Effects>>,
+    /// Bluetooth file-transfer settings shared with the panel and OBEX receiver.
+    bluetooth: Arc<RwLock<BluetoothSettings>>,
     /// Where [`Borders::flip`] and [`Language::set`] save; `None` for previews and tests.
     path: Option<PathBuf>,
 }
@@ -133,6 +137,7 @@ impl Borders {
             DEFAULT_LIGHT_THEME,
             DEFAULT_GLASS,
             effects_from_glass(DEFAULT_GLASS),
+            BluetoothSettings::default(),
         )
     }
 
@@ -146,6 +151,7 @@ impl Borders {
             light_theme,
             glass,
             effects_from_glass(glass),
+            BluetoothSettings::default(),
         )
     }
 
@@ -166,6 +172,7 @@ impl Borders {
             light_theme,
             true,
             effects,
+            BluetoothSettings::default(),
         )
     }
 
@@ -184,6 +191,7 @@ impl Borders {
             DEFAULT_LIGHT_THEME,
             DEFAULT_GLASS,
             effects_from_glass(DEFAULT_GLASS),
+            BluetoothSettings::default(),
         )
     }
 
@@ -195,6 +203,7 @@ impl Borders {
         light_theme: bool,
         glass: bool,
         effects: Effects,
+        bluetooth: BluetoothSettings,
     ) -> Borders {
         Borders {
             thick: Arc::new(AtomicBool::new(thick)),
@@ -203,6 +212,7 @@ impl Borders {
             light: Arc::new(AtomicBool::new(light_theme)),
             glass: Arc::new(AtomicBool::new(glass)),
             effects: Arc::new(RwLock::new(effects)),
+            bluetooth: Arc::new(RwLock::new(bluetooth)),
             path,
         }
     }
@@ -413,6 +423,50 @@ impl Borders {
         }
     }
 
+    /// The live Bluetooth transfer settings.
+    pub fn bluetooth(&self) -> BluetoothSettings {
+        self.bluetooth
+            .read()
+            .unwrap_or_else(|err| err.into_inner())
+            .clone()
+    }
+
+    /// Resolves the live downloads folder with `home` as the `~` expansion target.
+    fn downloads_dir_with(&self, home: Option<&Path>) -> PathBuf {
+        resolve_downloads_dir(&self.bluetooth(), home)
+    }
+
+    /// Resolves the live downloads folder, warning once when `HOME` is missing for a `~` path.
+    pub fn downloads_dir(&self) -> PathBuf {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        if home.is_none() && self.bluetooth().downloads_dir.starts_with('~') {
+            static WARNED: std::sync::Once = std::sync::Once::new();
+            WARNED.call_once(|| {
+                eprintln!("omn-bar: bluetooth: HOME is not set; resolving the downloads folder relative to the working directory");
+            });
+        }
+        self.downloads_dir_with(home.as_deref())
+    }
+
+    /// Splits the live opener command into program and arguments.
+    pub fn opener_command(&self) -> (String, Vec<String>) {
+        let opener = self.bluetooth().opener;
+        parse_command(&opener).unwrap_or_else(|_| (DEFAULT_OPENER.to_owned(), Vec::new()))
+    }
+
+    /// Takes Bluetooth settings read from the file without writing them or repainting.
+    pub fn remember_bluetooth(&self, next: BluetoothSettings) -> bool {
+        let mut guard = self
+            .bluetooth
+            .write()
+            .unwrap_or_else(|err| err.into_inner());
+        if *guard == next {
+            return false;
+        }
+        *guard = next;
+        true
+    }
+
     /// Takes a border value read from the file without writing it back, so an external edit
     /// shows in every popup card.
     pub fn remember(&self, thick: bool) {
@@ -532,6 +586,7 @@ pub fn load() -> (Borders, Vec<String>) {
                     popups: saved.popups_effects,
                     ..Effects::default()
                 },
+                saved.bluetooth,
             ),
             warnings,
         ),
@@ -544,6 +599,7 @@ pub fn load() -> (Borders, Vec<String>) {
                 DEFAULT_LIGHT_THEME,
                 DEFAULT_GLASS,
                 effects_from_glass(DEFAULT_GLASS),
+                BluetoothSettings::default(),
             );
             match write_default(&path) {
                 Ok(()) => (
@@ -562,6 +618,7 @@ pub fn load() -> (Borders, Vec<String>) {
                 DEFAULT_LIGHT_THEME,
                 DEFAULT_GLASS,
                 effects_from_glass(DEFAULT_GLASS),
+                BluetoothSettings::default(),
             ),
             vec![err.to_string()],
         ),
@@ -693,6 +750,7 @@ fn parse(text: &str) -> Result<(Saved, Vec<String>), String> {
     let popups_effects = parsed.popups;
     let glass = effects::is_glass(bar_effects);
     let monitors = Monitors::from_object(object, &mut warnings);
+    let bluetooth = parse_bluetooth(object, &mut warnings);
     Ok((
         Saved {
             thick,
@@ -702,6 +760,7 @@ fn parse(text: &str) -> Result<(Saved, Vec<String>), String> {
             bar_effects,
             popups_effects,
             monitors,
+            bluetooth,
         },
         warnings,
     ))
@@ -1121,6 +1180,79 @@ mod tests {
         assert_eq!(saved.bar_effects.mode, omn_config::EffectMode::Auto);
         assert_eq!(saved.popups_effects.mode, omn_config::EffectMode::Auto);
         drop(std::fs::remove_file(&path));
+    }
+
+    #[test]
+    fn bluetooth_defaults_and_custom_values_load_with_warnings_on_bad_values() {
+        let (saved, warnings) = parse("{}").expect("valid JSON");
+        assert_eq!(saved.bluetooth, omn_config::BluetoothSettings::default());
+        assert!(warnings.is_empty());
+
+        let (saved, warnings) = parse(
+            r##"{
+              // keep this comment
+              "bluetooth": {
+                "downloads_dir": "/tmp/incoming",
+                "opener": "nautilus --new-window"
+              }
+            }"##,
+        )
+        .expect("valid JSON");
+        assert_eq!(saved.bluetooth.downloads_dir, "/tmp/incoming");
+        assert_eq!(saved.bluetooth.opener, "nautilus --new-window");
+        assert!(warnings.is_empty(), "{warnings:?}");
+
+        let (saved, warnings) =
+            parse(r##"{"bluetooth":{"downloads_dir":"relative","opener":"nautilus '"}}"##)
+                .expect("valid JSON");
+        assert_eq!(saved.bluetooth, omn_config::BluetoothSettings::default());
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert!(warnings.iter().any(|w| w.contains("bluetooth.downloads_dir")));
+        assert!(warnings.iter().any(|w| w.contains("bluetooth.opener")));
+    }
+
+    #[test]
+    fn remember_bluetooth_updates_only_the_live_value() {
+        let borders = Borders::detached(true);
+        assert_eq!(borders.bluetooth(), omn_config::BluetoothSettings::default());
+        let next = omn_config::BluetoothSettings {
+            downloads_dir: "/tmp/bluetooth".to_owned(),
+            opener: "dolphin --new-window".to_owned(),
+        };
+        assert!(borders.remember_bluetooth(next.clone()));
+        assert_eq!(borders.bluetooth(), next);
+        assert!(!borders.remember_bluetooth(next.clone()));
+        assert_eq!(borders.opener_command(), ("dolphin".to_owned(), vec!["--new-window".to_owned()]));
+        assert_eq!(
+            borders.downloads_dir_with(Some(Path::new("/home/me"))),
+            PathBuf::from("/tmp/bluetooth")
+        );
+    }
+
+    #[test]
+    fn downloads_dir_expands_home_and_opener_falls_back() {
+        let borders = Borders::detached(true);
+        assert_eq!(
+            borders.downloads_dir_with(Some(Path::new("/home/me"))),
+            PathBuf::from("/home/me/Downloads/bluetooth")
+        );
+        assert_eq!(
+            borders.downloads_dir_with(None),
+            PathBuf::from("Downloads/bluetooth")
+        );
+        assert_eq!(
+            borders.opener_command(),
+            ("nautilus".to_owned(), Vec::new())
+        );
+        let custom = omn_config::BluetoothSettings {
+            downloads_dir: "~/Incoming".to_owned(),
+            opener: "nautilus --new-window".to_owned(),
+        };
+        borders.remember_bluetooth(custom);
+        assert_eq!(
+            borders.opener_command(),
+            ("nautilus".to_owned(), vec!["--new-window".to_owned()])
+        );
     }
 
     #[test]

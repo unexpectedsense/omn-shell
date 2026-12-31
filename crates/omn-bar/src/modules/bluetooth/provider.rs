@@ -7,7 +7,6 @@
 //! prompts and apply property signals while `Pair` or `Connect` is in flight.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
@@ -24,7 +23,7 @@ use crate::modules::bluetooth::service::backend::{
 };
 use crate::modules::bluetooth::service::model::{ActionError, AdapterId, DeviceId};
 use crate::modules::bluetooth::service::obex::{
-    ObexClient, ObexEvent, ObexHost, TransferAnswer, obex_channels_in,
+    DownloadsProvider, ObexClient, ObexEvent, ObexHost, TransferAnswer, obex_channels_with,
 };
 pub use crate::modules::bluetooth::service::state::PanelData;
 use crate::modules::bluetooth::service::state::{Action, ServiceState};
@@ -130,7 +129,7 @@ struct Provider {
 impl Provider {
     fn new(
         panels: Vec<OverlayHandle<panel::State>>,
-        download_dir: PathBuf,
+        downloads: DownloadsProvider,
         backend: Result<Box<dyn Backend>, ActionError>,
         events: Sender<BackendEvent>,
         agent: AgentClient,
@@ -140,7 +139,7 @@ impl Provider {
             Ok(backend) => (Some(Arc::new(Mutex::new(backend))), None),
             Err(err) => (None, Some(err.to_string())),
         };
-        let (obex, obex_host) = obex_channels_in(download_dir);
+        let (obex, obex_host) = obex_channels_with(downloads);
         let mut provider = Provider {
             panels,
             backend,
@@ -476,7 +475,7 @@ impl Drop for Provider {
 /// sender is cloned into [`Handle`] for shutdown.
 pub fn spawn(
     panels: Vec<OverlayHandle<panel::State>>,
-    download_dir: PathBuf,
+    downloads: DownloadsProvider,
     backend: BackendFactory,
     commands: Commands,
     rx: Receiver<Command>,
@@ -512,7 +511,7 @@ pub fn spawn(
     let sender = commands.sender();
     let thread = thread::spawn(move || {
         let backend = backend();
-        let mut provider = Provider::new(panels, download_dir, backend, events_tx, agent_client, inbox_tx);
+        let mut provider = Provider::new(panels, downloads, backend, events_tx, agent_client, inbox_tx);
         provider.open(agent_host);
         loop {
             match inbox_rx.recv() {
@@ -626,8 +625,8 @@ mod tests {
         }
     }
 
-    fn test_downloads() -> PathBuf {
-        PathBuf::from("/tmp/omn-bar-bluetooth-downloads")
+    fn test_downloads() -> DownloadsProvider {
+        Arc::new(|| std::path::PathBuf::from("/tmp/omn-bar-bluetooth-downloads"))
     }
 
     fn direct_provider(

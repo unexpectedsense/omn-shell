@@ -9,11 +9,12 @@ const GRID: f32 = 24.0;
 /// Lucide's 2 pt stroke on the grid, in the slot's points.
 const STROKE: f32 = 2.0 * SLOT / GRID;
 
-/// The two sidebar glyphs: a panel with a top bar, and a dock panel with a bottom strip.
+/// The sidebar glyphs: bar, dock, Bluetooth, effects and lens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SidebarIcon {
     Bar,
     Dock,
+    Bluetooth,
     Effects,
     Lens,
 }
@@ -28,6 +29,15 @@ const BAR_DASH_RIGHT: &str = "M19 9h2";
 const DOCK_FRAME: &str = "M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z";
 const DOCK_TOP: &str = "M2 8h20";
 const DOCK_BOTTOM: &str = "M6 16h12";
+/// Lucide Bluetooth rune: one open polyline on the 24 grid.
+const BLUETOOTH_GLYPH: [[f32; 2]; 6] = [
+    [7.0, 7.0],
+    [17.0, 17.0],
+    [12.0, 22.0],
+    [12.0, 2.0],
+    [17.0, 7.0],
+    [7.0, 17.0],
+];
 const EFFECTS_SPARK: &str = "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8Z";
 const EFFECTS_PLUS_V: &str = "M19 3v4";
 const EFFECTS_PLUS_H: &str = "M21 5h-4";
@@ -63,6 +73,13 @@ impl SidebarIcon {
                 .stroke_svg(DOCK_FRAME, STROKE, LineCap::Round, color)
                 .stroke_svg(DOCK_TOP, STROKE, LineCap::Round, color)
                 .stroke_svg(DOCK_BOTTOM, STROKE, LineCap::Round, color),
+            SidebarIcon::Bluetooth => Shape::new().stroke_with(
+                BLUETOOTH_GLYPH.to_vec(),
+                false,
+                STROKE,
+                LineCap::Round,
+                color,
+            ),
             SidebarIcon::Effects => Shape::new()
                 .stroke_svg(EFFECTS_SPARK, STROKE, LineCap::Round, color)
                 .stroke_svg(EFFECTS_PLUS_V, STROKE, LineCap::Round, color)
@@ -132,6 +149,7 @@ mod tests {
         for icon in [
             SidebarIcon::Bar,
             SidebarIcon::Dock,
+            SidebarIcon::Bluetooth,
             SidebarIcon::Effects,
             SidebarIcon::Lens,
         ] {

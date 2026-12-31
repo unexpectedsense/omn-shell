@@ -15,8 +15,8 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, SystemTime};
 
 use omn_config::{
-    EffectMode, Effects, Monitors, ProfileStore, SurfaceEffects, defaults, legacy_mode,
-    parse_effects, set_path, write_atomic,
+    BluetoothSettings, EffectMode, Effects, Monitors, ProfileStore, SurfaceEffects, defaults,
+    legacy_mode, parse_effects, set_path, validate_downloads_dir, validate_opener, write_atomic,
 };
 use omn_theme::jsonc;
 use rune::AppHandle;
@@ -39,6 +39,7 @@ pub(crate) enum JobKind {
     Glass,
     BarTheme,
     BarGlass,
+    Bluetooth,
     Effects,
     ProfileAdd,
     ProfileUpdate,
@@ -94,6 +95,10 @@ pub(crate) enum Job {
         generation: u64,
         effects: Effects,
     },
+    Bluetooth {
+        generation: u64,
+        value: BluetoothSettings,
+    },
     ProfileAdd {
         generation: u64,
         name: String,
@@ -130,6 +135,7 @@ impl Job {
             | Job::BarTheme { generation, .. }
             | Job::BarGlass { generation, .. }
             | Job::Effects { generation, .. }
+            | Job::Bluetooth { generation, .. }
             | Job::ProfileAdd { generation, .. }
             | Job::ProfileUpdate { generation, .. }
             | Job::ProfileDelete { generation, .. }
@@ -154,6 +160,7 @@ pub(crate) enum Saved {
     BarGlass(bool),
     Effects(Effects),
     Profiles(ProfileStore),
+    Bluetooth(BluetoothSettings),
 }
 
 /// What the worker reports for one job.
@@ -541,6 +548,34 @@ fn save_bar_glass_with(
     fs.write_atomic(path, &edited).map_err(|err| SaveError::at(path, err.to_string()))
 }
 
+pub(crate) fn save_bluetooth_with(
+    fs: &impl Fs,
+    path: &Path,
+    value: &BluetoothSettings,
+) -> Result<(), SaveError> {
+    let downloads = validate_downloads_dir(&value.downloads_dir)
+        .map_err(|why| SaveError::at(path, format!("`bluetooth.downloads_dir`: {why}")))?;
+    let opener = validate_opener(&value.opener)
+        .map_err(|why| SaveError::at(path, format!("`bluetooth.opener`: {why}")))?;
+    let previous = read_previous(fs, path)?;
+    let text = previous.as_deref().unwrap_or(defaults::BAR_SETTINGS);
+    let with_downloads = set_path(
+        text,
+        "bluetooth.downloads_dir",
+        &Value::String(downloads),
+    )
+    .ok_or_else(|| SaveError::at(path, "could not edit `bluetooth.downloads_dir`"))?;
+    let edited = set_path(
+        &with_downloads,
+        "bluetooth.opener",
+        &Value::String(opener),
+    )
+    .ok_or_else(|| SaveError::at(path, "could not edit `bluetooth.opener`"))?;
+    validate_object(&edited, path)?;
+    fs.write_atomic(path, &edited)
+        .map_err(|err| SaveError::at(path, err.to_string()))
+}
+
 fn save_key_with(
     fs: &impl Fs,
     path: &Path,
@@ -687,6 +722,16 @@ fn run_job_with_paths(
                 )),
             };
             (JobKind::BarGlass, result)
+        }
+        Job::Bluetooth { value, .. } => {
+            let result = match bar {
+                Some(bar) => save_bluetooth_with(fs, bar, &value)
+                    .map(|()| Saved::Bluetooth(value)),
+                None => Err(SaveError::plain(
+                    "no settings paths available (HOME is not set)",
+                )),
+            };
+            (JobKind::Bluetooth, result)
         }
         Job::Effects { effects, .. } => {
             let result = match (dock, bar) {
@@ -1729,6 +1774,7 @@ mod tests {
             bar_glass: false,
             effects: external_effects,
             profiles: omn_config::ProfileStore::default(),
+            bluetooth: BluetoothSettings::default(),
             warnings: Vec::new(),
         };
         // A watcher read from before the press (generation 0) must not clobber the local choice.
@@ -2158,6 +2204,125 @@ mod tests {
         std::fs::write(&profiles, store.render()).unwrap();
         let state = watcher.poll().expect("profile edit is observed");
         assert_eq!(state.profiles.profiles.len(), 2);
+        assert!(watcher.poll().is_none());
+        std::fs::remove_dir_all(&dir).unwrap_or(());
+    }
+
+    #[test]
+    fn bluetooth_job_edits_both_leaves_preserving_comments_and_unknown_keys() {
+        let dir = temp_dir("bluetoothjob");
+        let dock = dir.join("dock.jsonc");
+        let bar = dir.join("settings.jsonc");
+        std::fs::write(
+            &bar,
+            r##"{
+  // keep this settings comment
+  "thick_borders": true,
+  "bluetooth": {
+    // downloads comment
+    "downloads_dir": "~/Downloads/bluetooth",
+    "opener": "nautilus",
+    "future": 7
+  },
+  "unknown": { "x": 1 }
+}
+"##,
+        )
+        .unwrap();
+        let value = omn_config::BluetoothSettings {
+            downloads_dir: "/tmp/in".to_owned(),
+            opener: "nautilus --new-window".to_owned(),
+        };
+        let completion = run_job_with(
+            &RealFs,
+            Some(&dock),
+            Some(&bar),
+            Job::Bluetooth {
+                generation: 5,
+                value: value.clone(),
+            },
+        );
+        assert_eq!(completion.generation, 5);
+        assert_eq!(completion.outcome, Outcome::Saved(Saved::Bluetooth(value)));
+        let text = std::fs::read_to_string(&bar).unwrap();
+        assert!(text.contains("// keep this settings comment"), "{text}");
+        assert!(text.contains("// downloads comment"), "{text}");
+        assert!(text.contains("\"downloads_dir\": \"/tmp/in\""), "{text}");
+        assert!(text.contains("\"opener\": \"nautilus --new-window\""), "{text}");
+        assert!(text.contains("\"future\": 7"), "{text}");
+        assert!(text.contains("\"unknown\": { \"x\": 1 }"), "{text}");
+        let parsed: Value = serde_json::from_str(&jsonc::normalize(&text)).unwrap();
+        assert_eq!(parsed["bluetooth"]["future"], Value::from(7));
+        std::fs::remove_dir_all(&dir).unwrap_or(());
+    }
+
+    #[test]
+    fn bluetooth_job_creates_the_default_file_when_missing() {
+        let dir = temp_dir("bluetoothmissing");
+        let dock = dir.join("dock.jsonc");
+        let bar = dir.join("settings.jsonc");
+        let value = omn_config::BluetoothSettings {
+            downloads_dir: "~/Incoming".to_owned(),
+            opener: "dolphin".to_owned(),
+        };
+        let completion = run_job_with(
+            &RealFs,
+            Some(&dock),
+            Some(&bar),
+            Job::Bluetooth {
+                generation: 1,
+                value: value.clone(),
+            },
+        );
+        assert_eq!(completion.outcome, Outcome::Saved(Saved::Bluetooth(value)));
+        let text = std::fs::read_to_string(&bar).unwrap();
+        assert!(text.contains("// Bluetooth file transfers."), "{text}");
+        assert!(text.contains("\"downloads_dir\": \"~/Incoming\""), "{text}");
+        assert!(text.contains("\"opener\": \"dolphin\""), "{text}");
+        assert!(text.contains("\"thick_borders\""));
+        std::fs::remove_dir_all(&dir).unwrap_or(());
+    }
+
+    #[test]
+    fn malformed_bluetooth_save_leaves_the_file_untouched_and_names_the_path() {
+        let dir = temp_dir("bluetoothmalformed");
+        let dock = dir.join("dock.jsonc");
+        let bar = dir.join("settings.jsonc");
+        let broken = "{ not json";
+        std::fs::write(&bar, broken).unwrap();
+        let completion = run_job_with(
+            &RealFs,
+            Some(&dock),
+            Some(&bar),
+            Job::Bluetooth {
+                generation: 2,
+                value: omn_config::BluetoothSettings::default(),
+            },
+        );
+        assert_eq!(std::fs::read_to_string(&bar).unwrap(), broken);
+        match completion.outcome {
+            Outcome::Failed {
+                kind: JobKind::Bluetooth,
+                error,
+            } => assert!(error.contains("settings.jsonc"), "{error}"),
+            other => panic!("unexpected outcome: {other:?}"),
+        }
+        std::fs::remove_dir_all(&dir).unwrap_or(());
+    }
+
+    #[test]
+    fn watcher_observes_bluetooth_file_changes() {
+        let dir = temp_dir("bluetoothwatcher");
+        let dock = dir.join("dock.jsonc");
+        let bar = dir.join("settings.jsonc");
+        std::fs::write(&bar, r#"{"bluetooth":{"downloads_dir":"~/Downloads/bluetooth","opener":"nautilus"}}"#).unwrap();
+        let mut watcher = Watcher::new(Some(dock), Some(bar.clone()));
+        assert!(watcher.poll().is_none());
+        std::thread::sleep(Duration::from_millis(5));
+        std::fs::write(&bar, r#"{"bluetooth":{"downloads_dir":"/tmp/ext","opener":"thunar"}}"#).unwrap();
+        let state = watcher.poll().expect("bluetooth edit is observed");
+        assert_eq!(state.bluetooth.downloads_dir, "/tmp/ext");
+        assert_eq!(state.bluetooth.opener, "thunar");
         assert!(watcher.poll().is_none());
         std::fs::remove_dir_all(&dir).unwrap_or(());
     }

@@ -867,21 +867,47 @@ pub fn location_directory(path: &str) -> Option<&std::path::Path> {
     std::path::Path::new(path).parent()
 }
 
-/// Opens the saved file's folder with the desktop opener.
-pub fn open_file_location(_state: &State, path: &str) {
+/// Builds the direct opener command: program, its arguments, then the folder last.
+pub fn open_command(
+    opener: (String, Vec<String>),
+    directory: &std::path::Path,
+) -> Result<std::process::Command, String> {
+    let (program, args) = opener;
+    if program.trim().is_empty() {
+        return Err("opener program is empty".to_owned());
+    }
+    let mut command = std::process::Command::new(program);
+    command.args(args).arg(directory);
+    Ok(command)
+}
+
+/// Runs `spawn` with the direct opener command, naming the folder and OS error on failure.
+pub fn launch_open<F>(
+    opener: (String, Vec<String>),
+    directory: &std::path::Path,
+    spawn: F,
+) -> Result<(), String>
+where
+    F: FnOnce(std::process::Command) -> std::io::Result<()>,
+{
+    let command = open_command(opener, directory)?;
+    spawn(command).map_err(|err| format!("{}: {err}", directory.display()))
+}
+
+/// Opens the saved file's folder with the configured opener.
+pub fn open_file_location(state: &State, path: &str) {
     let Some(directory) = location_directory(path) else {
         return;
     };
-    match std::process::Command::new("xdg-open").arg(directory).spawn() {
-        Ok(mut child) => {
-            std::thread::spawn(move || {
-                let _ = child.wait();
-            });
-        }
-        Err(err) => eprintln!(
-            "omn-bar: bluetooth: open location {}: {err}",
-            directory.display()
-        ),
+    let opener = state.borders.opener_command();
+    if let Err(err) = launch_open(opener, directory, |mut command| {
+        let mut child = command.spawn()?;
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        Ok(())
+    }) {
+        eprintln!("omn-bar: bluetooth: open location {err}");
     }
 }
 
@@ -1449,6 +1475,41 @@ mod tests {
             Some(std::path::Path::new("/home/nixunx/Downloads"))
         );
         assert_eq!(location_directory("photo.jpg"), Some(std::path::Path::new("")));
+    }
+
+    #[test]
+    fn opening_a_location_builds_a_direct_command_with_the_folder_last() {
+        let command = open_command(
+            ("nautilus".to_owned(), vec!["--new-window".to_owned()]),
+            std::path::Path::new("/tmp/x"),
+        )
+        .expect("command");
+        assert_eq!(command.get_program(), "nautilus");
+        assert_eq!(
+            command.get_args().collect::<Vec<_>>(),
+            [
+                std::ffi::OsStr::new("--new-window"),
+                std::ffi::OsStr::new("/tmp/x")
+            ]
+        );
+        assert_ne!(command.get_program(), "xdg-open");
+    }
+
+    #[test]
+    fn launching_an_opener_reports_the_directory_and_os_error() {
+        let err = launch_open(
+            ("nautilus".to_owned(), Vec::new()),
+            std::path::Path::new("/tmp/x"),
+            |_| {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "denied",
+                ))
+            },
+        )
+        .expect_err("spawn failure is reported");
+        assert!(err.contains("/tmp/x"), "{err}");
+        assert!(err.contains("denied"), "{err}");
     }
 
     #[test]

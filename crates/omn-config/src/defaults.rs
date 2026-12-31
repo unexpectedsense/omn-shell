@@ -36,6 +36,13 @@ pub const BAR_SETTINGS: &str = r#"{
       "frost": 0.55
     }
   },
+  // Bluetooth file transfers. `downloads_dir` is an absolute path or `~/...`; completed
+  // files are moved there and the folder is created when missing.
+  "bluetooth": {
+    "downloads_dir": "~/Downloads/bluetooth",
+    // Program that opens a completed transfer's folder. May include arguments.
+    "opener": "nautilus"
+  },
   // Which displays draw the bar. "all" draws every display; "selected" draws only the listed
   // connector names (Display.name, e.g. "DP-1"). A newly connected display needs a restart.
   "monitors": {

@@ -89,6 +89,7 @@ pub(crate) fn watch_config(
                     effects.bar = saved.bar_effects;
                     effects.popups = saved.popups_effects;
                     borders.remember_effects(effects);
+                    borders.remember_bluetooth(saved.bluetooth);
                     if borders.remember_monitors(saved.monitors.clone()) {
                         group.apply(&saved.monitors);
                     }

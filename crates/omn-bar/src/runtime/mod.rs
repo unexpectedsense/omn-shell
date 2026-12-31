@@ -221,6 +221,7 @@ pub(crate) fn run() {
         let background = headless::starts_providers(rune::is_headless(), std::env::args());
         if background {
             providers::start(
+                &borders,
                 &bars,
                 &panels,
                 &sounds,

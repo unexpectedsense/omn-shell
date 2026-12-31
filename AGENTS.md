@@ -17,7 +17,8 @@ settings window: the
 `Dock` page edits the monitor selection in both files and `dots.show`/`tooltip.enabled`/
 `theme`/`style.glass`/`effects.dock` in `dock.jsonc`; the `Bar` page edits `thick_borders`,
 `language`, `theme`/`style.glass`/`effects.bar`/`effects.popups` in `settings.jsonc` (also in the
-bar's control centre); the `Effects` page edits the three `effects` surfaces and the named profile
+bar's control centre); the `Bluetooth` page edits `bluetooth.downloads_dir` and `bluetooth.opener`
+in `settings.jsonc`; the `Effects` page edits the three `effects` surfaces and the named profile
 library; and a single save worker preflights and rewrites the two component files and the profile
 file atomically with rollback.
 
@@ -69,8 +70,10 @@ component.
   `theme/jsonc.rs` and `theme/palette.rs` are shims over it, so call sites keep their paths.
 - `crates/omn-config/src/` — `lib.rs`, `edit.rs` (the surgical JSONC leaf editor), `files.rs`
   (atomic writes and read-or-default), `defaults.rs` (canonical bar/dock default texts, also used
-  by `omn-settings-app`), `monitors.rs` (`Monitors`/`Mode` parse, match, warnings) and `lang.rs`
-  (catalog folder path, `meta` reading and `auto`-first choices). It never names a component.
+  by `omn-settings-app`), `monitors.rs` (`Monitors`/`Mode` parse, match, warnings), `bluetooth.rs`
+  (`bluetooth.downloads_dir`/`opener` parse, validation, shell-free command splitting and `~`
+  path resolution) and `lang.rs` (catalog folder path, `meta` reading and `auto`-first choices).
+  It never names a component.
 - `crates/omn-bar/src/main.rs` — the entry point: crate docs, the module list, `fn main` and the
   crate-root re-exports (`Bar`, `SURFACE`, `WINDOW_H`, `Clock`, `epoch_ms`).
 - `crates/omn-bar/src/bar/` — the bar itself: `mod.rs` (state, `Setup`, `init`, popups, `poll`),
@@ -129,7 +132,8 @@ component.
 - `crates/omn-settings-app/src/` — `main.rs` (client mode, window/focus setup, activation socket),
   `socket.rs` (single-instance `focus` socket), `app.rs` (page state, monitor rows, language
   choices, effect surfaces and profile actions, completion/external refresh and the action queue),
-  `view.rs` (the glass Control Center layout, the Effects page and accessibility names),
+  `view.rs` (the glass Control Center layout, the Bar, Dock, Bluetooth and Effects pages and
+  accessibility names),
   `theme.rs` (light/dark slate palette, optional sidebar palette and radii), `icons.rs` (Rune-drawn
   sidebar, checkbox, radio and close glyphs), `worker.rs` (generation-numbered save jobs, ordered
   multi-file preflight transaction with rollback, profile library IO and the 2 s watcher over all
@@ -222,15 +226,25 @@ component.
 
 `~/.config/omynix/apps/omn-bar/*.jsonc`, overridable with `OMN_BAR_*`: colours, battery, network,
 sound, apps, items and `settings.jsonc` (`thick_borders`, `language`, `theme` dark/light,
-`style.glass`, `monitors`). In `colors.jsonc`, top-level keys are the dark overrides and an
-optional `"light"` object holds the same keys for light; omitted light keys use built-in light
-colours. JSONC; the first run writes defaults; most files reload while the bar runs
+`style.glass`, `bluetooth`, `monitors`). In `colors.jsonc`, top-level keys are the dark overrides
+and an optional `"light"` object holds the same keys for light; omitted light keys use built-in
+light colours. JSONC; the first run writes defaults; most files reload while the bar runs
 (`sound.jsonc` is read at start-up). Invalid values warn and keep the default. `omn-settings-app`
-edits `thick_borders`/`language`/`theme`/`style.glass` and the monitor block in `settings.jsonc`,
-and the monitor block plus `dots.show`/`tooltip.enabled`/`theme`/`style.glass` in `dock.jsonc`,
-with targeted edits preserving comments and unknown keys. The bar's control centre exposes the
-same border/theme/glass switches and language selector, sharing a settings handle with the bar
-and its Wi-Fi, sound and control-centre cards.
+edits `thick_borders`/`language`/`theme`/`style.glass`, `bluetooth.downloads_dir`/
+`bluetooth.opener` and the monitor block in `settings.jsonc`, and the monitor block plus
+`dots.show`/`tooltip.enabled`/`theme`/`style.glass` in `dock.jsonc`, with targeted edits preserving
+comments and unknown keys. The bar's control centre exposes the same border/theme/glass switches
+and language selector, sharing a settings handle with the bar and its Wi-Fi, sound and
+control-centre cards.
+
+`bluetooth.downloads_dir` (default `~/Downloads/bluetooth`) accepts an absolute path or `~/...` and
+is created when missing; completed OBEX transfers move there at completion time with a unique
+name (never overwriting an existing file), resolving the live setting so changes apply without
+restarting the bar. `bluetooth.opener` (default `nautilus`) is a command line parsed without a
+shell (whitespace, single/double quotes and backslash escapes, optional arguments); the folder is
+appended as the last argument and launched directly with no `xdg-open` fallback. Invalid values
+(empty/relative paths, unbalanced quotes) warn and use the defaults in the bar; the settings app's
+Bluetooth page validates both fields and writes them together in one atomic edit.
 
 `~/.config/omynix/apps/omn-dock/dock.jsonc`, overridable with `OMN_DOCK_CONFIG`: `pinnedApps`
 (ordered `{ id, cmd? }`, 0..=60; the dock hides only when there is neither a pin nor an open

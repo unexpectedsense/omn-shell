@@ -1,4 +1,5 @@
-//! The settings window's drawing: the glass card, the sidebar and the Bar/Dock pages.
+//! The settings window's drawing: the glass card, the sidebar and the Bar, Dock, Bluetooth,
+//! Effects and Lens pages.
 
 use omn_config::{EffectMode, Mode, SurfaceEffects};
 use rune::{
@@ -79,6 +80,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
         )
         .child(nav_row(s, &c, Page::Bar, "Bar", "nav-bar"))
         .child(nav_row(s, &c, Page::Dock, "Dock", "nav-dock"))
+        .child(nav_row(s, &c, Page::Bluetooth, "Bluetooth", "nav-bluetooth"))
         .child(nav_row(s, &c, Page::Effects, "Effects", "nav-effects"))
         .child(nav_row(s, &c, Page::Lens, "Lens", "nav-lens"))
         .child(el().grow(1.0));
@@ -96,6 +98,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     match s.page {
         Page::Dock => content = content.child(dock_page(s, &c)),
         Page::Bar => content = content.child(bar_page(s, &c)),
+        Page::Bluetooth => content = content.child(bluetooth_page(s, &c)),
         Page::Effects => content = content.child(effects_page(s, &c, blur)),
         Page::Lens => content = content.child(lens_page(&c)),
     }
@@ -136,6 +139,7 @@ fn header(s: &App, c: &Colors) -> El {
     let title = match s.page {
         Page::Bar => "Bar",
         Page::Dock => "Dock",
+        Page::Bluetooth => "Bluetooth",
         Page::Effects => "Effects",
         Page::Lens => "Lens",
     };
@@ -171,6 +175,7 @@ fn nav_row(s: &App, c: &Colors, page: Page, label: &str, key: &str) -> El {
     let icon = match page {
         Page::Bar => SidebarIcon::Bar,
         Page::Dock => SidebarIcon::Dock,
+        Page::Bluetooth => SidebarIcon::Bluetooth,
         Page::Effects => SidebarIcon::Effects,
         Page::Lens => SidebarIcon::Lens,
     };
@@ -849,6 +854,81 @@ fn snap_step(value: f32, min: f32, max: f32, step: f32) -> f32 {
     (snapped * 1000.0).round() / 1000.0
 }
 
+fn bluetooth_page(s: &App, c: &Colors) -> El {
+    let downloads = text_input(&s.bluetooth_downloads, VALUE)
+        .key("bluetooth-downloads")
+        .single_line()
+        .label("Downloads folder")
+        .placeholder("~/Downloads/bluetooth", c.muted.alpha(0.7))
+        .h(28.0)
+        .w_full()
+        .px(8.0)
+        .radius(theme::TILE_RADIUS)
+        .fill(c.tile_fill)
+        .border(1.0, c.tile_border)
+        .color(c.text)
+        .on_edit(|state: &mut App| state.edit_bluetooth_downloads())
+        .on_submit(|state: &mut App, _: &mut Tx| state.save_bluetooth());
+    let opener = text_input(&s.bluetooth_opener, VALUE)
+        .key("bluetooth-opener")
+        .single_line()
+        .label("Open downloads with")
+        .placeholder("nautilus", c.muted.alpha(0.7))
+        .h(28.0)
+        .w_full()
+        .px(8.0)
+        .radius(theme::TILE_RADIUS)
+        .fill(c.tile_fill)
+        .border(1.0, c.tile_border)
+        .color(c.text)
+        .on_edit(|state: &mut App| state.edit_bluetooth_opener())
+        .on_submit(|state: &mut App, _: &mut Tx| state.save_bluetooth());
+    let downloads_hint = text(
+        "Absolute paths or ~/... are accepted; the folder is created when needed.",
+    )
+    .key("bluetooth-downloads-hint")
+    .font(HINT)
+    .color(c.muted)
+    .wrap();
+    let opener_hint = text(
+        "Program that opens the folder. Examples: nautilus, dolphin, thunar, nemo. Arguments \
+         are allowed, e.g. nautilus --new-window.",
+    )
+    .key("bluetooth-opener-hint")
+    .font(HINT)
+    .color(c.muted)
+    .wrap();
+    let transfer_tile = tile(
+        col()
+            .w_full()
+            .gap(4.0)
+            .child(text("Downloads folder").font(LABEL).color(c.text))
+            .child(downloads)
+            .child(downloads_hint)
+            .child(text("Open with").font(LABEL).color(c.text))
+            .child(opener_hint)
+            .child(opener)
+            .child(
+                row().w_full().justify_end().child(text_button(
+                    "bluetooth-save",
+                    "Save Bluetooth settings",
+                    "Save",
+                    true,
+                    c,
+                    |state| state.save_bluetooth(),
+                )),
+            ),
+        c,
+    );
+    col()
+        .key("bluetooth-page")
+        .w_full()
+        .grow(1.0)
+        .gap(8.0)
+        .child(section_label("File transfers", c))
+        .child(transfer_tile)
+}
+
 fn effects_page(s: &App, c: &Colors, blur: bool) -> El {
     let capability = if blur {
         "Compositor blur: available"
@@ -1291,7 +1371,7 @@ mod tests {
 
     use omn_config::lang::CatalogMeta;
     use omn_config::{EffectMode, Effects, Monitors};
-    use rune::{Env, Key, KeyEvent, Mods, Runtime, WheelEvent};
+    use rune::{Env, Key, KeyEvent, Mods, Runtime, TextEdit, WheelEvent};
     use serde_json::Value;
 
     use super::*;
@@ -2679,4 +2759,117 @@ mod tests {
         }
     }
 
+
+    fn bluetooth_state() -> App {
+        let mut state = app();
+        state.page = Page::Bluetooth;
+        let defaults = omn_config::BluetoothSettings::default();
+        state.bluetooth_downloads = TextEdit::new(&defaults.downloads_dir);
+        state.bluetooth_opener = TextEdit::new(&defaults.opener);
+        state.saved_bluetooth = defaults;
+        state
+    }
+
+    #[test]
+    fn bluetooth_page_renders_sidebar_fields_hints_and_save() {
+        let rt = runtime(bluetooth_state());
+        let nodes = tree(&rt);
+        let nav = by_key(&nodes, "nav-bluetooth");
+        assert_eq!((nav.role.as_str(), nav.name.as_deref()), ("radio-button", Some("Bluetooth")));
+        assert_eq!(nav.checked, Some(true));
+        let at = |key: &str| nodes.iter().position(|node| node.key.as_deref() == Some(key)).unwrap();
+        assert!(at("nav-dock") < at("nav-bluetooth") && at("nav-bluetooth") < at("nav-effects"));
+        assert!(names(&rt).iter().any(|name| name == "Bluetooth"));
+        by_key(&nodes, "bluetooth-page");
+        let downloads = by_key(&nodes, "bluetooth-downloads");
+        assert_eq!((downloads.role.as_str(), downloads.name.as_deref()), ("text-input", Some("Downloads folder")));
+        assert_eq!(downloads.value.as_deref(), Some("~/Downloads/bluetooth"));
+        let opener = by_key(&nodes, "bluetooth-opener");
+        assert_eq!((opener.role.as_str(), opener.name.as_deref()), ("text-input", Some("Open downloads with")));
+        assert_eq!(opener.value.as_deref(), Some("nautilus"));
+        by_key(&nodes, "bluetooth-downloads-hint");
+        let hint = by_key(&nodes, "bluetooth-opener-hint");
+        assert!(hint.role == "label" || hint.role == "text", "{:?}", hint.role);
+        let all = names(&rt);
+        for expected in [
+            "File transfers",
+            "Downloads folder",
+            "Open with",
+            "Absolute paths or ~/... are accepted; the folder is created when needed.",
+        ] {
+            assert!(all.iter().any(|name| name == expected), "missing {expected}: {all:?}");
+        }
+        let opener_text = all
+            .iter()
+            .find(|name| name.contains("nautilus, dolphin, thunar, nemo"))
+            .expect("opener help names the example programs");
+        assert!(opener_text.contains("nautilus --new-window"), "{opener_text}");
+        let save = by_key(&nodes, "bluetooth-save");
+        assert_eq!((save.role.as_str(), save.name.as_deref()), ("button", Some("Save Bluetooth settings")));
+        assert!(!save.disabled);
+    }
+
+    #[test]
+    fn bluetooth_page_save_validates_and_queues_jobs_without_touching_files() {
+        let mut state = bluetooth_state();
+        let (sender, receiver) = mpsc::channel();
+        state.attach_worker(sender);
+        let mut rt = runtime(state);
+
+        rt.update(|state, _| {
+            state.edit_bluetooth_downloads().text = "Downloads/bluetooth".to_owned();
+        });
+        rt.frame(0.0);
+        reveal(&mut rt, "bluetooth-save");
+        click(&mut rt, "bluetooth-save");
+        assert!(rt.state.error.as_deref().is_some_and(|e| e.contains("Downloads folder")));
+        assert_eq!(rt.state.bluetooth_downloads.text, "Downloads/bluetooth");
+        assert!(rt.state.bluetooth_downloads_dirty);
+        assert!(receiver.try_recv().is_err());
+        assert!(
+            names(&rt)
+                .iter()
+                .any(|name| name.contains("Downloads folder must be an absolute path"))
+        );
+
+        rt.update(|state, _| {
+            state.edit_bluetooth_downloads().text = "  /tmp/in  ".to_owned();
+            state.edit_bluetooth_opener().text = "  nautilus --new-window  ".to_owned();
+        });
+        rt.frame(0.0);
+        reveal(&mut rt, "bluetooth-save");
+        click(&mut rt, "bluetooth-save");
+        assert!(rt.state.error.is_none(), "{:?}", rt.state.error);
+        match receiver.try_recv().expect("one Bluetooth job") {
+            Job::Bluetooth { generation, value } => {
+                assert_eq!(generation, 1);
+                assert_eq!(
+                    value,
+                    omn_config::BluetoothSettings {
+                        downloads_dir: "/tmp/in".to_owned(),
+                        opener: "nautilus --new-window".to_owned(),
+                    }
+                );
+            }
+            other => panic!("unexpected job: {other:?}"),
+        }
+        assert!(receiver.try_recv().is_err());
+
+        rt.update(|state, _| {
+            state.edit_bluetooth_downloads().text = "~/Incoming".to_owned();
+            state.edit_bluetooth_opener().text = "dolphin".to_owned();
+        });
+        rt.frame(0.0);
+        reveal(&mut rt, "bluetooth-opener");
+        click(&mut rt, "bluetooth-opener");
+        key_press(&mut rt, Key::Enter);
+        match receiver.try_recv().expect("Return saves") {
+            Job::Bluetooth { generation, value } => {
+                assert_eq!(generation, 2);
+                assert_eq!(value.downloads_dir, "~/Incoming");
+                assert_eq!(value.opener, "dolphin");
+            }
+            other => panic!("unexpected job: {other:?}"),
+        }
+    }
 }

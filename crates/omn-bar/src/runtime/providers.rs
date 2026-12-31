@@ -1,12 +1,11 @@
 //! Starts the providers that feed the bar and stops the ones that own a child process.
 
-use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 
 use rune::OverlayHandle;
 
-use crate::{Bar, modules::audio, modules::battery, modules::bluetooth, modules::network, modules::usage};
+use crate::{Bar, modules::audio, modules::battery, modules::bluetooth, modules::network, modules::usage, theme::settings};
 use crate::modules::audio::panel::State as SoundState;
 use crate::modules::bluetooth::panel::State as BluetoothState;
 
@@ -14,6 +13,7 @@ use crate::modules::bluetooth::panel::State as BluetoothState;
 /// network follows the bus, both off the frame loop.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn start(
+    borders: &settings::Borders,
     bars: &[OverlayHandle<Bar>],
     panels: &[OverlayHandle<network::panel::State>],
     sounds: &[OverlayHandle<SoundState>],
@@ -54,13 +54,13 @@ pub(super) fn start(
     }
     // Opening BlueZ touches D-Bus; the provider thread does it and publishes
     // `backend_unavailable` if it fails, so the UI thread never blocks on it.
-    let download_dir = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("Downloads");
+    // Completed transfers resolve the live configured downloads folder.
+    let downloads_borders = borders.clone();
+    let downloads: bluetooth::service::obex::DownloadsProvider =
+        Arc::new(move || downloads_borders.downloads_dir());
     let handle = bluetooth::provider::spawn(
         bluetooths.to_vec(),
-        download_dir,
+        downloads,
         Box::new(|| {
             bluetooth::service::bluez::Bluez::open().map(|backend| {
                 Box::new(backend) as Box<dyn bluetooth::service::backend::Backend>

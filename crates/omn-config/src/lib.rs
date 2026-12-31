@@ -5,6 +5,7 @@
 //! no clock and no UI. Callers own their file paths and threading; the helpers here only edit
 //! text, parse values and write atomically.
 
+pub mod bluetooth;
 pub mod cli;
 pub mod defaults;
 pub mod edit;
@@ -14,6 +15,10 @@ pub mod lang;
 pub mod monitors;
 pub mod profiles;
 
+pub use bluetooth::{
+    BluetoothSettings, DEFAULT_DOWNLOADS_DIR, DEFAULT_OPENER, parse_bluetooth, parse_command,
+    resolve_downloads_dir, validate_downloads_dir, validate_opener,
+};
 pub use edit::set_path;
 pub use effects::{
     EffectMode, Effects, SurfaceEffects, legacy_mode, parse_effects, parse_surface,

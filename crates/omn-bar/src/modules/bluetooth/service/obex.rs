@@ -4,8 +4,8 @@
 //! `org.bluez.obex.AgentManager1`; registering activates `obexd`, which then
 //! advertises OPP on the adapter. Every push asks the provider for an answer
 //! (`AuthorizePush`) and, once accepted, watches the Transfer1 properties for
-//! progress until completion or error. Completed files move into the user's
-//! Downloads folder under a unique name; obexd writes into its own root first.
+//! progress until completion or error. Completed files move into the configured
+//! downloads folder under a unique name; obexd writes into its own root first.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -17,6 +17,9 @@ use zbus::names::InterfaceName;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue};
 
 use crate::modules::bluetooth::service::model::ActionError;
+
+/// Resolves the live destination folder for completed transfers.
+pub type DownloadsProvider = Arc<dyn Fn() -> PathBuf + Send + Sync>;
 
 pub(crate) const OBEX_SERVICE: &str = "org.bluez.obex";
 pub(crate) const OBEX_MANAGER_PATH: &str = "/org/bluez/obex";
@@ -112,7 +115,7 @@ struct Inner {
     events_tx: async_channel::Sender<ObexEvent>,
     events_rx: async_channel::Receiver<ObexEvent>,
     connection: Mutex<Option<zbus::blocking::Connection>>,
-    download_dir: PathBuf,
+    downloads: DownloadsProvider,
 }
 
 fn lock_pending(inner: &Inner) -> MutexGuard<'_, HashMap<u64, Pending>> {
@@ -303,7 +306,7 @@ impl ObexHost {
             .await
             .map_err(|err| err.to_string())?;
         let events = self.inner.events_tx.clone();
-        let download_dir = self.inner.download_dir.clone();
+        let downloads = Arc::clone(&self.inner.downloads);
         let finished = Arc::new(AtomicBool::new(false));
         // A transfer can disappear from the object manager without ever reaching
         // "active" (for example a forbidden or failed PUT); treat that as an error.
@@ -402,7 +405,7 @@ impl ObexHost {
                             moved = true;
                         }
                         if status == TransferStatus::Complete && moved {
-                            match finish_completed(&download_dir, &source, &prompt.filename) {
+                            match finish_completed(&downloads, &source, &prompt.filename) {
                                 Ok(saved) => {
                                     filename = saved
                                         .file_name()
@@ -627,17 +630,18 @@ pub fn finalize_completed(
     }
 }
 
-/// Moves a finished push out of obexd's root into the downloads folder.
+/// Resolves the downloads folder once at completion and moves the file there.
 fn finish_completed(
-    downloads: &Path,
+    downloads: &DownloadsProvider,
     source: &Path,
     filename: &str,
 ) -> Result<PathBuf, String> {
-    finalize_completed(source, downloads, filename)
+    let folder = (downloads)();
+    finalize_completed(source, &folder, filename)
 }
 
-/// Creates the linked provider client and OBEX agent host with a destination folder.
-pub fn obex_channels_in(download_dir: PathBuf) -> (ObexClient, ObexHost) {
+/// Creates the linked provider client and OBEX agent host with a live destination provider.
+pub fn obex_channels_with(downloads: DownloadsProvider) -> (ObexClient, ObexHost) {
     let (events_tx, events_rx) = async_channel::unbounded();
     let inner = Arc::new(Inner {
         next_id: AtomicU64::new(1),
@@ -645,7 +649,7 @@ pub fn obex_channels_in(download_dir: PathBuf) -> (ObexClient, ObexHost) {
         events_tx,
         events_rx,
         connection: Mutex::new(None),
-        download_dir,
+        downloads,
     });
     (
         ObexClient {
@@ -765,9 +769,48 @@ mod tests {
     }
 
     #[test]
+    fn completion_resolves_the_downloads_folder_from_the_live_provider() {
+        let root = temp_dir("live-root");
+        let first = temp_dir("live-a");
+        let second_parent = temp_dir("live-b-parent");
+        let second = second_parent.join("incoming");
+        std::fs::write(first.join("dup.jpg"), b"existing").expect("existing");
+        let active = Arc::new(std::sync::RwLock::new(first.clone()));
+        let provider: DownloadsProvider = {
+            let active = active.clone();
+            Arc::new(move || active.read().expect("active folder").clone())
+        };
+        let dup = root.join("dup.jpg");
+        std::fs::write(&dup, b"new").expect("source");
+        let saved = finish_completed(&provider, &dup, "dup.jpg").expect("moved");
+        assert_eq!(saved, first.join("dup (1).jpg"));
+        assert_eq!(std::fs::read(&saved).unwrap(), b"new");
+        assert_eq!(
+            std::fs::read(first.join("dup.jpg")).unwrap(),
+            b"existing"
+        );
+
+        *active.write().expect("switch folder") = second.clone();
+        let two = root.join("two.jpg");
+        std::fs::write(&two, b"two").expect("source");
+        let saved = finish_completed(&provider, &two, "two.jpg").expect("moved");
+        assert_eq!(saved, second.join("two.jpg"));
+        assert!(second.is_dir(), "the missing folder is created at completion");
+        assert_eq!(std::fs::read(&saved).unwrap(), b"two");
+
+        let (client, host) = obex_channels_with(provider);
+        assert_eq!(client.pending_prompts(), Vec::new());
+        drop(host);
+        drop(std::fs::remove_dir_all(&root));
+        drop(std::fs::remove_dir_all(&first));
+        drop(std::fs::remove_dir_all(&second_parent));
+    }
+
+    #[test]
     fn prompt_accept_reject_and_cancel_flow_through_the_channel() {
         let dir = temp_dir("prompt");
-        let (client, host) = obex_channels_in(dir.clone());
+        let downloads_dir = dir.clone();
+        let (client, host) = obex_channels_with(Arc::new(move || downloads_dir.clone()));
         let prompt = TransferPrompt {
             id: 1,
             transfer: "/org/bluez/obex/server/session0/transfer0".to_owned(),
