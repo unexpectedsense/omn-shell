@@ -1,5 +1,5 @@
-//! The Wi-Fi, control and sound overlays, one of each per display, and the monitor mask that
-//! hides all of a display's surfaces together.
+//! The Wi-Fi, control, sound and Bluetooth overlays, one of each per display, and the monitor
+//! mask that hides all of a display's surfaces together.
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -13,7 +13,7 @@ use rune::{
 
 use crate::{
     Bar, SURFACE, WINDOW_H, bar, bar::control_center, bar::motion, modules::audio,
-    modules::network, modules::usage, theme::palette, theme::settings,
+    modules::bluetooth, modules::network, modules::usage, theme::palette, theme::settings,
 };
 
 use crate::modules::audio::panel::{
@@ -203,6 +203,62 @@ pub(super) fn sound(
     sound_handle
 }
 
+/// This display's Bluetooth card, anchored below the Bluetooth icon.
+pub(super) fn bluetooth(
+    app: &mut App<Bar>,
+    display: &Display,
+    height: f32,
+    palette: palette::Palette,
+    borders: &settings::Borders,
+    commands: &bluetooth::provider::Commands,
+) -> OverlayHandle<bluetooth::panel::State> {
+    // Never ask for a card taller than what is left below the bar on this display.
+    let panel_max = bluetooth::panel::MAX_H
+        .min((height - SURFACE - bluetooth::panel::PANEL_GAP).max(bluetooth::panel::MIN_H));
+    let mut panel_state =
+        bluetooth::panel::State::for_display(palette, borders.clone(), commands.clone());
+    panel_state.max_height = panel_max;
+    let width = (display.size.0 as f32 / display.scale.max(0.1) as f32).max(64.0);
+    panel_state.display_width = width;
+    panel_state.trigger = [width - 90.0, 0.0, 26.0, SURFACE];
+    let panel_handle = app.overlay(
+        OverlaySpec {
+            name: "omn-bar-bluetooth",
+            size: (bluetooth::panel::PANEL_W, bluetooth::panel::MIN_H),
+            edge: ScreenEdge::Top,
+            margin: 0.0,
+            align: Align::Start,
+            inset: 0.0,
+            interactive: true,
+            view: bluetooth::panel::view,
+        }
+        .options(OverlayOptions {
+            display: target(display),
+            input: OverlayInput::All,
+            keys: KeyPolicy::OnDemand,
+            prewarm: true,
+            ..Default::default()
+        })
+        .sizing(ContentSizing::FitHeight)
+        .min_size((bluetooth::panel::PANEL_W, bluetooth::panel::MIN_H))
+        .max_size((bluetooth::panel::PANEL_W, panel_max))
+        .wayland_layer(WaylandLayer::Overlay)
+        .exclusive_zone(ExclusiveZone::Ignore)
+        .outside(
+            match &display.name {
+                Some(name) => format!("omn-bar-bluetooth-{name}"),
+                None => "omn-bar-bluetooth".to_owned(),
+            },
+            bluetooth::panel::outside_press,
+        )
+        .on_key(bluetooth::panel::on_key),
+        panel_state,
+    );
+    let installed = panel_handle.clone();
+    panel_handle.update(move |state, _| state.set_handle(installed.clone()));
+    panel_handle
+}
+
 /// The bar itself: one overlay per display, anchored to the top edge and reserving its height.
 pub(super) fn bar(
     app: &mut App<Bar>,
@@ -254,7 +310,7 @@ pub(crate) enum Change {
     HideAnimated,
     /// Unmap the bar and release its reserved zone immediately (monitor deselection).
     HideImmediate,
-    /// Close any open Wi-Fi, control or sound card on this display.
+    /// Close any open Wi-Fi, control, sound or Bluetooth card on this display.
     ClosePanels,
 }
 
@@ -404,17 +460,20 @@ pub(crate) struct BarGroup {
     panels: Vec<OverlayHandle<network::panel::State>>,
     controls: Vec<OverlayHandle<control_center::State>>,
     sounds: Vec<OverlayHandle<audio::panel::State>>,
+    bluetooths: Vec<OverlayHandle<bluetooth::panel::State>>,
     state: Arc<Mutex<Visibility>>,
     tickets: Arc<AtomicU64>,
     usage_demand: usage::provider::Demand,
 }
 
 impl BarGroup {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         bars: Vec<OverlayHandle<Bar>>,
         panels: Vec<OverlayHandle<network::panel::State>>,
         controls: Vec<OverlayHandle<control_center::State>>,
         sounds: Vec<OverlayHandle<audio::panel::State>>,
+        bluetooths: Vec<OverlayHandle<bluetooth::panel::State>>,
         names: Vec<Option<String>>,
         usage_demand: usage::provider::Demand,
     ) -> Self {
@@ -423,6 +482,7 @@ impl BarGroup {
             panels,
             controls,
             sounds,
+            bluetooths,
             state: Arc::new(Mutex::new(Visibility::new(names))),
             tickets: Arc::new(AtomicU64::new(0)),
             usage_demand,
@@ -523,6 +583,9 @@ impl BarGroup {
         }
         if let Some(sound) = self.sounds.get(index) {
             sound.update(audio::panel::close);
+        }
+        if let Some(bluetooth) = self.bluetooths.get(index) {
+            bluetooth.update(bluetooth::panel::close);
         }
     }
 }

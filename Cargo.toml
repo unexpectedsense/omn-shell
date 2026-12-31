@@ -6,6 +6,7 @@ resolver = "3"
 version = "0.1.0"
 
 [workspace.dependencies]
+async-channel = "2"
 rune = { git = "https://github.com/anomalyco/rune", rev = "efdfd97e11b2c22120014f495cb4ef3c198f9719" }
 serde_json = "1"
 zbus = "5"

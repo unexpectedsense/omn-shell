@@ -12,7 +12,7 @@ use crate::{
         panel::{State as SoundState, close, visible_arcs},
     },
     modules::usage::wheel,
-    modules::{battery, items, network, usage},
+    modules::{battery, bluetooth, items, network, usage},
     theme::{palette, settings},
 };
 
@@ -67,6 +67,13 @@ pub(crate) struct Bar {
     sound_rect: [f32; 4],
     /// This display's sound panel overlay, shown when the volume icon is pressed.
     sound_panel: Option<OverlayHandle<SoundState>>,
+    /// The Bluetooth icon's last laid-out rect, for anchoring its panel below it.
+    bluetooth_rect: [f32; 4],
+    /// This display's Bluetooth panel overlay, shown when the Bluetooth icon is pressed.
+    bluetooth_panel: Option<OverlayHandle<bluetooth::panel::State>>,
+    /// Test-only count of `toggle_bluetooth` calls, proving the icon is wired.
+    #[cfg(test)]
+    pub(crate) bluetooth_toggles: usize,
     /// The default sink's volume and mute as last published by the audio provider.
     pub(crate) audio: audio::Level,
     /// The audio provider's inbox, shared with the sound panel.
@@ -108,6 +115,7 @@ pub(crate) struct Setup {
     pub(crate) network_panel: Option<OverlayHandle<network::panel::State>>,
     pub(crate) controls_panel: Option<OverlayHandle<control_center::State>>,
     pub(crate) sound_panel: Option<OverlayHandle<SoundState>>,
+    pub(crate) bluetooth_panel: Option<OverlayHandle<bluetooth::panel::State>>,
     pub(crate) audio_commands: audio::provider::Commands,
     pub(crate) network_commands: network::provider::Commands,
     pub(crate) network_interest: network::provider::Interest,
@@ -138,6 +146,10 @@ impl Bar {
             controls_panel: setup.controls_panel,
             sound_rect: [0.0; 4],
             sound_panel: setup.sound_panel,
+            bluetooth_rect: [0.0; 4],
+            bluetooth_panel: setup.bluetooth_panel,
+            #[cfg(test)]
+            bluetooth_toggles: 0,
             audio: audio::Level::default(),
             audio_commands: setup.audio_commands,
             network_commands: setup.network_commands,
@@ -173,6 +185,13 @@ impl Bar {
         }
     }
 
+    /// Hides this display's Bluetooth panel if it is open.
+    fn close_bluetooth(&mut self) {
+        if let Some(panel) = &self.bluetooth_panel {
+            panel.update(bluetooth::panel::close);
+        }
+    }
+
     /// Hides every popup but the one being opened, so only one is ever open.
     fn close_others(&mut self, keep: Popup) {
         if Popup::Wifi.is_closed_by(keep) {
@@ -184,16 +203,20 @@ impl Bar {
         if Popup::Sound.is_closed_by(keep) {
             self.close_sound();
         }
+        if Popup::Bluetooth.is_closed_by(keep) {
+            self.close_bluetooth();
+        }
     }
 
     /// Shows this display's panel under the module, or hides it if it is already open.
     fn toggle_panel(&mut self) {
-        let (Some(panel), rect, width, other, sound) = (
+        let (Some(panel), rect, width, other, sound, bluetooth) = (
             self.network_panel.clone(),
             self.network_rect,
             self.width,
             self.controls_rect,
             self.sound_rect,
+            self.bluetooth_rect,
         ) else {
             return;
         };
@@ -201,19 +224,20 @@ impl Bar {
         self.close_others(Popup::Wifi);
         panel.update(move |state, _| {
             state.trigger = under_bar(rect);
-            state.pass_through = vec![other, sound];
+            state.pass_through = vec![other, sound, bluetooth];
             state.toggle(width);
         });
     }
 
     /// Shows this display's control card under the button, or hides it if already open.
     fn toggle_controls(&mut self) {
-        let (Some(panel), rect, width, other, sound) = (
+        let (Some(panel), rect, width, other, sound, bluetooth) = (
             self.controls_panel.clone(),
             self.controls_rect,
             self.width,
             self.network_rect,
             self.sound_rect,
+            self.bluetooth_rect,
         ) else {
             return;
         };
@@ -223,19 +247,20 @@ impl Bar {
             // below the bar instead of below the shorter 24 pt button. The config watcher owns
             // the catalog reload, so a press does no file work.
             state.trigger = under_bar(rect);
-            state.pass_through = vec![other, sound];
+            state.pass_through = vec![other, sound, bluetooth];
             state.toggle(width);
         });
     }
 
     /// Shows this display's sound panel under the volume icon, or hides it if already open.
     fn toggle_sound(&mut self) {
-        let (Some(panel), rect, width, wifi, controls) = (
+        let (Some(panel), rect, width, wifi, controls, bluetooth) = (
             self.sound_panel.clone(),
             self.sound_rect,
             self.width,
             self.network_rect,
             self.controls_rect,
+            self.bluetooth_rect,
         ) else {
             return;
         };
@@ -244,8 +269,32 @@ impl Bar {
             // The icon's own rect is shorter than the bar, so the card would otherwise overlap
             // it; the bar-height strip hangs every card the same gap below the glass.
             state.trigger = under_bar(rect);
-            // Both other icons stay clickable, so either can switch the open popup directly.
-            state.pass_through = vec![wifi, controls];
+            // The other icons stay clickable, so any of them can switch the open popup directly.
+            state.pass_through = vec![wifi, controls, bluetooth];
+            state.toggle(width);
+        });
+    }
+
+    /// Shows this display's Bluetooth panel under the icon, or hides it if already open.
+    fn toggle_bluetooth(&mut self) {
+        #[cfg(test)]
+        {
+            self.bluetooth_toggles += 1;
+        }
+        let (Some(panel), rect, width, wifi, controls, sound) = (
+            self.bluetooth_panel.clone(),
+            self.bluetooth_rect,
+            self.width,
+            self.network_rect,
+            self.controls_rect,
+            self.sound_rect,
+        ) else {
+            return;
+        };
+        self.close_others(Popup::Bluetooth);
+        panel.update(move |state, _| {
+            state.trigger = under_bar(rect);
+            state.pass_through = vec![wifi, controls, sound];
             state.toggle(width);
         });
     }
@@ -272,6 +321,7 @@ pub(crate) fn init() -> Bar {
         network_panel: None,
         controls_panel: None,
         sound_panel: None,
+        bluetooth_panel: None,
         audio_commands: audio::provider::Commands::detached(),
         network_commands: network::provider::Commands::detached(),
         network_interest: network::provider::Interest::default(),
@@ -291,6 +341,7 @@ enum Popup {
     Wifi,
     Controls,
     Sound,
+    Bluetooth,
 }
 
 impl Popup {

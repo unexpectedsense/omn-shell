@@ -931,18 +931,60 @@ fn the_temporary_bluetooth_button_launches_bluetuith_in_a_float() {
 }
 
 #[test]
-fn opening_one_popup_closes_the_other_two() {
-    for keep in [Popup::Wifi, Popup::Controls, Popup::Sound] {
-        let closed: Vec<Popup> = [Popup::Wifi, Popup::Controls, Popup::Sound]
+fn the_bluetooth_icon_is_a_button_that_opens_the_bluetooth_panel() {
+    let mut rt = rune::Runtime::new(
+        init(),
+        view,
+        (1280.0, WINDOW_H),
+        rune::Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    rt.frame(1.0 / 60.0);
+    let icon = rt
+        .elements()
+        .into_iter()
+        .find(|element| element.key.as_deref() == Some("bluetooth-icon"))
+        .expect("the Bluetooth icon renders");
+    assert_eq!(icon.role, "button");
+    assert_eq!(
+        icon.label.as_deref(),
+        Some(i18n::t(Msg::BarBluetoothAccessible).as_str())
+    );
+    let tree = rt.accessibility_json();
+    let mut names = Vec::new();
+    accessibility_names(&tree, &mut names);
+    assert!(names.iter().any(|name| name == "Bluetooth"), "{names:?}");
+    let rect = rt.state.bluetooth_rect;
+    assert!(
+        rect[2] > 0.0 && rect[3] > 0.0 && rect[0] > 0.0,
+        "the icon reports its laid-out rect for anchoring: {rect:?}"
+    );
+
+    let before = rt.state.bluetooth_toggles;
+    click_key(&mut rt, "bluetooth-icon");
+    assert_eq!(
+        rt.state.bluetooth_toggles,
+        before + 1,
+        "pressing the icon reaches toggle_bluetooth"
+    );
+}
+
+#[test]
+fn opening_one_popup_closes_the_other_three() {
+    let popups = [Popup::Wifi, Popup::Controls, Popup::Sound, Popup::Bluetooth];
+    for keep in popups {
+        let closed: Vec<Popup> = popups
             .into_iter()
             .filter(|popup| popup.is_closed_by(keep))
             .collect();
-        assert_eq!(closed.len(), 2, "opening {keep:?} closes the other two");
+        assert_eq!(closed.len(), 3, "opening {keep:?} closes the other three");
         assert!(!keep.is_closed_by(keep), "opening keeps its own popup");
     }
     // The pair that prompted the rule: the sound panel and the Wi-Fi panel never coexist.
     assert!(Popup::Wifi.is_closed_by(Popup::Sound));
     assert!(Popup::Sound.is_closed_by(Popup::Wifi));
+    assert!(Popup::Bluetooth.is_closed_by(Popup::Wifi));
+    assert!(Popup::Sound.is_closed_by(Popup::Bluetooth));
 }
 
 #[test]

@@ -9,13 +9,16 @@ use crate::{
     Bar, desktop::apps, modules::battery, bar::control_center, i18n, modules::items, modules::network, theme::palette, theme::settings,
 };
 use crate::modules::audio::panel::State as SoundState;
+use crate::modules::bluetooth::panel::State as BluetoothState;
 use crate::runtime::overlays::BarGroup;
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn watch_config(
     bars: Vec<OverlayHandle<Bar>>,
     panels: Vec<OverlayHandle<network::panel::State>>,
     controls: Vec<OverlayHandle<control_center::State>>,
     sounds: Vec<OverlayHandle<SoundState>>,
+    bluetooths: Vec<OverlayHandle<BluetoothState>>,
     language: settings::Language,
     borders: settings::Borders,
     group: BarGroup,
@@ -50,7 +53,7 @@ pub(crate) fn watch_config(
             let stamp = palette::stamp(colours.as_deref());
             if stamp != last_colours {
                 last_colours = stamp;
-                reload_colours(&bars, &panels, &controls, &sounds);
+                reload_colours(&bars, &panels, &controls, &sounds, &bluetooths);
             }
             let stamp = battery::config::stamp(battery_path.as_deref());
             if stamp != last_battery {
@@ -89,7 +92,7 @@ pub(crate) fn watch_config(
                     if borders.remember_monitors(saved.monitors.clone()) {
                         group.apply(&saved.monitors);
                     }
-                    reload_language(&controls, &saved.language);
+                    reload_language(&controls, &bluetooths, &saved.language);
                 }
             }
             // A catalog added, removed or edited. A missing folder is not reloaded: `load` would
@@ -97,7 +100,7 @@ pub(crate) fn watch_config(
             // folder that comes back reloads once.
             let stamp = lang_path.as_deref().and_then(i18n::stamps);
             if stamp.is_some() && stamp != last_lang {
-                reload_language(&controls, &language.setting());
+                reload_language(&controls, &bluetooths, &language.setting());
             }
             last_lang = stamp;
         }
@@ -106,13 +109,20 @@ pub(crate) fn watch_config(
 
 /// Reloads the catalogs for `setting` and repaints; [`i18n::refresh`] also fires the registered
 /// change hook, so every surface follows.
-fn reload_language(controls: &[OverlayHandle<control_center::State>], setting: &str) {
+fn reload_language(
+    controls: &[OverlayHandle<control_center::State>],
+    bluetooths: &[OverlayHandle<BluetoothState>],
+    setting: &str,
+) {
     let (_, warnings) = i18n::refresh(setting);
     for warning in warnings {
         eprintln!("omn-bar: language: {warning}");
     }
     for control in controls {
         control.update(|_, _| {});
+    }
+    for bluetooth in bluetooths {
+        bluetooth.update(|_, _| {});
     }
 }
 
@@ -122,6 +132,7 @@ fn reload_colours(
     panels: &[OverlayHandle<network::panel::State>],
     controls: &[OverlayHandle<control_center::State>],
     sounds: &[OverlayHandle<SoundState>],
+    bluetooths: &[OverlayHandle<BluetoothState>],
 ) {
     match palette::read() {
         Ok((next, warnings)) => {
@@ -145,6 +156,9 @@ fn reload_colours(
             for sound in sounds {
                 sound.update(move |s, _| s.palette = next);
             }
+            for bluetooth in bluetooths {
+                bluetooth.update(move |s, _| s.palette = next);
+            }
         }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             // Removed while running: fall back to the theme's colours, but do not write the file
@@ -160,6 +174,9 @@ fn reload_colours(
             }
             for sound in sounds {
                 sound.update(move |s, _| s.palette = palette::Palette::default());
+            }
+            for bluetooth in bluetooths {
+                bluetooth.update(move |s, _| s.palette = palette::Palette::default());
             }
         }
         Err(err) => eprintln!("omn-bar: {err}"),

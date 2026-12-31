@@ -6,10 +6,11 @@ use std::sync::{Arc, Mutex};
 use rune::{AnyWindowSpec, App, AppSpec, OverlayHandle, RunOptions, WindowSpec};
 
 use crate::{
-    Bar, WINDOW_H, desktop::apps, modules::audio, bar, modules::battery, bar::control_center, i18n, modules::items, modules::network, desktop::niri,
+    Bar, WINDOW_H, desktop::apps, modules::audio, bar, modules::battery, bar::control_center, i18n, modules::bluetooth, modules::items, modules::network, desktop::niri,
     theme::palette, theme::settings, modules::usage,
 };
 use crate::modules::audio::panel::State as SoundState;
+use crate::modules::bluetooth::panel::State as BluetoothState;
 
 pub(crate) mod config_watch;
 mod headless;
@@ -69,6 +70,9 @@ pub(crate) fn run() {
     let audio_slot = Arc::clone(&audio_handle);
     let usage_handle: Arc<Mutex<Option<usage::provider::Handle>>> = Arc::new(Mutex::new(None));
     let usage_slot = Arc::clone(&usage_handle);
+    let bluetooth_handle: Arc<Mutex<Option<bluetooth::provider::Handle>>> =
+        Arc::new(Mutex::new(None));
+    let bluetooth_slot = Arc::clone(&bluetooth_handle);
     rune::run_windows_with(RunOptions { accessory: true }, move |displays| {
         let model = Arc::new(niri::Model::default());
         let mut app = App::new(AppSpec {
@@ -80,12 +84,14 @@ pub(crate) fn run() {
         let (network_commands, provider_rx) = network::provider::channel();
         let (audio_commands, audio_rx) = audio::provider::channel();
         let (usage_commands, usage_rx) = usage::provider::channel();
+        let (bluetooth_commands, bluetooth_rx) = bluetooth::provider::channel();
         let usage_demand = usage::provider::Demand::new(usage_commands.clone());
         let network_interest = network::provider::Interest::default();
         let mut bars: Vec<OverlayHandle<Bar>> = Vec::new();
         let mut panels: Vec<OverlayHandle<network::panel::State>> = Vec::new();
         let mut controls: Vec<OverlayHandle<control_center::State>> = Vec::new();
         let mut sounds: Vec<OverlayHandle<SoundState>> = Vec::new();
+        let mut bluetooths: Vec<OverlayHandle<BluetoothState>> = Vec::new();
         let mut display_names: Vec<Option<String>> = Vec::new();
         for (index, display) in displays.into_iter().enumerate() {
             display_names.push(display.name.clone());
@@ -121,6 +127,15 @@ pub(crate) fn run() {
                 &sound_settings,
             );
             sounds.push(sound_handle.clone());
+            let bluetooth_handle = overlays::bluetooth(
+                &mut app,
+                display,
+                height,
+                palette,
+                &borders,
+                &bluetooth_commands,
+            );
+            bluetooths.push(bluetooth_handle.clone());
             let setup = bar::Setup {
                 model: model.clone(),
                 output: display.name.clone(),
@@ -134,6 +149,7 @@ pub(crate) fn run() {
                 network_panel: Some(panel_handle),
                 controls_panel: Some(control_handle),
                 sound_panel: Some(sound_handle),
+                bluetooth_panel: Some(bluetooth_handle),
                 audio_commands: audio_commands.clone(),
                 network_commands: network_commands.clone(),
                 network_interest: network_interest.clone(),
@@ -149,6 +165,7 @@ pub(crate) fn run() {
             panels.clone(),
             controls.clone(),
             sounds.clone(),
+            bluetooths.clone(),
             display_names,
             usage_demand.clone(),
         );
@@ -159,6 +176,7 @@ pub(crate) fn run() {
         let panels_for_language = panels.clone();
         let controls_for_language = controls.clone();
         let sounds_for_language = sounds.clone();
+        let bluetooths_for_language = bluetooths.clone();
         i18n::on_change(Arc::new(move || {
             for bar in &bars_for_language {
                 bar.update(|state, _| state.clock.relabel());
@@ -172,11 +190,15 @@ pub(crate) fn run() {
             for sound in &sounds_for_language {
                 sound.update(|_, _| {});
             }
+            for bluetooth in &bluetooths_for_language {
+                bluetooth.update(|_, _| {});
+            }
         }));
         let bars_for_appearance = bars.clone();
         let panels_for_appearance = panels.clone();
         let controls_for_appearance = controls.clone();
         let sounds_for_appearance = sounds.clone();
+        let bluetooths_for_appearance = bluetooths.clone();
         settings::on_appearance_change(Arc::new(move || {
             for bar in &bars_for_appearance {
                 bar.update(|_, _| {});
@@ -190,6 +212,9 @@ pub(crate) fn run() {
             for sound in &sounds_for_appearance {
                 sound.update(|_, _| {});
             }
+            for bluetooth in &bluetooths_for_appearance {
+                bluetooth.update(|_, _| {});
+            }
         }));
         // A headless snapshot, or a `--scene` even outside one, keeps the state the scene set:
         // neither the providers nor the compositor watcher may touch it.
@@ -199,6 +224,7 @@ pub(crate) fn run() {
                 &bars,
                 &panels,
                 &sounds,
+                &bluetooths,
                 &network_commands,
                 provider_rx,
                 &network_interest,
@@ -208,6 +234,9 @@ pub(crate) fn run() {
                 &usage_commands,
                 usage_rx,
                 &usage_slot,
+                &bluetooth_commands,
+                bluetooth_rx,
+                &bluetooth_slot,
             );
         }
         ipc::server::serve(group.clone());
@@ -216,6 +245,7 @@ pub(crate) fn run() {
             panels,
             controls,
             sounds,
+            bluetooths,
             language,
             borders.clone(),
             group.clone(),
@@ -233,5 +263,5 @@ pub(crate) fn run() {
         windows.extend(headless::windows());
         windows
     });
-    providers::stop(&audio_handle, &usage_handle);
+    providers::stop(&audio_handle, &usage_handle, &bluetooth_handle);
 }

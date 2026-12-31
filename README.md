@@ -383,6 +383,76 @@ backend trait is the seam); scan completion depends on `LastScan` (with a three-
 access-point list events are dropped while no panel is open; the signal list scrolls when it
 outgrows the panel's height cap.
 
+## Bluetooth
+
+The Bluetooth rune sits immediately left of the Wi-Fi fan. Clicking it opens the Bluetooth card
+below the bar on that display, using the same width, glass card, radius and placement as the other
+panels; opening it closes the Wi-Fi, sound and control cards, and clicking outside or pressing
+`Esc` closes it. The existing temporary text `bluetooth` item in the status row is unchanged.
+
+The card has a `Bluetooth` title and close button, an adapter selector with a popover for each
+adapter BlueZ reports, and four clickable status pills: `Powered`, `Scanning`, `Discoverable` and
+`Pairable`. The non-powered pills are disabled while `Powered` is off. Below them the device list
+shows each device's Rune-drawn type icon, display name (alias, else name, else address), address and
+type, status chips (`Connected`, `Connecting…`, `Paired`, `Trusted`, `Pairing…`) and battery
+percentage when BlueZ reports one. Paired devices sort first, connected first within them; unnamed
+discovered devices are hidden until the `Show unnamed (N)` switch is turned on. The list scrolls
+inside the card's height cap.
+
+Right-clicking a row, or pressing `Enter` on the selected row, opens its context menu: Connect or
+Disconnect, Pair (disabled once paired), Trust or Untrust, Info and Remove. Info opens a bounded
+glass detail page inside the card with the cached fields (address, type, adapter, flags, RSSI,
+battery and UUIDs/services) in a scrollable body under a fixed header and close button. Dialogs
+replace the card body with the same glass fill, border and radius — there is no dimmed or black
+scrim — and stay within the panel height cap. Remove asks for confirmation first and only then
+removes the device. With a device selected and no dialog or menu owning the keyboard, the
+shortcuts `c`, `p`, `t`, `i` and `d` run Connect, Pair, Trust, Info and Remove; Pair is disabled
+when the device is already paired.
+
+Everything is keyboard and pointer operable: `Tab` and `Shift+Tab` cycle the card's controls, the
+up/down arrows select devices, `Home`/`End` and `Page Up`/`Page Down` jump through the list,
+`Space` activates a focused control and `Enter` opens the selected device's menu. The wheel scrolls
+the list. `Esc` closes the innermost layer first: a pairing prompt or dialog, then the adapter
+popover, then the device menu, then the panel. All controls expose accessible roles and labels.
+
+Pairing uses the BlueZ `org.bluez.Agent1` interface registered as `KeyboardDisplay` on a dedicated
+D-Bus connection. BlueZ requests become bounded pairing dialogs in the panel: PIN entry (`Pair` /
+`Cancel`, letters and digits accepted), PIN display, passkey entry (digits only, `0`–`999999`),
+passkey display with the digit count BlueZ reports, passkey confirmation, pairing authorization and
+service authorization showing the service name and UUID. Answers return the exact
+`Pin`/`Passkey`/`Accept`/`Reject`/`Acknowledge` reply to BlueZ. Display prompts are acknowledged;
+`Esc` or Close rejects a request/confirmation (and acknowledges a display prompt); BlueZ `Cancel`
+and `Release` clear the prompt, and closing an answered dialog returns focus to the panel. A pending
+prompt appears in every open panel and can be answered from any of them. A text field owns its
+typing, so letters typed there never trigger the device shortcuts.
+
+Incoming Bluetooth file pushes use `org.bluez.obex.Agent1` registered through
+`org.bluez.obex.AgentManager1` on a second session-bus connection; registering activates `obexd`,
+which advertises OBEX Object Push on the adapter. An incoming push auto-opens the panel (if needed)
+with an `Incoming file` dialog naming the sender device, filename and size; `Accept` returns a unique
+path under `~/Downloads` (never overwriting an existing file) and `Reject`, Close or `Esc` declines
+it. Accepted transfers show a compact progress row with received percentage/bytes, a bar, and a
+cancel button while active; completed rows also carry a small folder icon that opens the file's
+location, and finished rows stay until dismissed. Progress comes
+from `org.bluez.obex.Transfer1` property signals, so there is no polling.
+
+The bar talks to BlueZ over D-Bus with `zbus`, off the UI thread: one provider thread reads the
+managed objects, follows adapter/device/battery signals without polling and runs blocking pair,
+connect and remove calls on short-lived workers so pairing prompts and property updates stay
+responsive. The pure service layer lives in `crates/omn-bar/src/modules/bluetooth/service/` and
+contains no Rune imports. All built-in Bluetooth icons are Rune `Shape`/`canvas` drawings; the
+custom-SVG support in `items.jsonc` is unchanged.
+
+The panel's snapshots live in `crates/omn-bar/snapshots/`, and these regenerate them:
+
+```sh
+for s in bluetooth-main bluetooth-header bluetooth-menu bluetooth-info bluetooth-remove bluetooth-pair bluetooth-passkey; do
+  cargo run -p omn-bar -- --window omn-bar-bluetooth --scene "$s" \
+    --snap "crates/omn-bar/snapshots/$s.png" --size 320x540 \
+    --scale 2 --at 1.0
+done
+```
+
 ## Control
 
 ```sh
@@ -1033,7 +1103,7 @@ imports it, and it edits the two config files for them. The layer checks reject 
 records the couplings that exist today — mostly providers holding the overlays they update, and
 the wheel reading the bar height — each with the change that removes it. The full rule, the
 allowlist and the known debt (the CPU/RAM wheel is not yet generic,
-`network`/`audio`/`battery`/`bluetooth` still mix service and view code, and three files are over a
+`network`/`audio`/`battery` still mix service and view code, and six files are over a
 thousand lines) are in [`docs/architecture.md`](docs/architecture.md).
 
 ## Built with Rune

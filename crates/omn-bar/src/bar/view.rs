@@ -216,9 +216,14 @@ fn right(
             }),
     ).child(
         bluetooth::view(colors)
-            .role("image")
+            .key("bluetooth-icon")
+            .hit()
+            .cursor(Cursor::Pointer)
+            .hover(t.hover)
+            .role("button")
             .label(i18n::t(Msg::BarBluetoothAccessible))
-            .key("bluetooth-icon"),
+            .on_layout(|s: &mut Bar, rect| s.bluetooth_rect = rect)
+            .on_press(|s: &mut Bar| s.toggle_bluetooth()),
     )
     .child(
         network::view(&s.network.snapshot, colors, cx.is_reduced_motion(), t)

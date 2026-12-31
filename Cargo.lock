@@ -2136,6 +2136,7 @@ dependencies = [
 name = "omn-bar"
 version = "0.1.0"
 dependencies = [
+ "async-channel",
  "omn-config",
  "omn-theme",
  "rune",

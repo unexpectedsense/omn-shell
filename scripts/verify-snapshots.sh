@@ -101,6 +101,12 @@ done
 run "$BIN" --window omn-bar --scene bar-dark-compact \
   --snap "$SNAPSHOTS/bar-dark-compact.png" --size 1280x33 --scale 2 --theme dark --at 1.0
 
+# Bluetooth panel: main, header, menu and dialog states.
+for s in bluetooth-main bluetooth-header bluetooth-menu bluetooth-info bluetooth-remove bluetooth-pair bluetooth-passkey; do
+  run "$BIN" --window omn-bar-bluetooth --scene "$s" \
+    --snap "$SNAPSHOTS/$s.png" --size 320x540 --scale 2 --at 1.0
+done
+
 # The toggle and the volume icon: the groups README leaves out.
 for s in toggle-dark-off toggle-dark-on toggle-light-off toggle-light-on; do
   run "$BIN" --window omn-bar-toggle --scene "$s" --snap "$SNAPSHOTS/$s.png" \

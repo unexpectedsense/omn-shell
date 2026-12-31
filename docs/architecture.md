@@ -140,25 +140,27 @@ second view.
 
 ### Missing service/view split
 
-`crates/omn-bar/src/modules/usage` is the only feature split into `service/` (backend, provider,
-pure arithmetic) and `view/` (wheel). The others are still mixed:
+`crates/omn-bar/src/modules/usage` and `crates/omn-bar/src/modules/bluetooth` are split into
+`service/` and `view/` (the Bluetooth service also owns the BlueZ backend, agent and fake, with no
+Rune imports). The others are still mixed:
 
 - `crates/omn-bar/src/modules/network` and `crates/omn-bar/src/modules/audio` keep `panel.rs` and
   `provider.rs` side by side;
-- `crates/omn-bar/src/modules/battery` keeps the sysfs reader and its drawing in one `battery.rs`;
-- `crates/omn-bar/src/modules/bluetooth.rs` is a single small file where state and drawing still
-  sit together.
+- `crates/omn-bar/src/modules/battery` keeps the sysfs reader and its drawing in one `battery.rs`.
 
-The next split should follow `usage`: pure data and system calls in `service/`, drawing in
-`view/`. That split is also what removes the provider entries from the allowlist.
+The next split should follow `usage`/`bluetooth`: pure data and system calls in `service/`, drawing
+in `view/`.
 
-### The three giant files
+### The giant files
 
 | File | Lines |
 | --- | --- |
-| `crates/omn-bar/src/modules/network/panel.rs` | 2541 |
-| `crates/omn-bar/src/modules/audio/panel.rs` | 1672 |
+| `crates/omn-bar/src/modules/network/panel.rs` | 2547 |
+| `crates/omn-bar/src/modules/bluetooth/panel.rs` | 2508 |
+| `crates/omn-bar/src/modules/audio/panel.rs` | 1678 |
 | `crates/omn-bar/src/modules/network/provider.rs` | 1453 |
+| `crates/omn-bar/src/modules/audio/provider.rs` | 1207 |
+| `crates/omn-bar/src/modules/bluetooth/provider.rs` | 1206 |
 
 `crates/omn-bar/src/modules/audio/provider.rs` (1207) is next in line. Cut them along the seams
 they already have (tabs/sections, backend commands, reconnect logic), not by arbitrary line counts.

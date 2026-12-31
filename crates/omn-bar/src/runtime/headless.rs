@@ -2,16 +2,25 @@
 
 use rune::{AnyWindowSpec, AppSpec, WindowSpec};
 
-use crate::{bar, bar::control_center, modules::{audio, icons, network, usage}, ui};
+use crate::{
+    bar,
+    bar::control_center,
+    modules::{audio, bluetooth, icons, network, usage},
+    ui,
+};
 
 /// The preview windows, empty unless this is a headless snapshot run.
 pub(super) fn windows() -> Vec<AnyWindowSpec> {
-    let mut windows: Vec<AnyWindowSpec> = Vec::new();
     // The panel is an overlay in the live bar; headless runs host a plain window for its
     // snapshots, with the same view the overlay uses.
     if !rune::is_headless() {
-        return windows;
+        return Vec::new();
     }
+    preview_windows()
+}
+
+fn preview_windows() -> Vec<AnyWindowSpec> {
+    let mut windows: Vec<AnyWindowSpec> = Vec::new();
     windows.push(
         WindowSpec::new(
             "omn-bar-toggle",
@@ -52,6 +61,21 @@ pub(super) fn windows() -> Vec<AnyWindowSpec> {
                     (320.0, 540.0),
                     network::previews::panel_init,
                     network::panel::view,
+                )
+            },
+        )
+        .into(),
+    );
+    windows.push(
+        WindowSpec::new(
+            "omn-bar-bluetooth",
+            AppSpec {
+                scenes: bluetooth::previews::BLUETOOTH_SCENES,
+                ..AppSpec::new(
+                    "omn-bar-bluetooth",
+                    (320.0, 540.0),
+                    bluetooth::previews::panel_init,
+                    bluetooth::previews::panel_preview,
                 )
             },
         )
@@ -143,7 +167,7 @@ pub(crate) fn starts_providers(headless: bool, args: impl IntoIterator<Item = St
 
 #[cfg(test)]
 mod tests {
-    use super::starts_providers;
+    use super::{preview_windows, starts_providers};
 
     #[test]
     fn a_scene_keeps_its_own_state() {
@@ -167,5 +191,12 @@ mod tests {
             ["--scene".to_owned(), "bar-dark".to_owned()]
         ));
         assert!(!starts_providers(true, no_args()));
+    }
+
+    #[test]
+    fn the_bluetooth_preview_window_is_registered() {
+        let windows = preview_windows();
+        let keys: Vec<&str> = windows.iter().map(rune::AnyWindowSpec::key).collect();
+        assert!(keys.iter().any(|key| *key == "omn-bar-bluetooth"), "{keys:?}");
     }
 }

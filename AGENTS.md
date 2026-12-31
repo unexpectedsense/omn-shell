@@ -81,10 +81,14 @@ component.
 - `crates/omn-bar/src/runtime/` — the wiring: `mod.rs` (`run`, configuration, overlays, providers),
   `overlays.rs`, `providers.rs`, `headless.rs`, `config_watch.rs`, and `ipc/` (`mod.rs`,
   `protocol.rs`, `server.rs`, `client.rs`) for the control socket.
-- `crates/omn-bar/src/modules/` — one entry per feature (`audio.rs`, `battery.rs`, `bluetooth.rs`,
-  `icons.rs`, `items.rs`, `network.rs`, `usage.rs`), each with its own files beside it:
+- `crates/omn-bar/src/modules/` — one entry per feature (`audio.rs`, `battery.rs`,
+  `bluetooth/`, `icons.rs`, `items.rs`, `network.rs`, `usage.rs`), each with its own files beside it:
   - `network/` — `backend.rs`, `nm.rs`, `panel.rs`, `provider.rs`, `config.rs`, `previews.rs`;
   - `audio/` — `backend.rs`, `panel.rs`, `provider.rs`, `config.rs`, `previews.rs`;
+  - `bluetooth/` — `mod.rs`, `icon.rs`, `icons.rs`, `panel.rs`, `provider.rs`, `previews.rs`,
+    `service/` (`mod.rs`, `model.rs`, `backend.rs`, `bluez.rs`, `signals.rs`, `agent.rs`,
+    `obex.rs`, `fake.rs`, `state.rs`, `commands.rs`; no Rune imports) and `view/` (`mod.rs`,
+    `header.rs`, `devices.rs`, `transfers.rs`, `menu.rs`, `dialogs.rs`);
   - `battery/` — `config.rs`, `previews.rs`; `icons/` — `device_icon.rs`, `volume_icon.rs`,
     `previews.rs`; `items/` — `config.rs`, `drawing.rs`;
   - `usage/service/` — `backend.rs`, `provider.rs`; `usage/view/` — `mod.rs`, `wheel/`
@@ -192,8 +196,12 @@ component.
 
 - Tests are inline `#[cfg(test)]` modules; parser fixtures live in `crates/omn-bar/tests/fixtures/`.
 - `crates/omn-bar/tests/architecture.rs` is the layer check; its `EXCEPTIONS` list can only shrink.
-- Every system call sits behind a trait (`audio::Backend`, `network::Backend`), so provider tests
-  drive a fake and never run `wpctl`/`pactl` or reach NetworkManager.
+- Every system call sits behind a trait (`audio::Backend`, `network::Backend`,
+  `bluetooth::service::backend::Backend`), so provider tests drive a fake and never run
+  `wpctl`/`pactl`, reach NetworkManager or touch real BlueZ/D-Bus. The Bluetooth agent is tested
+  through `fake`/`service::agent` and `service::obex` channels and its provider tests use
+  `FakeBackend`; never talk to the live system bus or `bluetoothctl` in a test. Panel/preview tests
+  render headlessly with `Commands::detached()` or a channel.
 - Render tests read the accessibility tree; keep names and ordering when changing the UI.
 - Never run state-changing commands (`pactl set-card-profile`, `set-default-sink`, `wpctl
   set-volume`, `nmcli` writes) against the real system in tests. Live checks need explicit
@@ -204,9 +212,11 @@ component.
 ## Drawing and snapshots
 
 - Icons are Rune `Shape`/`canvas` drawings, not images. Strokes are in points; a glyph's slot is
-  its real ink box, not a padded square.
+  its real ink box, not a padded square. The Bluetooth panel's built-in glyphs follow this rule;
+  only custom items from `items.jsonc` keep accepting SVG, unchanged.
 - After a visual change, regenerate the affected snapshot with the `--scene ... --snap ...`
-  command documented for that feature in `README.md`.
+  command documented for that feature in `README.md`. The Bluetooth panel tests also check that
+  `scripts/verify-snapshots.sh` captures every `BLUETOOTH_SCENES` entry.
 
 ## Configuration
 
